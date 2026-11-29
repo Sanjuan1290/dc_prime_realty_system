@@ -10,8 +10,11 @@ import { getPayrollSettingsSnapshot } from './payrollSettings.service.js';
 import { getEmployeeRestDaysAsOf } from './employeeRestDay.service.js';
 import { computeNewHireWorkdayFraction } from './payrollNewHireProration.service.js';
 import { getPayrollEmploymentPeriodIssue } from './payrollEmploymentPeriod.service.js';
+import { calculateStatutoryDetail, latestPayrollTaxAssessment, payrollRuleContext, saveStatutoryDetail } from './payrollStatutory.service.js';
+import { decimal } from './payrollStatutoryCalculation.service.js';
 
-export const PAYROLL_CALCULATION_VERSION = 'employee-salary-260days-compressed-shift-v4';
+export const PAYROLL_CALCULATION_VERSION = 'philippine-payroll-v1';
+export const LEGACY_SHIFT_CALCULATION_VERSION = 'employee-salary-260days-compressed-shift-v4';
 let payrollSchemaReady = false;
 
 const parseJson = (value, fallback = null) => {
@@ -31,6 +34,8 @@ const overlayFinalizedSnapshot = (row = {}, snapshot = null) => {
   const deductions = snapshot.deductions || {};
   return {
     ...row,
+    employee_code: employee.code ?? row.employee_code,
+    compensation_effective_from: compensation.effective_from ?? row.compensation_effective_from,
     employee_name_snapshot: employee.name ?? row.employee_name_snapshot,
     position_snapshot: employee.position ?? row.position_snapshot,
     department_snapshot: employee.department ?? row.department_snapshot,
@@ -68,6 +73,7 @@ const overlayFinalizedSnapshot = (row = {}, snapshot = null) => {
     net_fund_release: Number(snapshot.net_fund_release ?? row.net_fund_release ?? 0),
     calculation_version: snapshot.calculation_version ?? row.calculation_version,
     payroll_settings_snapshot: snapshot.payroll_multipliers || row.payroll_settings_snapshot || null,
+    statutory_calculation: snapshot.statutory_calculation || null,
     calculation_warnings: snapshot.calculation_warnings || row.calculation_warnings || [],
   };
 };
@@ -114,8 +120,9 @@ const ensurePeriodRow = async (connection, period, employeeId) => {
 
 const getEmployee = async (connection, employeeId) => {
   const [rows] = await connection.query(`
-    SELECT e.*, ${buildEmployeeNameSql('e')} AS full_name
+    SELECT e.*, sep.separated_on, ${buildEmployeeNameSql('e')} AS full_name
     FROM employees e
+    LEFT JOIN employee_employment_separations sep ON sep.employee_id=e.employee_id
     WHERE e.employee_id = ? AND e.employee_status <> 'archived'
     LIMIT 1
   `, [employeeId]);
@@ -123,9 +130,9 @@ const getEmployee = async (connection, employeeId) => {
   return rows[0];
 };
 
-const warningList = ({ period, attendanceThrough, attendance, attendanceRows = [], compensation, payrollSettings }) => {
+const warningList = ({ period, expectedAttendanceEnd, attendanceThrough, attendance, attendanceRows = [], compensation, payrollSettings, ratePolicy }) => {
   const warnings = [];
-  if (attendanceThrough < period.periodEnd) {
+  if (attendanceThrough < (expectedAttendanceEnd || period.periodEnd)) {
     warnings.push(`Draft attendance is provisional through ${attendanceThrough}. Recalculate after later attendance is recorded.`);
   }
   const missing = [];
@@ -137,7 +144,7 @@ const warningList = ({ period, attendanceThrough, attendance, attendanceRows = [
   if (missing.length) {
     warnings.push(`Payroll Settings are incomplete for recorded premium hours: ${[...new Set(missing)].join(', ')}. Unconfigured money rules remain ₱0.00 until the Draft is recalculated after settings are completed.`);
   }
-  const holidayIssue = holidayOvertimeWarning(findUnsupportedHolidayOvertime(attendanceRows));
+  const holidayIssue = !ratePolicy && holidayOvertimeWarning(findUnsupportedHolidayOvertime(attendanceRows));
   if (holidayIssue) warnings.push(holidayIssue);
   if (attendance.doublePayMinutes) {
     warnings.push('Double-pay attendance is present. Its hours are preserved in the attendance breakdown, but no payroll money rule is applied because the master plan does not define a double-pay multiplier.');
@@ -298,10 +305,12 @@ export const calculateAndStoreDraftPayroll = async (connection, {
   const normalizedPeriod = period.periodStart
     ? payrollPeriodFromDates(period)
     : resolvePayrollPeriod({ month: period.month, periodType: period.periodType });
-  const attendanceThrough = clampPayrollAttendanceThrough({ ...normalizedPeriod, today });
   const employee = await getEmployee(connection, employeeId);
   const employmentIssue = getPayrollEmploymentPeriodIssue(employee, normalizedPeriod);
   if (employmentIssue) throw payrollError(employmentIssue.message, employmentIssue.code, 409, employmentIssue.data);
+  const separationDate = dateOnly(employee.separated_on);
+  const calendarThrough = clampPayrollAttendanceThrough({ ...normalizedPeriod, today });
+  const attendanceThrough = separationDate && separationDate < calendarThrough ? separationDate : calendarThrough;
   const payrollSettings = await getPayrollSettingsSnapshot(connection);
   normalizedPeriod.scheduledReleaseDate = payrollPayday({
     month: normalizedPeriod.month,
@@ -310,6 +319,17 @@ export const calculateAndStoreDraftPayroll = async (connection, {
     secondHalfDay: payrollSettings.second_half_payday,
   });
   const periodRow = await ensurePeriodRow(connection, normalizedPeriod, employeeId);
+  const [[savedDraft]] = await connection.query(`SELECT employee_payroll_id,payroll_status FROM employee_payrolls
+    WHERE employee_payroll_period_id=? AND employee_id=? LIMIT 1 FOR UPDATE`, [periodRow.employee_payroll_period_id, employeeId]);
+  if (savedDraft && savedDraft.payroll_status !== 'draft') {
+    throw payrollError('This employee payroll is no longer Draft and cannot be recalculated.', 'EMPLOYEE_PAYROLL_NOT_DRAFT', 409);
+  }
+  const assessment = await latestPayrollTaxAssessment(connection, savedDraft?.employee_payroll_id, { lock: true });
+  const taxDate = assessment?.plannedPaymentDate || dateOnly(periodRow.scheduled_release_date) || normalizedPeriod.scheduledReleaseDate;
+  const statutoryContext = await payrollRuleContext(connection, {
+    periodStart: normalizedPeriod.periodStart, periodEnd: normalizedPeriod.periodEnd, taxDate,
+  });
+  const ratePolicy = statutoryContext.versions.company?.approved_by ? statutoryContext.versions.company.rules : null;
   const hireDate = dateOnly(employee.hire_date);
   if (hireDate > normalizedPeriod.periodStart && hireDate <= normalizedPeriod.periodEnd
       && payrollSettings.new_hire_proration_rule !== 'scheduled_workdays') {
@@ -328,21 +348,24 @@ export const calculateAndStoreDraftPayroll = async (connection, {
     throw payrollError('New-hire compensation must start on the actual hire date to calculate a partial first payroll. Review Employment History; do not backdate Attendance.', 'NEW_HIRE_COMPENSATION_DATE_MISMATCH', 409);
   }
   const partialStart = compensation.payroll_new_hire_start || null;
+  const partialEnd = ratePolicy?.separationProration === 'scheduled_workdays' && separationDate && separationDate < normalizedPeriod.periodEnd
+    ? separationDate : null;
   if (partialStart && partialStart > attendanceThrough) {
     throw payrollError('First payroll cannot be generated before the employee actually starts work.', 'FUTURE_EMPLOYEE_START', 409);
   }
   // Only Attendance on/after the actual hire date can affect first-payroll money.
   const attendance = await getPayrollAttendanceSummary(connection, {
-    // A compressed schedule uses the full assigned shift as the regular workday.
-    // PAYROLL_PAID_WORK_MINUTES (8h) is only the rate/divisor basis.
     employeeId, dateFrom: partialStart || normalizedPeriod.periodStart, dateTo: attendanceThrough,
+    paidWorkMinutesOverride: ratePolicy?.ordinaryMinutes,
+    useOrdinaryPolicy: Boolean(ratePolicy),
   });
-  const eligibility = partialStart
+  const eligibility = partialStart || partialEnd
     ? computeNewHireWorkdayFraction({
         periodStart: normalizedPeriod.periodStart,
         periodEnd: normalizedPeriod.periodEnd,
-        hireDate: partialStart,
-        restDays: (await getEmployeeRestDaysAsOf(connection, [employeeId], partialStart)).get(Number(employeeId)) || [],
+        hireDate: partialStart || normalizedPeriod.periodStart,
+        separationDate: partialEnd || normalizedPeriod.periodEnd,
+        restDays: (await getEmployeeRestDaysAsOf(connection, [employeeId], partialStart || normalizedPeriod.periodStart)).get(Number(employeeId)) || [],
       })
     : null;
   const fullScheduledDays = eligibility?.allDays ?? attendance.summary.scheduledDays;
@@ -359,7 +382,7 @@ export const calculateAndStoreDraftPayroll = async (connection, {
     attendance: attendanceUsed.summary,
     rows: attendanceUsed.rows,
     attendanceThrough,
-    periodEnd: normalizedPeriod.periodEnd,
+    periodEnd: partialEnd || normalizedPeriod.periodEnd,
   });
   const money = calculateDraftPayrollMoney({
     monthlyBasicSalary: compensation.monthly_basic_salary,
@@ -377,17 +400,32 @@ export const calculateAndStoreDraftPayroll = async (connection, {
     nightDifferentialMinutes: attendanceUsed.summary.nightDifferentialMinutes,
     payrollSettings,
     prorationFraction: fraction,
+    ratePolicy,
+    holidayClassification: ratePolicy ? attendanceUsed.summary : null,
+    restDayBeyondOrdinaryMinutes: ratePolicy ? attendanceUsed.summary.restDayBeyondOrdinaryMinutes : 0,
+  });
+  if (ratePolicy && ratePolicy.ordinaryMinutes > attendance.schedule.attendanceWorkingMinutes) {
+    statutoryContext.issues.push({ dependency: 'company', message: 'Ordinary working minutes exceed scheduled paid time. Confirm with accountant/DOLE/BIR.' });
+  }
+  const statutory = await calculateStatutoryDetail(connection, {
+    context: statutoryContext, employeeId, payrollId: savedDraft?.employee_payroll_id,
+    periodStart: normalizedPeriod.periodStart, periodEnd: normalizedPeriod.periodEnd, taxDate, hireDate, separationDate,
+    monthlyBasic: compensation.monthly_basic_salary, money, attendance: attendance.summary, payrollSettings, assessment,
   });
   const warnings = warningList({
     period: normalizedPeriod,
+    expectedAttendanceEnd: separationDate && separationDate < normalizedPeriod.periodEnd ? separationDate : normalizedPeriod.periodEnd,
     attendanceThrough,
     attendance: attendanceUsed.summary,
     attendanceRows: attendanceUsed.rows,
     compensation,
     payrollSettings,
+    ratePolicy,
   });
+  warnings.push(...statutory.issues.map(issue => issue.message));
 
   if (partialStart) warnings.push(`First-hire proration: ${eligibleScheduledDays} of ${fullScheduledDays} scheduled workdays from ${partialStart}; half-month basic and allowances prorated. Attendance before hire date is excluded.`);
+  if (partialEnd) warnings.push(`Separation proration: ${eligibleScheduledDays} of ${fullScheduledDays} scheduled workdays through ${partialEnd}. Annual withholding review is required.`);
   const payload = {
     periodId: Number(periodRow.employee_payroll_period_id),
     employeeId: Number(employee.employee_id),
@@ -415,9 +453,9 @@ export const calculateAndStoreDraftPayroll = async (connection, {
     attendanceBonus: money.attendanceBonus,
     attendanceBonusEligible: bonusEvaluation.eligible,
     attendanceBonusNote: bonusEvaluation.note,
-    manualAdditionsTotal: money.manualAdditionsTotal,
-    manualDeductionsTotal: money.manualDeductionsTotal,
-    netFundRelease: money.netFundRelease,
+    manualAdditionsTotal: Number(decimal(statutory.earnings.filter(line => line.id || line.recurringId).reduce((total, line) => total + line.amount, 0))),
+    manualDeductionsTotal: Number(decimal(statutory.deductions.filter(line => !line.attendance).reduce((total, line) => total + line.amount, 0))),
+    netFundRelease: statutory.net !== null ? Number(decimal(statutory.net)) : 0,
     payrollSettingsSnapshot: payrollSettings,
     calculationVersion: PAYROLL_CALCULATION_VERSION,
     warnings,
@@ -425,6 +463,7 @@ export const calculateAndStoreDraftPayroll = async (connection, {
   };
 
   const payrollId = await upsertDraftPayroll(connection, payload);
+  await saveStatutoryDetail(connection, payrollId, statutory);
   return { payrollId, period: normalizedPeriod, payload };
 };
 
@@ -432,12 +471,18 @@ export const getPayrollDraftById = async (connection, employeePayrollId, { forUp
   await ensureEmployeePayrollSchema(connection);
   const [rows] = await connection.query(`
     SELECT p.*, pp.period_label, pp.period_start, pp.period_end, pp.period_type,
+      e.employee_code, e.hire_date AS employee_hire_date, sep.separated_on AS employee_separation_date, h.effective_from AS compensation_effective_from,
+      d.detail_json AS statutory_calculation_json, pay.payment_method, pay.actual_amount AS actual_released_amount,
       pp.release_date AS period_release_date, pp.scheduled_release_date AS scheduled_release_date, pp.witness_name, pp.release_notes AS period_release_notes,
       h.change_type AS employment_change_type, h.change_reason AS employment_change_reason,
       finalized_user.display_name_snapshot AS finalized_by_name,
       released_user.display_name_snapshot AS released_by_name
     FROM employee_payrolls p
     INNER JOIN employee_payroll_periods pp ON pp.employee_payroll_period_id = p.employee_payroll_period_id
+    INNER JOIN employees e ON e.employee_id = p.employee_id
+    LEFT JOIN employee_employment_separations sep ON sep.employee_id=e.employee_id
+    LEFT JOIN employee_payroll_calculation_details d ON d.payroll_id = p.employee_payroll_id
+    LEFT JOIN employee_payroll_payment_details pay ON pay.payroll_id = p.employee_payroll_id AND pay.released_at = p.released_at
     LEFT JOIN employee_employment_history h ON h.employee_employment_history_id = p.employment_history_id
     LEFT JOIN hr_users finalized_user ON finalized_user.id = p.finalized_by_user_id
     LEFT JOIN hr_users released_user ON released_user.id = p.released_by_user_id
@@ -460,6 +505,7 @@ export const getPayrollDraftById = async (connection, employeePayrollId, { forUp
     scheduled_release_date: dateOnly(row.scheduled_release_date),
     calculation_warnings: parseJson(row.calculation_warnings_json, []),
     payroll_settings_snapshot: parseJson(row.payroll_settings_snapshot_json, null),
+    statutory_calculation: parseJson(row.statutory_calculation_json, null),
     attendance_breakdown: parseJson(row.attendance_breakdown_json, []),
     finalized_snapshot: finalizedSnapshot,
   };
@@ -522,15 +568,16 @@ export const listPayrollDrafts = async (connection, {
       p.regular_holiday_pay, p.special_holiday_pay, p.night_differential_pay,
       p.rice_allowance, p.transportation_allowance, p.attendance_bonus,
       p.manual_additions_total, p.manual_deductions_total,
-      p.net_fund_release, p.payroll_status,
+      p.gross_pay, p.net_fund_release, p.payroll_status,
       p.attendance_calculated_through, p.calculation_warnings_json,
       p.finalized_at, p.finalized_by_user_id,
       p.released_date, p.released_at, p.released_by_user_id, p.release_reference, p.release_notes, p.release_witness_name,
-      p.finalized_snapshot_json,
+      p.finalized_snapshot_json, d.detail_json AS statutory_calculation_json,
       pp.period_label, pp.period_start, pp.period_end, pp.period_type, pp.scheduled_release_date
     FROM employee_payrolls p
     INNER JOIN employee_payroll_periods pp ON pp.employee_payroll_period_id = p.employee_payroll_period_id
     INNER JOIN employees e ON e.employee_id = p.employee_id
+    LEFT JOIN employee_payroll_calculation_details d ON d.payroll_id = p.employee_payroll_id
     WHERE ${where.join(' AND ')}
     ORDER BY p.employee_name_snapshot ASC, p.employee_payroll_id ASC
   `, params);
@@ -545,6 +592,7 @@ export const listPayrollDrafts = async (connection, {
       attendance_calculated_through: dateOnly(row.attendance_calculated_through),
       released_date: dateOnly(row.released_date),
       calculation_warnings: parseJson(row.calculation_warnings_json, []),
+      statutory_calculation: parseJson(row.statutory_calculation_json, null),
       finalized_snapshot: snapshot,
     };
     return ['finalized', 'corrected', 'released'].includes(String(row.payroll_status || '').toLowerCase())
@@ -553,17 +601,20 @@ export const listPayrollDrafts = async (connection, {
   });
 };
 
-export const listPayrollEligibleEmployees = async (connection, employeeId = null) => {
-  const params = [];
-  let where = "e.employee_status = 'active'";
+export const listPayrollEligibleEmployees = async (connection, employeeId = null, periodStart = null) => {
+  const params = periodStart ? [periodStart] : [];
+  let where = periodStart
+    ? "(e.employee_status = 'active' OR (e.employee_status = 'inactive' AND sep.separated_on >= ?))"
+    : "e.employee_status = 'active'";
   if (employeeId) {
     where += ' AND e.employee_id = ?';
     params.push(Number(employeeId));
   }
   const [rows] = await connection.query(`
     SELECT e.employee_id, e.employee_code, ${buildEmployeeNameSql('e')} AS full_name,
-      e.position, e.department, e.employment_type, e.employee_status, e.hire_date, e.monthly_salary
+      e.position, e.department, e.employment_type, e.employee_status, e.hire_date, e.monthly_salary, sep.separated_on
     FROM employees e
+    LEFT JOIN employee_employment_separations sep ON sep.employee_id=e.employee_id
     WHERE ${where}
     ORDER BY e.last_name ASC, e.first_name ASC, e.employee_id ASC
   `, params);

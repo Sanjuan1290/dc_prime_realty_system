@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FiAlertTriangle, FiCheckCircle, FiLock, FiX } from 'react-icons/fi'
 import StatusAlert from '../../Shared/StatusAlert'
+import StatutoryBreakdown from './StatutoryBreakdown'
 import { useFetch, useFetchPost } from '../../../utils/useFetch'
 import { decimalHours, employmentLabel, formatPayrollDate, money } from './payrollFormatters'
 
@@ -65,6 +66,8 @@ const FinalizePayrollModal = ({ payrollId, onClose, onFinalized }) => {
           {finalizeMutation.isError ? <div className="mb-4"><StatusAlert type="error" message={finalizeMutation.error?.message || 'Unable to finalize payroll.'} /></div> : null}
 
           {review && !canFinalize ? <section className="mb-5 rounded-2xl border border-amber-300 bg-amber-50 p-4">
+            {!!review.statutory_issues?.length && <ul className="mb-3 list-disc space-y-1 pl-5 text-sm text-amber-950">{review.statutory_issues.map(issue => <li key={issue.message}>{issue.message}</li>)}</ul>}
+            {review.statutory_calculation_changed && <p className="mb-3 text-sm font-bold text-amber-950">The statutory calculation changed. Recalculate this draft before approval.</p>}
             <div className="flex items-start gap-3"><FiAlertTriangle className="mt-0.5 shrink-0 text-amber-700" /><div><p className="font-black text-amber-950">{review.holiday_overtime_requires_review ? 'Holiday overtime needs review' : 'Draft changed since its last calculation'}</p><p className="mt-1 text-sm font-semibold leading-5 text-amber-900">{review.holiday_overtime_requires_review ? 'Holiday overtime is not calculated separately yet. Review the dates below before finalizing the salary.' : 'Recalculate the Draft and reopen Final Review before finalizing. Attendance, compensation, and Payroll Settings must match the Draft.'}</p></div></div>
             {review.holiday_overtime_requires_review ? <p className="mt-3 rounded-xl bg-white p-3 text-sm font-semibold text-amber-900">{review.holiday_overtime_days.map((day) => `${day.date}: ${day.holiday_type}, ${day.extra_minutes} extra minutes`).join(' · ')}</p> : null}
             {review.scheduled_hours_changed_since_draft ? <p className="mt-3 text-sm font-bold text-amber-900">Scheduled Attendance Hours changed from {review.draft_scheduled_attendance_minutes / 60} to {review.current_scheduled_attendance_minutes / 60} hours. Recalculate this draft to use the shift minus its break. Finalized receipts remain unchanged.</p> : null}
@@ -111,11 +114,11 @@ const FinalizePayrollModal = ({ payrollId, onClose, onFinalized }) => {
               </div>
             </section>
 
-            <section className="grid gap-4 lg:grid-cols-3">
+            {payroll.statutory_calculation ? <StatutoryBreakdown detail={payroll.statutory_calculation} /> : <section className="grid gap-4 lg:grid-cols-3">
               <div className="rounded-2xl border border-slate-200 p-4"><h3 className="border-b border-slate-200 pb-3 text-sm font-black uppercase tracking-wide text-slate-500">Earnings</h3><ReviewRow label="Overtime Pay" value={money(payroll.overtime_pay)} /><ReviewRow label="Rest-Day Work Pay" value={money(payroll.rest_day_overtime_pay)} /><ReviewRow label="Regular Holiday Pay" value={money(payroll.regular_holiday_pay)} /><ReviewRow label="Special Holiday Pay" value={money(payroll.special_holiday_pay)} /><ReviewRow label="Night Differential" value={money(payroll.night_differential_pay)} /><ReviewRow label="Manual Additions" value={money(payroll.manual_additions_total)} /></div>
               <div className="rounded-2xl border border-slate-200 p-4"><h3 className="border-b border-slate-200 pb-3 text-sm font-black uppercase tracking-wide text-slate-500">Allowances</h3><ReviewRow label="Rice Allowance" value={money(payroll.rice_allowance)} /><ReviewRow label="Transportation" value={money(payroll.transportation_allowance)} /><ReviewRow label="Attendance Bonus" value={money(payroll.attendance_bonus)} /></div>
               <div className="rounded-2xl border border-slate-200 p-4"><h3 className="border-b border-slate-200 pb-3 text-sm font-black uppercase tracking-wide text-slate-500">Deductions & Total</h3><ReviewRow label="Attendance Deduction" value={money(payroll.attendance_deduction)} /><ReviewRow label="Manual Deductions" value={money(payroll.manual_deductions_total)} /><ReviewRow label="Net Fund Release" value={money(payroll.net_fund_release)} strong /></div>
-            </section>
+            </section>}
 
             <section className="rounded-2xl border border-blue-200 bg-blue-50 p-4"><div className="flex gap-3"><FiCheckCircle className="mt-0.5 shrink-0 text-blue-700" /><div><p className="font-black text-blue-950">Finalization locks these approved values</p><p className="mt-1 text-sm font-semibold leading-6 text-blue-900">Future promotions, Attendance Settings changes, salary changes, or Attendance corrections will not automatically rewrite this payroll. Payroll Settings changes also stay separate from this finalized snapshot. Later Attendance differences will be flagged against this finalized snapshot.</p></div></div></section>
           </div> : null}

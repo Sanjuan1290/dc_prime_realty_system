@@ -4,13 +4,22 @@ const round = (value, decimals = 2) => {
 };
 
 const nullableRate = (value) => value === null || value === undefined || value === '' ? null : Number(value);
-const hoursFromMinutes = (minutes) => Number(minutes || 0) / 60;
+const roundedRatio = (numerator, denominator) => Number((numerator + BigInt(Math.floor(denominator / 2))) / BigInt(denominator));
+const moneyCents = value => {
+  const [integer, cents] = Number(value || 0).toFixed(2).split('.');
+  return BigInt(integer) * 100n + BigInt(cents);
+};
+const paidMinutesAtMultiplier = (minutes, hourlyRate, multiplier) => {
+  if (!minutes || multiplier == null) return 0;
+  const scale = Math.round(Number(multiplier) * 10_000);
+  return roundedRatio(moneyCents(hourlyRate) * BigInt(minutes) * BigInt(scale), 60 * 10_000);
+};
 
 // D&C Prime's signed salary sample: 52 weeks × 5 workdays and 8 paid hours.
 export const PAYROLL_ANNUAL_WORKDAYS = 52 * 5;
 export const PAYROLL_PAID_WORK_MINUTES = 8 * 60;
 
-export const calculatePayrollRates = ({ monthlyBasicSalary, regularWorkingMinutes }) => {
+export const calculatePayrollRates = ({ monthlyBasicSalary, regularWorkingMinutes, ratePolicy = null }) => {
   const monthly = Number(monthlyBasicSalary || 0);
   const regularMinutes = Number(regularWorkingMinutes || 0);
   if (!Number.isFinite(monthly) || monthly < 0) {
@@ -21,10 +30,9 @@ export const calculatePayrollRates = ({ monthlyBasicSalary, regularWorkingMinute
   }
 
   const halfMonthBasic = round(monthly / 2, 2);
-  const dailyRate = round((monthly * 12) / PAYROLL_ANNUAL_WORKDAYS, 6);
-  // Payroll pay rates use 8 paid hours, even when the attendance clock uses a
-  // longer shift. Payroll attendance summaries likewise use this 8-hour cap.
-  const regularHoursPerDay = PAYROLL_PAID_WORK_MINUTES / 60;
+  const dailyRate = round((monthly * 12) / (ratePolicy?.annualWorkdays ?? PAYROLL_ANNUAL_WORKDAYS), 6);
+  // Legacy drafts retain the signed sample until the company rate policy is approved.
+  const regularHoursPerDay = (ratePolicy?.ordinaryMinutes ?? PAYROLL_PAID_WORK_MINUTES) / 60;
   // The signed payroll sample rounds the hourly rate to 2 decimal places before
   // computing the late/absence deduction (86.54 × 1,830 / 60 = 2,639.47).
   const hourlyRate = round(dailyRate / regularHoursPerDay, 2);
@@ -34,7 +42,7 @@ export const calculatePayrollRates = ({ monthlyBasicSalary, regularWorkingMinute
 };
 
 export const calculateAttendanceDeduction = ({ tardinessAbsenceMinutes, hourlyRate }) =>
-  round(Number(tardinessAbsenceMinutes || 0) * (Number(hourlyRate || 0) / 60), 2);
+  paidMinutesAtMultiplier(Number(tardinessAbsenceMinutes || 0), hourlyRate, 1) / 100;
 
 // Attendance Bonus rules are company-controlled. Unconfigured rules never pay silently.
 export const evaluateAttendanceBonus = ({ rule = 'not_configured', amount = 0, attendance = {}, rows = [], attendanceThrough, periodEnd } = {}) => {
@@ -64,19 +72,35 @@ export const calculateConfiguredPayrollEarnings = ({
   specialHolidayMinutes = 0,
   nightDifferentialMinutes = 0,
   payrollSettings = {},
+  holidayClassification = null,
+  restDayHolidayRates = {},
+  restDayBeyondOrdinaryMinutes = 0,
+  restDayOvertimeRate = null,
 }) => {
   const regularOtMultiplier = nullableRate(payrollSettings.regular_ot_multiplier);
   const restDayOtMultiplier = nullableRate(payrollSettings.rest_day_ot_multiplier);
   const regularHolidayMultiplier = nullableRate(payrollSettings.regular_holiday_multiplier);
   const specialHolidayMultiplier = nullableRate(payrollSettings.special_holiday_multiplier);
   const nightDifferentialPercentage = nullableRate(payrollSettings.night_differential_percentage);
+  const holidayCents = (type, minutes, standardMultiplier) => {
+    const overtime = holidayClassification?.[`${type}HolidayOvertimeMinutes`] || 0;
+    const rest = holidayClassification?.[`${type}HolidayRestMinutes`] || 0;
+    const restOvertime = holidayClassification?.[`${type}HolidayRestOvertimeMinutes`] || 0;
+    return paidMinutesAtMultiplier(Math.max(0, minutes - overtime - rest - restOvertime), hourlyRate, standardMultiplier)
+      + paidMinutesAtMultiplier(overtime, hourlyRate, nullableRate(payrollSettings[`${type}_holiday_ot_multiplier`]))
+      + paidMinutesAtMultiplier(rest, hourlyRate, restDayHolidayRates[type])
+      + paidMinutesAtMultiplier(restOvertime, hourlyRate, restDayHolidayRates[`${type}_overtime`]);
+  };
 
   return {
-    overtimePay: regularOtMultiplier === null ? 0 : round(Number(hourlyRate || 0) * hoursFromMinutes(overtimeMinutes) * regularOtMultiplier, 2),
-    restDayOvertimePay: restDayOtMultiplier === null ? 0 : round(Number(hourlyRate || 0) * hoursFromMinutes(restDayOvertimeMinutes) * restDayOtMultiplier, 2),
-    regularHolidayPay: regularHolidayMultiplier === null ? 0 : round(Number(hourlyRate || 0) * hoursFromMinutes(regularHolidayMinutes) * regularHolidayMultiplier, 2),
-    specialHolidayPay: specialHolidayMultiplier === null ? 0 : round(Number(hourlyRate || 0) * hoursFromMinutes(specialHolidayMinutes) * specialHolidayMultiplier, 2),
-    nightDifferentialPay: nightDifferentialPercentage === null ? 0 : round(Number(hourlyRate || 0) * hoursFromMinutes(nightDifferentialMinutes) * (nightDifferentialPercentage / 100), 2),
+    overtimePay: paidMinutesAtMultiplier(overtimeMinutes, hourlyRate, regularOtMultiplier) / 100,
+    restDayOvertimePay: (
+      paidMinutesAtMultiplier(Math.max(0, restDayOvertimeMinutes - restDayBeyondOrdinaryMinutes), hourlyRate, restDayOtMultiplier)
+      + paidMinutesAtMultiplier(restDayBeyondOrdinaryMinutes, hourlyRate, restDayOvertimeRate)
+    ) / 100,
+    regularHolidayPay: holidayCents('regular', regularHolidayMinutes, regularHolidayMultiplier) / 100,
+    specialHolidayPay: holidayCents('special', specialHolidayMinutes, specialHolidayMultiplier) / 100,
+    nightDifferentialPay: paidMinutesAtMultiplier(nightDifferentialMinutes, hourlyRate, nightDifferentialPercentage === null ? null : nightDifferentialPercentage / 100) / 100,
   };
 };
 
@@ -96,8 +120,11 @@ export const calculateDraftPayrollMoney = ({
   nightDifferentialMinutes = 0,
   payrollSettings = {},
   prorationFraction = 1,
+  ratePolicy = null,
+  holidayClassification = null,
+  restDayBeyondOrdinaryMinutes = 0,
 }) => {
-  const rates = calculatePayrollRates({ monthlyBasicSalary, regularWorkingMinutes });
+  const rates = calculatePayrollRates({ monthlyBasicSalary, regularWorkingMinutes, ratePolicy });
   if (!Number.isFinite(prorationFraction) || prorationFraction < 0 || prorationFraction > 1) {
     throw Object.assign(new Error('Invalid new-hire proration fraction.'), { code: 'INVALID_PRORATION_FRACTION', statusCode: 409 });
   }
@@ -120,6 +147,10 @@ export const calculateDraftPayrollMoney = ({
     specialHolidayMinutes,
     nightDifferentialMinutes,
     payrollSettings,
+    holidayClassification,
+    restDayHolidayRates: ratePolicy?.restDayHolidayRates,
+    restDayBeyondOrdinaryMinutes,
+    restDayOvertimeRate: ratePolicy?.restDayOvertimeRate,
   });
   const manualAdditionsTotal = 0;
   const manualDeductionsTotal = 0;

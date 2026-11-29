@@ -22,11 +22,41 @@ import {
 import { authenticateUser, requirePermission } from '../../middleware/auth.middleware.js';
 import { PERMISSIONS } from '../../config/permissions.js';
 
-import {exportSalaryFinance} from '../../controllers/System/hrReports.controller.js';
+import {exportSalaryFinance, getPayrollReport} from '../../controllers/System/hrReports.controller.js';
 import {requestPayrollUndo,confirmPayrollUndo} from '../../services/payrollUndo.service.js';
 import {db} from '../../db/connect.js';
+import { addPayrollRuleVersion, approvePayrollRuleVersion, approvePayrollTaxAssessment, listPayrollRuleVersions, voidPayrollAdjustment, writePayrollAdjustment } from '../../services/payrollStatutory.service.js';
 const router = express.Router();
 router.use(authenticateUser);
+const payrollRuleRoute = (action, write = false) => async (req, res, next) => {
+  let connection;
+  try {
+    const parameters = ['employeePayrollId', 'ruleId', 'adjustmentId']
+      .map(key => req.params[key])
+      .filter(value => value !== undefined);
+    if (parameters.some(value => !/^[1-9]\d{0,9}$/.test(value) || Number(value) > 4294967295)) {
+      return res.status(400).json({ message: 'Select a valid payroll record.' });
+    }
+    connection = await db.getConnection();
+    if (write) await connection.beginTransaction();
+    const data = await action(connection, req, ...parameters.map(Number));
+    if (write) await connection.commit();
+    res.set('Cache-Control', 'no-store').json({ success: true, data });
+  } catch (error) {
+    if (write && connection) await connection.rollback().catch(() => {});
+    if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ code: 'PAYROLL_DUPLICATE_REFERENCE', message: 'This effective date or adjustment reference is already recorded.' });
+    next(error);
+  } finally {
+    connection?.release();
+  }
+};
+router.get('/rule-versions', requirePermission(PERMISSIONS.PAYROLL_SETTINGS_MANAGE), payrollRuleRoute(listPayrollRuleVersions));
+router.post('/rule-versions', requirePermission(PERMISSIONS.PAYROLL_SETTINGS_MANAGE), payrollRuleRoute(addPayrollRuleVersion, true));
+router.post('/rule-versions/:ruleId/approve', requirePermission(PERMISSIONS.PAYROLL_SETTINGS_MANAGE), payrollRuleRoute(approvePayrollRuleVersion, true));
+router.post('/drafts/:employeePayrollId/adjustments', requirePermission(PERMISSIONS.PAYROLL_RECALCULATE_DRAFT), payrollRuleRoute(writePayrollAdjustment, true));
+router.delete('/drafts/:employeePayrollId/adjustments/:adjustmentId', requirePermission(PERMISSIONS.PAYROLL_RECALCULATE_DRAFT), payrollRuleRoute(voidPayrollAdjustment, true));
+router.post('/drafts/:employeePayrollId/tax-assessments', requirePermission(PERMISSIONS.PAYROLL_SETTINGS_MANAGE),
+  requirePermission(PERMISSIONS.PAYROLL_RECALCULATE_DRAFT), payrollRuleRoute(approvePayrollTaxAssessment, true));
 router.post('/payrolls/:employeePayrollId/undo/request',requirePermission(PERMISSIONS.PAYROLL_UNDO),async(req,res,next)=>{try{res.set('Cache-Control','no-store').json(await requestPayrollUndo(req.params.employeePayrollId,req.authUser.id,req.body))}catch(error){next(error)}});
 router.post('/payrolls/:employeePayrollId/undo/confirm',requirePermission(PERMISSIONS.PAYROLL_UNDO),async(req,res,next)=>{try{res.set('Cache-Control','no-store').json(await confirmPayrollUndo(req.params.employeePayrollId,req.authUser.id,req.body))}catch(error){next(error)}});
 router.get('/payrolls/:employeePayrollId/undo-history/:undoId/receipt',requirePermission(PERMISSIONS.PAYROLL_HISTORY_VIEW),async(req,res,next)=>{try{
@@ -41,6 +71,7 @@ router.get('/settings', requirePermission(PERMISSIONS.PAYROLL_SETTINGS_MANAGE), 
 router.put('/settings', requirePermission(PERMISSIONS.PAYROLL_SETTINGS_MANAGE), updateEmployeePayrollSettings);
 router.get('/period-preview', requirePermission(PERMISSIONS.EMPLOYEE_SALARY_VIEW), getPayrollPeriodPreview);
 router.get('/finance-export',requirePermission(PERMISSIONS.PAYROLL_SUMMARY_EXPORT),exportSalaryFinance);
+router.get('/reports', requirePermission(PERMISSIONS.PAYROLL_SUMMARY_EXPORT), getPayrollReport);
 router.get('/summary-export', requirePermission(PERMISSIONS.PAYROLL_SUMMARY_EXPORT), getPayrollSummaryExportData);
 router.get('/drafts', requirePermission(PERMISSIONS.EMPLOYEE_SALARY_VIEW), getDraftPayrolls);
 router.get('/history/:employeeId', requirePermission(PERMISSIONS.PAYROLL_HISTORY_VIEW), getEmployeeSalaryHistory);

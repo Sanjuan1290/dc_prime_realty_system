@@ -2,6 +2,7 @@ import {buildSignedFinanceCsv} from '../../services/financeTransferCsv.js';
 import { db } from '../../db/connect.js';
 import { writeAuditLog } from './auditLogs.controller.js';
 import { buildSalaryFinanceSnapshot } from '../../services/salaryFinanceExport.service.js';
+import { payrollReport, payrollReportCsv } from '../../services/payrollReporting.service.js';
 
 const date = value => {
   const s=String(value??'');
@@ -41,6 +42,31 @@ export async function exportSalaryFinance(req,res,next){
     res.set('Cache-Control','no-store').set('Content-Disposition',`attachment; filename="hr-salary-finance-${from}-${to}.${format}"`);
     res.type('text/csv; charset=utf-8').set('X-Content-Type-Options','nosniff').send(content);
   }catch(e){if(conn)await conn.rollback().catch(()=>{});next(e);}finally{conn?.release();}
+}
+
+export async function getPayrollReport(req, res, next) {
+  let connection;
+  try {
+    const { from, to } = range(req.query);
+    const type = String(req.query.type || 'monthly');
+    const employee = req.query.employee_id;
+    if (employee !== undefined && !/^[1-9]\d{0,9}$/.test(String(employee))) throw Object.assign(new Error('Select a valid employee filter.'), { statusCode: 400 });
+    connection = await db.getConnection();
+    const report = await payrollReport(connection, { type, from, to, employeeId: employee ? Number(employee) : null });
+    res.set('Cache-Control', 'no-store');
+    if (req.query.format === 'csv') {
+      await writeAuditLog(connection, req, {
+        action: 'payroll.report_csv_export', module: 'Payroll', entityType: 'payroll_report', entityId: type,
+        title: 'Payroll report CSV exported', metadata: { from, to, rows: report.rows.length, employeeId: employee || null },
+      });
+      return res.attachment(`hr-payroll-${type}-${from}-${to}.csv`).type('text/csv; charset=utf-8').send(payrollReportCsv(report));
+    }
+    return res.json({ success: true, data: report });
+  } catch (error) {
+    next(error);
+  } finally {
+    connection?.release();
+  }
 }
 
 export async function listHrAudit(req,res,next){

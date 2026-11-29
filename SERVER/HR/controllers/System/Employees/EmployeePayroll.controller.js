@@ -25,10 +25,13 @@ import {
 } from '../../../services/payrollCorrection.service.js';
 import {
   finalizePayroll,
+  getDraftAttendanceChangeStatus,
   getFinalizedAttendanceChangeStatus,
   getPayrollFinalizationReview,
 } from '../../../services/payrollFinalization.service.js';
 import {payrollUndoHistory} from '../../../services/payrollUndo.service.js';
+import { postInstallments } from '../../../services/payrollInstallment.service.js';
+import { summarizePayrollRegister } from '../../../services/payrollReporting.service.js';
 
 const getErrorMessage = (error) => error?.message || 'Payroll operation failed.';
 const numberId = (value) => {
@@ -135,7 +138,7 @@ export const getDraftPayrolls = async (req, res) => {
       payrollStatus: req.query.payroll_status,
       search: req.query.search,
     });
-    return res.json({ success: true, data });
+    return res.set('Cache-Control', 'no-store').json({ success: true, data, summary: summarizePayrollRegister(data) });
   } catch (error) {
     return sendError(res, error);
   } finally {
@@ -150,11 +153,12 @@ export const getDraftPayroll = async (req, res) => {
     if (!payrollId) return res.status(400).json({ success: false, message: 'Select a valid employee payroll.' });
     const data = await getPayrollDraftById(connection, payrollId);
     data.undo_history = await payrollUndoHistory(connection, payrollId);
+    if (data.payroll_status === 'draft') data.attendance_change = await getDraftAttendanceChangeStatus(connection, data, getManilaDateTime().date);
     if (['finalized', 'corrected', 'released'].includes(String(data.payroll_status || '').toLowerCase())) {
       data.attendance_change = await getFinalizedAttendanceChangeStatus(connection, data, getManilaDateTime().date);
       data.correction_history = await listPayrollCorrections(connection, payrollId);
     }
-    return res.json({ success: true, data });
+    return res.set('Cache-Control', 'no-store').json({ success: true, data });
   } catch (error) {
     return sendError(res, error);
   } finally {
@@ -229,9 +233,9 @@ export const getHistoricalFundReleaseReceipt = async (req, res) => {
 export const getPayrollEligibleEmployees = async (req, res) => {
   const connection = await db.getConnection();
   try {
-    const data = await listPayrollEligibleEmployees(connection);
     if (req.query.month && req.query.period_type) {
       const period = resolvePayrollPeriod({ month: req.query.month, periodType: req.query.period_type });
+      const data = await listPayrollEligibleEmployees(connection, null, period.periodStart);
       const settings = await getPayrollSettingsSnapshot(connection);
       const today = getManilaDateTime().date;
       const enriched = [];
@@ -240,7 +244,7 @@ export const getPayrollEligibleEmployees = async (req, res) => {
       }
       return res.json({ success: true, data: enriched, period });
     }
-    return res.json({ success: true, data });
+    return res.json({ success: true, data: await listPayrollEligibleEmployees(connection) });
   } catch (error) {
     return sendError(res, error);
   } finally {
@@ -257,27 +261,27 @@ export const generateDraftPayroll = async (req, res) => {
     if (req.body.employee_id && !requestedEmployeeId) {
       return res.status(400).json({ success: false, message: 'Select a valid employee.' });
     }
-    const employees = await listPayrollEligibleEmployees(connection, requestedEmployeeId);
+    const employees = await listPayrollEligibleEmployees(connection, requestedEmployeeId, period.periodStart);
     const today = getManilaDateTime().date;
     const generated = [];
     const skipped = [];
 
-    await connection.beginTransaction();
     for (const employee of employees) {
       try {
+        await connection.beginTransaction();
         const result = await calculateAndStoreDraftPayroll(connection, {
           employeeId: Number(employee.employee_id),
           period,
           today,
         });
-        generated.push({
+        const generatedPayroll = {
           employee_id: Number(employee.employee_id),
           employee_code: employee.employee_code,
           employee_name: employee.full_name,
           employee_payroll_id: result.payrollId,
           net_fund_release: result.payload.netFundRelease,
           warnings: result.payload.warnings,
-        });
+        };
 
         await writeAuditLog(connection, req, {
           actor: req.authUser,
@@ -310,7 +314,10 @@ export const generateDraftPayroll = async (req, res) => {
             warnings: result.payload.warnings,
           },
         });
+        await connection.commit();
+        generated.push(generatedPayroll);
       } catch (error) {
+        await connection.rollback();
         if (requestedEmployeeId) throw error;
         if (!error.statusCode || error.statusCode >= 500) console.error('[employee-payroll] Employee skipped due to server error', { employeeId: employee.employee_id, code: error.code, error });
         skipped.push({
@@ -325,8 +332,6 @@ export const generateDraftPayroll = async (req, res) => {
         });
       }
     }
-    await connection.commit();
-
     return res.status(201).json({
       success: true,
       message: requestedEmployeeId
@@ -548,8 +553,11 @@ export const releaseEmployeePayroll = async (req, res) => {
       releaseReference: req.body?.release_reference,
       releaseNotes: req.body?.release_notes,
       releaseWitnessName: req.body?.release_witness_name,
+      paymentMethod: req.body?.payment_method,
+      actualAmount: req.body?.actual_amount,
     });
     const released = await getPayrollDraftById(connection, payrollId);
+    await postInstallments(connection, released, req.authUser.id);
     // Same HR DB transaction: cash release and durable outgoing event either both commit or both roll back.
     await enqueueSalaryRelease(connection, released, release.releaseDate);
 
@@ -574,6 +582,8 @@ export const releaseEmployeePayroll = async (req, res) => {
         releaseReference: release.releaseReference,
         releaseNotes: release.releaseNotes,
         releaseWitnessName: release.releaseWitnessName,
+        paymentMethod: release.payment?.method || null,
+        actualReleasedAmount: release.payment?.amount || null,
         finalizedAt: released.finalized_at,
         finalizedByUserId: released.finalized_by_user_id,
       },

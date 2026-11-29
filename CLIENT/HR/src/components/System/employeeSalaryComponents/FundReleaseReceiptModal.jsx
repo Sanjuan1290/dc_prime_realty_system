@@ -62,7 +62,7 @@ const FundReleaseReceiptModal = ({ payrollId, undoId = null, canPrint = false, c
         <header className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-200 px-5 py-4 sm:px-6">
           <div>
             <div className="flex items-center gap-2 text-blue-700"><FiFileText /><span className="text-xs font-black uppercase tracking-[0.16em]">Fund Release Receipt</span></div>
-            <h2 className="mt-1 text-xl font-black text-slate-950">Acknowledgement Receipt for Fund Release</h2>
+            <h2 className="mt-1 text-xl font-black text-slate-950">Payroll Statement &amp; Acknowledgement Receipt for Fund Release</h2>
             <p className="mt-1 text-sm font-semibold text-slate-500">Preview, print, or save the receipt for this pay period.</p>
           </div>
           <button type="button" onClick={onClose} className="rounded-xl p-2 text-slate-500 hover:bg-slate-100"><FiX /></button>

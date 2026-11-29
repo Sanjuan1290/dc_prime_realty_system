@@ -7,6 +7,7 @@ import {enqueueSalaryReversal} from './salaryOutbox.service.js';
 import {writeAuditLog} from '../controllers/System/auditLogs.controller.js';
 import {getManilaDateTime} from '../controllers/System/Employees/attendanceLite.shared.js';
 import {payrollUndoEmailSettings,payrollUndoEmailFailure,sendPayrollUndoEmail} from './payrollUndoEmail.js';
+import { reverseInstallments } from './payrollInstallment.service.js';
 export {sendPayrollUndoEmail} from './payrollUndoEmail.js';
 
 const problem=(message,code='PAYROLL_UNDO_INVALID',statusCode=409)=>Object.assign(new Error(message),{code,statusCode});
@@ -40,6 +41,14 @@ function undoRequest(payroll,body) {
     if(typeof cash_date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(cash_date)||Number.isNaN(Date.parse(cash_date))||new Date(cash_date).toISOString().slice(0,10)!==cash_date||cash_date<payroll.released_date||cash_date>getManilaDateTime().date)throw problem('Choose an undo date between the payment date and today.','PAYROLL_UNDO_DATE_INVALID',400);
   }
   return {reason,cash_date};
+}
+async function verifyDependentPayroll(connection, payroll) {
+  if (!payroll.statutory_calculation) return;
+  const [[dependent]] = await connection.query(`SELECT p.employee_payroll_id FROM employee_payrolls p
+    WHERE p.employee_id=? AND p.payroll_status IN ('finalized','released')
+      AND CAST(JSON_UNQUOTE(JSON_EXTRACT(p.finalized_snapshot_json,'$.statutory_calculation.priorPayroll.id')) AS UNSIGNED)=?
+    LIMIT 1 FOR UPDATE`, [payroll.employee_id, payroll.employee_payroll_id]);
+  if (dependent) throw problem('A later finalized cutoff uses this payroll for monthly contributions. Undo the dependent cutoff first.', 'PAYROLL_UNDO_DEPENDENT_CUTOFF');
 }
 export async function requestPayrollUndo(payrollId,userId,body,{pool=db,mailer=sendPayrollUndoEmail,settings}={}) {
   payrollId=validId(payrollId);
@@ -89,8 +98,10 @@ export async function confirmPayrollUndo(payrollId,userId,body,{pool=db}={}) {
       throw problem('The password or email code is incorrect. Five failed attempts lock this code.','PAYROLL_UNDO_VERIFICATION_FAILED',403);
     }
     const action=undoRequest(payroll,parse(challenge.request_json));
+    await verifyDependentPayroll(connection, payroll);
     const receipt=buildFundReleaseReceipt(payroll,{today:getManilaDateTime().date});
     const reversal=payroll.payroll_status==='released'?await enqueueSalaryReversal(connection,payroll,action.cash_date):null;
+    if (payroll.payroll_status === 'released') await reverseInstallments(connection, payroll, action.cash_date, userId);
     const [history]=await connection.query(`INSERT INTO hr_payroll_undo_history(payroll_id,actor_user_id,actor_name,previous_status,reason,cash_date,snapshot_json,receipt_json,reversal_event_id)
       VALUES(?,?,?,?,?,?,?,?,?)`,[payrollId,userId,user.display_name_snapshot,payroll.payroll_status,action.reason,action.cash_date,JSON.stringify(payroll),JSON.stringify(receipt),reversal?.event_id||null]);
     await connection.query(`UPDATE employee_payrolls SET payroll_status='draft',finalized_snapshot_json=NULL,finalized_attendance_fingerprint=NULL,

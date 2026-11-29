@@ -133,6 +133,7 @@ export const buildFundReleaseReceipt = (payroll, { today = null } = {}) => {
   const deductions = source.deductions || {};
   const employee = source.employee || {};
   const period = source.period || {};
+  const statutory = official ? source.statutory_calculation : payroll?.statutory_calculation;
 
   const attendanceDeduction = n(deductions.attendance_deduction ?? payroll?.attendance_deduction);
   const halfMonthBasic = n(compensation.half_month_basic ?? payroll?.half_month_basic);
@@ -163,6 +164,8 @@ export const buildFundReleaseReceipt = (payroll, { today = null } = {}) => {
     preview_only: !official,
     finalized_snapshot_missing: finalizedStatus && !hasFinalizedSnapshot,
     receipt_date: receiptDate,
+    payroll_reference: `PAY-${payroll?.employee_payroll_id || ''}`,
+    employee_code: text(employee.code || payroll?.employee_code),
     employee_name: text(employee.name || payroll?.employee_name_snapshot),
     position: text(employee.position || payroll?.position_snapshot),
     department: text(employee.department || payroll?.department_snapshot),
@@ -203,7 +206,10 @@ export const buildFundReleaseReceipt = (payroll, { today = null } = {}) => {
     manual_additions_total: n(adjustments.manual_additions_total ?? payroll?.manual_additions_total),
     manual_deductions_total: manualDeductions,
     total: netFundRelease,
-    amount_in_words: amountToPhilippineWords(netFundRelease),
+    amount_in_words: statutory && statutory.net === null ? null : amountToPhilippineWords(netFundRelease),
+    statutory_calculation: statutory || null,
+    payment_method: text(payroll?.payment_method),
+    actual_released_amount: status === 'released' ? n(payroll?.actual_released_amount ?? netFundRelease) : null,
     // Each employee payout can have its own witness. For older records, use the period
     // witness if present; never fabricate a person's identity on a financial receipt.
     witness_name: text(payroll?.release_witness_name || payroll?.witness_name),

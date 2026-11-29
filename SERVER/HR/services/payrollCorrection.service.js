@@ -10,7 +10,7 @@ import {
   buildPayrollAttendanceFingerprintPayload,
   hashPayrollAttendanceFingerprint,
 } from './payrollFinalization.service.js';
-import { getPayrollDraftById, PAYROLL_CALCULATION_VERSION } from './employeePayroll.service.js';
+import { getPayrollDraftById, LEGACY_SHIFT_CALCULATION_VERSION } from './employeePayroll.service.js';
 
 const payrollError = (message, code = 'PAYROLL_CORRECTION_ERROR', statusCode = 409, data = null) => Object.assign(
   new Error(message),
@@ -90,6 +90,9 @@ export const validatePayrollCorrectionTarget = (payroll) => {
   }
   if (!payroll.finalized_snapshot) {
     throw payrollError('An immutable finalized snapshot is required before Salary Correction can be created.', 'FINALIZED_SNAPSHOT_REQUIRED', 409);
+  }
+  if (payroll.finalized_snapshot.statutory_calculation) {
+    throw payrollError('Use the verified Payroll Undo workflow before recalculating a statutory payroll.', 'STATUTORY_PAYROLL_UNDO_REQUIRED');
   }
   return status;
 };
@@ -207,7 +210,7 @@ const buildCurrentCorrectedSnapshot = async (connection, payroll, today) => {
     manual_deductions_total: manualDeductionsTotal,
     net_fund_release: netFundRelease,
     payroll_settings_snapshot: payrollSettings,
-    calculation_version: PAYROLL_CALCULATION_VERSION,
+    calculation_version: LEGACY_SHIFT_CALCULATION_VERSION,
     calculation_warnings: correctionWarnings({ attendance: attendance.summary, compensation, payrollSettings }),
   };
 

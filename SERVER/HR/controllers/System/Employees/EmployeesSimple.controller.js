@@ -40,12 +40,17 @@ const normalizePayload = (body = {}) => ({
   firstName: cleanText(body.first_name),
   middleName: nullableText(body.middle_name),
   lastName: cleanText(body.last_name),
+  email: Object.hasOwn(body, 'email') ? nullableText(body.email) : undefined,
+  contactNumber: Object.hasOwn(body, 'contact_number') ? nullableText(body.contact_number) : undefined,
+  address: Object.hasOwn(body, 'address') ? nullableText(body.address) : undefined,
   department: cleanText(body.department),
   position: cleanText(body.position),
   employmentType: employmentTypes.has(String(body.employment_type)) ? String(body.employment_type) : 'regular',
   status: statuses.has(String(body.employee_status)) ? String(body.employee_status) : 'active',
   hireDate: cleanText(body.hire_date),
   hireDateChangeReason: cleanText(body.hire_date_change_reason),
+  separationDate: Object.hasOwn(body, 'separated_on') ? nullableText(body.separated_on) : undefined,
+  separationReason: cleanText(body.separation_reason),
   monthlyBasicSalary: normalizeMoney(body.monthly_basic_salary ?? body.monthly_salary, 'Monthly Basic Salary'),
   riceAllowance: normalizeMoney(body.rice_allowance, 'Rice Allowance'),
   transportationAllowance: normalizeMoney(body.transportation_allowance, 'Transportation Allowance'),
@@ -70,6 +75,10 @@ const validatePayload = (payload, { requireCompensation = false } = {}) => {
     error.statusCode = 400;
     throw error;
   }
+  if ((payload.email && (payload.email.length > 150 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payload.email)))
+      || (payload.contactNumber?.length || 0) > 60 || (payload.address?.length || 0) > 2000) {
+    throw Object.assign(new Error('Enter valid contact information and an address of up to 2,000 characters.'), { statusCode: 400 });
+  }
 };
 
 const mapEmployee = (row) => ({
@@ -77,6 +86,29 @@ const mapEmployee = (row) => ({
   barcode_code: row.barcode_code || null,
   employment_label: row.employment_type === 'part_time' ? 'Part Time' : row.employment_type === 'probationary' ? 'Probationary' : row.employment_type === 'contractual' ? 'Contractual' : row.employment_type === 'intern' ? 'Intern' : 'Full Time',
 });
+
+async function recordSeparation(connection, req, employeeId, payload, hireDate, today) {
+  const [[previous]] = await connection.query('SELECT separated_on FROM employee_employment_separations WHERE employee_id=? FOR UPDATE', [employeeId]);
+  if (payload.separationDate === undefined || (previous?.separated_on || null) === payload.separationDate) {
+    if (previous?.separated_on && (previous.separated_on < hireDate || (previous.separated_on <= today && payload.status === 'active'))) {
+      throw Object.assign(new Error('Update the recorded separation before changing the hire date or reactivating this employee.'), { statusCode: 409 });
+    }
+    return;
+  }
+  const end = payload.separationDate;
+  if ((end && (normalizeHireDate(end) !== end || end < hireDate || (end <= today && payload.status === 'active')))
+      || payload.separationReason.length < 4 || payload.separationReason.length > 500) {
+    throw Object.assign(new Error('Provide a valid separation date on or after hire and a reason. Set employees who have separated to Inactive.'), { statusCode: 400 });
+  }
+  await connection.query(`INSERT INTO employee_employment_separations (employee_id,separated_on,reason,recorded_by) VALUES (?,?,?,?)
+    ON DUPLICATE KEY UPDATE separated_on=VALUES(separated_on),reason=VALUES(reason),recorded_by=VALUES(recorded_by)`,
+  [employeeId, end, payload.separationReason, req.authUser.id]);
+  await writeAuditLog(connection, req, {
+    action: 'employment.separation_updated', module: 'Employees', title: 'Employment separation updated',
+    entityType: 'employee', entityId: String(employeeId),
+    metadata: { previousDate: previous?.separated_on || null, newDate: end, reason: payload.separationReason },
+  });
+}
 
 const attachCurrentRestDays = async (connection, rows = [], asOfDate) => {
   const restDayMap = await getEmployeeRestDaysAsOf(
@@ -268,13 +300,18 @@ export const getEmployee = async (req, res) => {
     const [rows] = await connection.query(`
       SELECT e.employee_id, e.employee_code, e.barcode_code, e.first_name, e.middle_name, e.last_name,
              e.department, e.position, e.employment_type, e.hire_date, e.employee_status, e.created_at, e.updated_at,
+             e.email, e.contact_number, e.address, sep.separated_on,
              ${buildEmployeeNameSql('e')} AS full_name
-      FROM employees e WHERE e.employee_id = ? LIMIT 1
+      FROM employees e LEFT JOIN employee_employment_separations sep ON sep.employee_id=e.employee_id
+      WHERE e.employee_id = ? LIMIT 1
     `, [employeeId]);
     if (!rows[0]) return res.status(404).json({ message: 'Employee not found.' });
     const today = getManilaDateTime().date;
     const [employee] = await attachCurrentRestDays(connection, rows, today);
-    return res.json({ success: true, data: employee });
+    const runtime = await getAttendanceRuntimeSettings(connection);
+    return res.set('Cache-Control', 'no-store').json({ success: true, data: { ...employee, work_schedule: {
+      start: runtime.scheduledTimeIn, end: runtime.scheduledTimeOut, break_start: runtime.breakStart, break_minutes: runtime.breakMinutes,
+    } } });
   } catch (error) {
     return res.status(error.statusCode || 500).json({ message: getErrorMessage(error) });
   } finally { connection.release(); }
@@ -321,13 +358,15 @@ export const createEmployee = async (req, res) => {
     const [result] = await connection.query(`
       INSERT INTO employees (
         employee_code, barcode_code, first_name, middle_name, last_name, department,
+        email, contact_number, address,
         position, employment_type, hire_date, monthly_salary, rice_allowance,
         transportation_allowance, attendance_bonus_amount, employee_status,
         created_by_user_id, updated_by_user_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, [
       employeeCode.employeeCode, attendanceBarcode, payload.firstName, payload.middleName, payload.lastName,
-      employeeCode.department, payload.position, payload.employmentType, hireDate, payload.monthlyBasicSalary,
+      employeeCode.department, payload.email ?? null, payload.contactNumber ?? null, payload.address ?? null,
+      payload.position, payload.employmentType, hireDate, payload.monthlyBasicSalary,
       payload.riceAllowance, payload.transportationAllowance, payload.attendanceBonus, payload.status, actorId, actorId,
     ]);
 
@@ -351,6 +390,7 @@ export const createEmployee = async (req, res) => {
       actorId,
       reason: 'Initial employment and compensation record created with the employee.',
     });
+    await recordSeparation(connection, req, result.insertId, payload, hireDate, today);
 
     await writeAuditLog(connection, req, {
       actor: req.authUser,
@@ -420,6 +460,7 @@ export const updateEmployee = async (req, res) => {
       employeeId, previousHireDate: hireDate, newHireDate: requestedHireDate,
       reason: payload.hireDateChangeReason, actorId, today,
     });
+    await recordSeparation(connection, req, employeeId, payload, hireDateChange.current, today);
     // Ordinary employee edits take effect on the server's current Manila date.
     // Ignore client-submitted effective dates to prevent accidental backdating.
     const restDaysEffectiveFrom = today;
@@ -439,9 +480,12 @@ export const updateEmployee = async (req, res) => {
 
     await connection.query(`
       UPDATE employees SET first_name = ?, middle_name = ?, last_name = ?,
-        employee_status = ?, hire_date = ?, updated_by_user_id = ?
+        employee_status = ?, hire_date = ?, email = ?, contact_number = ?, address = ?, updated_by_user_id = ?
       WHERE employee_id = ?
-    `, [payload.firstName, payload.middleName, payload.lastName, payload.status, hireDateChange.current, actorId, employeeId]);
+    `, [payload.firstName, payload.middleName, payload.lastName, payload.status, hireDateChange.current,
+      payload.email === undefined ? rows[0].email : payload.email,
+      payload.contactNumber === undefined ? rows[0].contact_number : payload.contactNumber,
+      payload.address === undefined ? rows[0].address : payload.address, actorId, employeeId]);
 
     await writeAuditLog(connection, req, {
       actor: req.authUser,
@@ -559,15 +603,23 @@ export const updateEmployeeStatus = async (req, res) => {
     const employeeId = Number(req.params.employeeId);
     const status = statuses.has(String(req.body.employee_status)) ? String(req.body.employee_status) : null;
     if (!status) return res.status(400).json({ message: 'Select Active or Inactive.' });
-    const [rows] = await connection.query(`SELECT employee_code, ${buildEmployeeNameSql('employees')} AS full_name FROM employees WHERE employee_id = ? LIMIT 1`, [employeeId]);
-    if (!rows[0]) return res.status(404).json({ message: 'Employee not found.' });
+    await connection.beginTransaction();
+    const [rows] = await connection.query(`SELECT e.employee_code, e.employee_status, sep.separated_on, ${buildEmployeeNameSql('e')} AS full_name
+      FROM employees e LEFT JOIN employee_employment_separations sep ON sep.employee_id=e.employee_id WHERE e.employee_id=? LIMIT 1 FOR UPDATE`, [employeeId]);
+    if (!rows[0]) throw Object.assign(new Error('Employee not found.'), { statusCode: 404 });
+    if (status === 'active' && rows[0].separated_on && rows[0].separated_on <= getManilaDateTime().date) {
+      throw Object.assign(new Error('Use Edit Employee to correct the recorded separation before reactivating the employee.'), { statusCode: 409 });
+    }
     await connection.query('UPDATE employees SET employee_status = ?, updated_by_user_id = ? WHERE employee_id = ?', [status, req.authUser?.id || null, employeeId]);
     await writeAuditLog(connection, req, {
       actor: req.authUser, action: 'update', module: 'Employees', entityType: 'employee', entityId: String(employeeId),
       entityLabel: rows[0].full_name, title: 'Changed employee status', description: `${rows[0].full_name} is now ${status}.`,
+      metadata: { previousStatus: rows[0].employee_status, newStatus: status },
     });
+    await connection.commit();
     return res.json({ success: true, message: `Employee is now ${status}.`, status });
   } catch (error) {
+    await connection.rollback().catch(() => {});
     return res.status(error.statusCode || 500).json({ message: getErrorMessage(error) });
   } finally { connection.release(); }
 };

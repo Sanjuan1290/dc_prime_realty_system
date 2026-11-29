@@ -82,7 +82,27 @@ const fetchHr = async (path, options = {}, asBlob = false) => {
     catch(error){throw new ApiError(error.message,error)}
   }
   // Do not pass UI-only mutation policy data into fetch.
-  const { confirmationHandled, doubleCheck, confirmationToken, redirectOnUnavailable, timeoutMs = TIMEOUT_MS, ...fetchOptions } = options
+  const { confirmationHandled, doubleCheck, confirmationToken, redirectOnUnavailable, timeoutMs = TIMEOUT_MS, onUploadProgress, ...fetchOptions } = options
+  if (onUploadProgress) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest()
+      xhr.open(method, `${apiBase()}${normalized}`)
+      xhr.withCredentials = true
+      xhr.timeout = timeoutMs
+      xhr.responseType = 'json'
+      for (const [name, value] of Object.entries(fetchOptions.headers || {})) xhr.setRequestHeader(name, value)
+      xhr.upload.onprogress = event => {
+        if (event.lengthComputable) onUploadProgress(Math.round(100 * event.loaded / event.total))
+      }
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) resolve(xhr.response)
+        else reject(new ApiError(xhr.response?.message || `Upload failed (${xhr.status}).`, { status: xhr.status, code: xhr.response?.code }))
+      }
+      xhr.onerror = () => reject(new ApiError('HR API unavailable.', { code: 'SERVER_UNAVAILABLE' }))
+      xhr.ontimeout = () => reject(new ApiError('Upload timed out.', { code: 'REQUEST_TIMEOUT' }))
+      xhr.send(fetchOptions.body)
+    })
+  }
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), timeoutMs)
   try {

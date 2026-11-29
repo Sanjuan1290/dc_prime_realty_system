@@ -6,6 +6,7 @@ import { PAYROLL_PAID_WORK_MINUTES } from './payrollCalculation.service.js';
 import { getEffectiveCompensationForPeriod } from './payrollCompensation.service.js';
 import { clampPayrollAttendanceThrough } from './payrollPeriod.service.js';
 import { getPayrollSettingsSnapshot, payrollSettingsEqual } from './payrollSettings.service.js';
+import { calculateStatutoryDetail, latestPayrollTaxAssessment, payrollRuleContext } from './payrollStatutory.service.js';
 
 const payrollError = (message, code = 'PAYROLL_FINALIZATION_ERROR', statusCode = 409, data = null) => Object.assign(
   new Error(message),
@@ -15,7 +16,7 @@ const payrollError = (message, code = 'PAYROLL_FINALIZATION_ERROR', statusCode =
 const n = (value) => Number(value || 0);
 const text = (value) => value === null || value === undefined ? null : String(value);
 
-const attendanceRowSnapshot = (row = {}) => ({
+const attendanceRowSnapshot = (row = {}, includeStatutoryRows = false) => ({
   date: text(row.date),
   state: text(row.state),
   day_type: text(row.day_type ?? row.dayType),
@@ -29,6 +30,16 @@ const attendanceRowSnapshot = (row = {}) => ({
   rest_day_overtime_minutes: n(row.rest_day_overtime_minutes ?? Math.round(n(row.restDayOvertimeSeconds) / 60)),
   regular_holiday_minutes: n(row.regular_holiday_minutes ?? Math.round(n(row.regularHolidaySeconds) / 60)),
   special_holiday_minutes: n(row.special_holiday_minutes ?? Math.round(n(row.specialHolidaySeconds) / 60)),
+  ...(includeStatutoryRows ? {
+    attendance_id: row.attendance_id ?? row.attendanceId ?? null,
+    time_out_source: row.time_out_source ?? row.timeOutSource ?? null,
+    undertime_minutes: n(row.undertime_minutes ?? Math.round(n(row.undertimeSeconds) / 60)),
+    paid_leave_minutes: n(row.paid_leave_minutes ?? Math.round(n(row.paidLeaveSeconds) / 60)),
+    night_differential_minutes: n(row.night_differential_minutes ?? Math.round(n(row.nightDifferentialSeconds) / 60)),
+    holiday_on_rest_day: Boolean(row.holiday_on_rest_day ?? row.holidayOnRestDay),
+    holiday_overtime_minutes: n(row.holiday_overtime_minutes ?? Math.round(n(row.holidayOvertimeSeconds) / 60)),
+    rest_day_beyond_ordinary_minutes: n(row.rest_day_beyond_ordinary_minutes ?? Math.round(n(row.restDayBeyondOrdinarySeconds) / 60)),
+  } : {}),
 });
 
 const attendanceSummarySnapshot = ({ source = {}, regularWorkingMinutes = 0, attendanceCalculatedThrough = null }) => ({
@@ -52,13 +63,14 @@ export const buildPayrollAttendanceFingerprintPayload = ({
   regularWorkingMinutes,
   summary,
   rows = [],
+  includeStatutoryRows = false,
 }) => ({
   summary: attendanceSummarySnapshot({
     source: summary,
     regularWorkingMinutes,
     attendanceCalculatedThrough,
   }),
-  rows: rows.map(attendanceRowSnapshot),
+  rows: rows.map(row => attendanceRowSnapshot(row, includeStatutoryRows)),
 });
 
 export const hashPayrollAttendanceFingerprint = (payload) => createHash('sha256')
@@ -71,31 +83,40 @@ export const buildStoredPayrollAttendanceFingerprint = (payroll) => hashPayrollA
     regularWorkingMinutes: payroll.regular_working_minutes_snapshot,
     summary: payroll,
     rows: payroll.attendance_breakdown || [],
+    includeStatutoryRows: payroll.calculation_version === 'philippine-payroll-v1',
   })
 );
 
 const buildLiveAttendance = async (connection, payroll, today) => {
-  const attendanceThrough = clampPayrollAttendanceThrough({
+  const statutory = payroll.calculation_version === 'philippine-payroll-v1';
+  const ordinaryMinutes = statutory && payroll.statutory_calculation?.ruleVersions?.company?.approved_by
+    ? payroll.statutory_calculation.ruleVersions.company.rules.ordinaryMinutes : null;
+  const hireDate = text(payroll.employee_hire_date)?.slice(0, 10);
+  const calendarThrough = clampPayrollAttendanceThrough({
     periodStart: payroll.period_start,
     periodEnd: payroll.period_end,
     today,
   });
+  const end = statutory && text(payroll.employee_separation_date)?.slice(0, 10);
+  const attendanceThrough = end && end < calendarThrough ? (end < payroll.period_start ? payroll.period_start : end) : calendarThrough;
   const attendance = await getPayrollAttendanceSummary(connection, {
     employeeId: payroll.employee_id,
-    dateFrom: payroll.period_start,
+    dateFrom: statutory && hireDate && hireDate > payroll.period_start && hireDate <= attendanceThrough ? hireDate : payroll.period_start,
     dateTo: attendanceThrough,
     // Only legacy 8-hour-capped records use the old clock basis when verifying
     // their original fingerprint. New compressed-shift records use the full shift.
-    paidWorkMinutesOverride: /^employee-salary-260days-8hours-/.test(String(payroll.calculation_version || '')) ? PAYROLL_PAID_WORK_MINUTES : null,
+    paidWorkMinutesOverride: /^employee-salary-260days-8hours-/.test(String(payroll.calculation_version || '')) ? PAYROLL_PAID_WORK_MINUTES : ordinaryMinutes,
+    useOrdinaryPolicy: Boolean(ordinaryMinutes),
     // Previous payroll versions used the saved night seconds; do not make
     // unchanged attendance appear edited merely because this engine was upgraded.
-    nightDifferentialMode: /^(employee-salary-260days-8hours-night-|employee-salary-260days-compressed-shift-)/.test(String(payroll.calculation_version || '')) ? 'automatic' : 'legacy',
+    nightDifferentialMode: statutory || /^(employee-salary-260days-8hours-night-|employee-salary-260days-compressed-shift-)/.test(String(payroll.calculation_version || '')) ? 'automatic' : 'legacy',
   });
   const payload = buildPayrollAttendanceFingerprintPayload({
     attendanceCalculatedThrough: attendanceThrough,
     regularWorkingMinutes: attendance.schedule.regularWorkingMinutes,
     summary: attendance.summary,
     rows: attendance.rows,
+    includeStatutoryRows: statutory,
   });
   return {
     attendanceThrough,
@@ -152,6 +173,21 @@ export const compareAttendanceFingerprints = ({ finalizedPayload, currentPayload
 
   const beforeRowsHash = hashPayrollAttendanceFingerprint({ rows: finalizedPayload?.rows || [] });
   const afterRowsHash = hashPayrollAttendanceFingerprint({ rows: currentPayload?.rows || [] });
+  const statutoryRows = (currentPayload?.rows || []).some(row => Object.hasOwn(row, 'attendance_id'));
+  if (beforeRowsHash !== afterRowsHash && statutoryRows) {
+    const oldRows = new Map((finalizedPayload.rows || []).map(row => [row.date, row]));
+    const dates = new Set([...oldRows.keys(), ...(currentPayload.rows || []).map(row => row.date)]);
+    const liveRows = new Map((currentPayload.rows || []).map(row => [row.date, row]));
+    const describe = row => row ? [row.state?.replaceAll('_', ' '), [row.time_in, row.time_out].filter(Boolean).join('–'),
+      `${row.regular_attended_minutes} ordinary minutes`, `${row.overtime_minutes} overtime minutes`].filter(Boolean).join(' · ') : 'No saved row';
+    for (const date of dates) {
+      const beforeRow = oldRows.get(date);
+      const afterRow = liveRows.get(date);
+      if (JSON.stringify(beforeRow) !== JSON.stringify(afterRow)) {
+        differences.push({ field: `attendance:${date}`, label: date, before: describe(beforeRow), after: describe(afterRow) });
+      }
+    }
+  }
   if (beforeRowsHash !== afterRowsHash && !differences.length) {
     differences.push({
       field: 'attendance_breakdown',
@@ -161,6 +197,18 @@ export const compareAttendanceFingerprints = ({ finalizedPayload, currentPayload
     });
   }
   return differences;
+};
+
+export const getDraftAttendanceChangeStatus = async (connection, payroll, today) => {
+  if (payroll.payroll_status !== 'draft' || !payroll.statutory_calculation) return null;
+  const stored = buildPayrollAttendanceFingerprintPayload({
+    attendanceCalculatedThrough: payroll.attendance_calculated_through,
+    regularWorkingMinutes: payroll.regular_working_minutes_snapshot,
+    summary: payroll, rows: payroll.attendance_breakdown, includeStatutoryRows: true,
+  });
+  const current = await buildLiveAttendance(connection, payroll, today);
+  const changed = hashPayrollAttendanceFingerprint(stored) !== current.fingerprint;
+  return { changed, differences: changed ? compareAttendanceFingerprints({ finalizedPayload: stored, currentPayload: current.payload }) : [] };
 };
 
 export const buildFinalizedPayrollSnapshot = (payroll) => ({
@@ -175,6 +223,7 @@ export const buildFinalizedPayrollSnapshot = (payroll) => ({
   },
   employee: {
     name: text(payroll.employee_name_snapshot),
+    ...(payroll.statutory_calculation ? { code: text(payroll.employee_code) } : {}),
     position: text(payroll.position_snapshot),
     department: text(payroll.department_snapshot),
     employment_status: text(payroll.employment_status_snapshot),
@@ -185,6 +234,7 @@ export const buildFinalizedPayrollSnapshot = (payroll) => ({
     daily_rate: n(payroll.daily_rate),
     hourly_rate: n(payroll.hourly_rate_snapshot),
     minute_rate: n(payroll.minute_rate),
+    ...(payroll.statutory_calculation ? { effective_from: text(payroll.compensation_effective_from) } : {}),
   },
   attendance_settings: {
     regular_working_minutes: n(payroll.regular_working_minutes_snapshot),
@@ -196,7 +246,7 @@ export const buildFinalizedPayrollSnapshot = (payroll) => ({
   }),
   // Keep legacy fingerprint rows unchanged; persist night minutes in new official snapshots only.
   attendance_breakdown: (payroll.attendance_breakdown || []).map((row) => ({
-    ...attendanceRowSnapshot(row),
+    ...attendanceRowSnapshot(row, Boolean(payroll.statutory_calculation)),
     ...(row.night_differential_minutes !== undefined ? { night_differential_minutes: n(row.night_differential_minutes) } : {}),
     // Additional receipt metrics are frozen with the original payroll snapshot.
     ...(row.total_worked_minutes !== undefined ? { total_worked_minutes: n(row.total_worked_minutes) } : {}),
@@ -236,9 +286,14 @@ export const buildFinalizedPayrollSnapshot = (payroll) => ({
   net_fund_release: n(payroll.net_fund_release),
   calculation_version: text(payroll.calculation_version),
   calculation_warnings: payroll.calculation_warnings || [],
+  ...(payroll.statutory_calculation ? { statutory_calculation: payroll.statutory_calculation } : {}),
 });
 
-export const getPayrollFinalizationReview = async (connection, payroll, today) => {
+const keyOrder = (_key, value) => value && typeof value === 'object' && !Array.isArray(value)
+  ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value;
+const equalDetail = (left, right) => JSON.stringify(left, keyOrder) === JSON.stringify(right, keyOrder);
+
+export const getPayrollFinalizationReview = async (connection, payroll, today, { lock = false } = {}) => {
   if(payroll.calculation_version==='undo-recalculation-required')throw payrollError('Recalculate this Draft after undo before finalizing it again.','PAYROLL_UNDO_RECALCULATION_REQUIRED',409);
   if (payroll.payroll_status !== 'draft') {
     throw payrollError('Only Draft payroll can proceed to Final Review.', 'EMPLOYEE_PAYROLL_NOT_DRAFT', 409);
@@ -250,6 +305,7 @@ export const getPayrollFinalizationReview = async (connection, payroll, today) =
     regularWorkingMinutes: payroll.regular_working_minutes_snapshot,
     summary: payroll,
     rows: payroll.attendance_breakdown || [],
+    includeStatutoryRows: payroll.calculation_version === 'philippine-payroll-v1',
   });
   const storedAttendanceFingerprint = hashPayrollAttendanceFingerprint(storedAttendancePayload);
   const attendanceChanged = storedAttendanceFingerprint !== liveAttendance.fingerprint;
@@ -268,15 +324,45 @@ export const getPayrollFinalizationReview = async (connection, payroll, today) =
     periodStart: payroll.period_start,
     periodEnd: payroll.period_end,
     midPeriodChangeRule: currentPayrollSettings.mid_period_change_rule,
+    hireDate: text(payroll.employee_hire_date)?.slice(0, 10),
+    newHireProrationRule: currentPayrollSettings.new_hire_proration_rule,
   });
   const compensationChanged = !sameEffectiveCompensation(payroll, effectiveCompensation);
 
-  const holidayOvertimeDays = findUnsupportedHolidayOvertime(payroll.attendance_breakdown || []);
+  const holidayOvertimeDays = payroll.statutory_calculation ? [] : findUnsupportedHolidayOvertime(payroll.attendance_breakdown || []);
   const attendanceReviewDays = getPayrollAttendanceReviewDays(liveAttendance.attendance.rows);
   const incompletePunchDays = attendanceReviewDays.filter((day) => day.issue === 'incomplete');
+  let statutoryIssues = [{ dependency: 'recalculation', message: 'Recalculate this Draft with the Philippine payroll rules before finalizing.' }];
+  let statutoryChanged = false;
+  const storedStatutory = payroll.statutory_calculation;
+  if (storedStatutory && payroll.calculation_version === 'philippine-payroll-v1') {
+    const assessment = await latestPayrollTaxAssessment(connection, payroll.employee_payroll_id, { lock });
+    const taxDate = assessment?.plannedPaymentDate || payroll.scheduled_release_date || storedStatutory.tax.date;
+    const context = await payrollRuleContext(connection, { periodStart: payroll.period_start, periodEnd: payroll.period_end, taxDate, lock });
+    const policy = context.versions.company?.approved_by ? context.versions.company.rules : null;
+    if (policy && policy.ordinaryMinutes > liveAttendance.attendance.schedule.attendanceWorkingMinutes) {
+      context.issues.push({ dependency: 'company', message: 'Ordinary working minutes exceed scheduled paid time. Confirm with accountant/DOLE/BIR.' });
+    }
+    const current = await calculateStatutoryDetail(connection, {
+      context, employeeId: payroll.employee_id, payrollId: payroll.employee_payroll_id,
+      periodStart: payroll.period_start, periodEnd: payroll.period_end, hireDate: text(payroll.employee_hire_date)?.slice(0, 10),
+      separationDate: text(payroll.employee_separation_date)?.slice(0, 10),
+      taxDate, monthlyBasic: payroll.monthly_salary_snapshot, money: payroll, attendance: liveAttendance.attendance.summary,
+      payrollSettings: currentPayrollSettings, assessment, lock,
+    });
+    statutoryIssues = current.issues;
+    statutoryChanged = !equalDetail(current, storedStatutory);
+    if (current.net !== null && current.net !== Math.round(Number(payroll.net_fund_release) * 100)) {
+      statutoryIssues = [...statutoryIssues, { dependency: 'reconciliation', message: 'Saved net pay differs from the verified gross-to-net calculation. Recalculate this draft.' }];
+    }
+  }
+  if (today < payroll.period_end) statutoryIssues = [...statutoryIssues, { dependency: 'period', message: 'Complete the pay period and recalculate attendance before finalizing.' }];
   return {
     payroll,
-    can_finalize: !attendanceChanged && !scheduledHoursChanged && !compensationChanged && !payrollSettingsChanged && holidayOvertimeDays.length === 0 && incompletePunchDays.length === 0,
+    can_finalize: !attendanceChanged && !scheduledHoursChanged && !compensationChanged && !payrollSettingsChanged
+      && holidayOvertimeDays.length === 0 && incompletePunchDays.length === 0 && statutoryIssues.length === 0 && !statutoryChanged,
+    statutory_issues: statutoryIssues,
+    statutory_calculation_changed: statutoryChanged,
     scheduled_hours_changed_since_draft: scheduledHoursChanged,
     draft_scheduled_attendance_minutes: draftScheduledMinutes,
     current_scheduled_attendance_minutes: currentScheduledMinutes,
@@ -302,7 +388,7 @@ export const getPayrollFinalizationReview = async (connection, payroll, today) =
 };
 
 export const finalizePayroll = async (connection, { payroll, finalizedByUserId, today, attendanceReviewConfirmed = false, reviewedMissingDates = [] }) => {
-  const review = await getPayrollFinalizationReview(connection, payroll, today);
+  const review = await getPayrollFinalizationReview(connection, payroll, today, { lock: true });
   if (!review.can_finalize) {
     if (review.incomplete_punches_require_correction) {
       validateAttendanceFinalReview({ review, attendanceReviewConfirmed, reviewedMissingDates });
@@ -310,6 +396,7 @@ export const finalizePayroll = async (connection, { payroll, finalizedByUserId, 
     if (review.holiday_overtime_requires_review) {
       throw payrollError('Holiday overtime needs review. Separate holiday overtime pay is not available yet, so this Draft cannot be finalized.', 'PAYROLL_HOLIDAY_OVERTIME_REVIEW_REQUIRED', 409, review);
     }
+    if (review.statutory_issues.length) throw payrollError(review.statutory_issues[0].message, 'PAYROLL_STATUTORY_REVIEW_REQUIRED', 409, review);
     throw payrollError(
       'This Draft changed since its last calculation. Recalculate the Draft and review it again before Finalization.',
       'PAYROLL_FINAL_REVIEW_STALE',
@@ -321,6 +408,7 @@ export const finalizePayroll = async (connection, { payroll, finalizedByUserId, 
   validateAttendanceFinalReview({ review, attendanceReviewConfirmed, reviewedMissingDates });
 
   const snapshot = buildFinalizedPayrollSnapshot(payroll);
+  if (snapshot.statutory_calculation) snapshot.approval = { user_id: finalizedByUserId, at: new Date().toISOString() };
   await connection.query(`
     UPDATE employee_payrolls
     SET payroll_status = 'finalized',
@@ -346,6 +434,7 @@ export const getFinalizedAttendanceChangeStatus = async (connection, payroll, to
     regularWorkingMinutes: payroll.finalized_snapshot?.attendance_settings?.regular_working_minutes ?? payroll.regular_working_minutes_snapshot,
     summary: payroll.finalized_snapshot?.attendance ?? payroll,
     rows: payroll.finalized_snapshot?.attendance_breakdown ?? payroll.attendance_breakdown ?? [],
+    includeStatutoryRows: payroll.calculation_version === 'philippine-payroll-v1',
   });
   const finalizedFingerprint = payroll.finalized_attendance_fingerprint || hashPayrollAttendanceFingerprint(finalizedPayload);
   const current = await buildLiveAttendance(connection, payroll, today);

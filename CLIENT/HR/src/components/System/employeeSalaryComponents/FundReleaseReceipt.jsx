@@ -1,4 +1,5 @@
 import { formatPayrollDate } from './payrollFormatters'
+import StatutoryBreakdown, { centsMoney } from './StatutoryBreakdown'
 
 const amount = (value) => Number(value || 0).toLocaleString('en-PH', {
   minimumFractionDigits: 2,
@@ -19,6 +20,7 @@ const FundReleaseReceipt = ({ receipt }) => {
   if (!receipt) return null
 
   const position = receipt.position || '—'
+  const calculation = receipt.statutory_calculation
   const status = ({ regular: 'Regular', probationary: 'Probationary', contractual: 'Contractual', part_time: 'Part Time', intern: 'Intern' }[receipt.employment_status] || receipt.employment_status || '—')
   const rows = [
     { key: 'position', label: 'Position', custom: true, unit: receipt.department || '' },
@@ -49,6 +51,7 @@ const FundReleaseReceipt = ({ receipt }) => {
       {/* Included in the cloned print window as well as the in-app preview. */}
       <style>{`
         @media print {
+          @page { size: A4; margin: 0; }
           .fund-release-receipt.print-export-page {
             width: 210mm !important;
             max-width: 210mm !important;
@@ -64,6 +67,8 @@ const FundReleaseReceipt = ({ receipt }) => {
             break-inside: avoid;
             page-break-inside: avoid;
           }
+          .fund-release-receipt thead { display: table-header-group; }
+          .fund-release-receipt__acknowledgement { break-inside: avoid; page-break-inside: avoid; }
           .fund-release-receipt__signatures,
           .fund-release-receipt__amount,
           .fund-release-receipt__note {
@@ -78,10 +83,20 @@ const FundReleaseReceipt = ({ receipt }) => {
         </div>
       ) : null}
 
-      <p className="mb-5 text-[14px] font-medium">{formatPayrollDate(receipt.receipt_date)}</p>
-      <h1 className="mb-2 text-[17px] font-black">Acknowledgement Receipt for Fund Release:</h1>
+      <p className="mb-1 text-[14px] font-bold">D&amp;C Prime Realty</p>
+      <h1 className="mb-2 text-[17px] font-black">Payroll Statement &amp; Acknowledgement Receipt for Fund Release</h1>
+      <dl className="mb-4 grid grid-cols-2 gap-x-3 gap-y-1 text-[12px]">
+        {[
+          ['Payroll Reference', receipt.payroll_reference], ['Employee', receipt.employee_name],
+          ['Employee Code', receipt.employee_code], ['Position', position], ['Department', receipt.department], ['Employment Type', status],
+          ['Payroll Period', `${formatPayrollDate(receipt.pay_period?.start)} – ${formatPayrollDate(receipt.pay_period?.end)}`],
+          ['Release Date', receipt.released_date ? formatPayrollDate(receipt.released_date) : 'Pending release'],
+          ['Payment Method', ({ cash: 'Cash', bank_transfer: 'Bank Transfer', check: 'Check', other: 'Other' })[receipt.payment_method]],
+          ['Payment Reference', receipt.release_reference],
+        ].map(([label, value]) => <div key={label}><dt className="inline font-bold">{label} </dt><dd className="inline break-all">{value || '—'}</dd></div>)}
+      </dl>
 
-      <table className="w-full table-fixed border-collapse border border-black">
+      {calculation ? <StatutoryBreakdown detail={calculation} print /> : <table className="w-full table-fixed border-collapse border border-black">
         <colgroup>
           <col className="w-[24%]" />
           <col className="w-[31%]" />
@@ -121,7 +136,7 @@ const FundReleaseReceipt = ({ receipt }) => {
             <td className="border border-black px-2 py-2" />
           </tr>
         </tbody>
-      </table>
+      </table>}
 
       {receipt.unclassified_extra_minutes > 0 ? (
         <p className="fund-release-receipt__note mt-3 text-[11px] font-semibold leading-snug">
@@ -129,13 +144,13 @@ const FundReleaseReceipt = ({ receipt }) => {
           Review the applicable pay arrangement before finalizing. These hours are not automatically added as overtime.
         </p>
       ) : null}
-      <p className="fund-release-receipt__amount mt-4 text-[13px] font-medium leading-snug">
-        <span className="mr-1">Total Amount:</span>
-        <span className="font-bold uppercase">{receipt.amount_in_words}</span>
-        <span className="ml-1 font-bold">(PHP {amount(receipt.total)})</span>
+      <div className="fund-release-receipt__acknowledgement mt-4">
+      <p className="fund-release-receipt__amount border border-black px-3 py-2 text-[13px] font-medium leading-snug">
+        <strong className="block text-[14px]">{receipt.actual_released_amount != null ? `NET AMOUNT RELEASED ₱${amount(receipt.actual_released_amount)}` : `NET PAY ${calculation ? centsMoney(calculation.net) : `₱${amount(receipt.total)}`}`}</strong>
+        {receipt.amount_in_words && <span className="font-bold uppercase">{receipt.amount_in_words}</span>}
       </p>
-
-      <div className="fund-release-receipt__signatures mt-6 grid grid-cols-2 gap-10 text-[13px]">
+      <p className="mt-3 text-[12px]">I acknowledge receipt of the stated released amount. I retain all employee rights and claims.</p>
+      <div className="fund-release-receipt__signatures mt-5 grid grid-cols-3 gap-8 text-[13px]">
         <section>
           <p className="mb-9 font-medium">Received by:</p>
           <div className="pt-1">
@@ -144,12 +159,18 @@ const FundReleaseReceipt = ({ receipt }) => {
           </div>
         </section>
         <section>
+          <p className="mb-9 font-medium">Released by</p>
+          <p className="pt-1 font-black uppercase">{receipt.released_by_name || '\u00a0'}</p>
+          <p className="mt-1 font-medium">Signature and Date</p>
+        </section>
+        <section>
           <p className="mb-9 font-medium">Witness:</p>
           <div className="pt-1">
             <p className="font-black uppercase">{receipt.witness_name || '\u00a0'}</p>
             <p className="mt-1 font-medium">Signature and Date</p>
           </div>
         </section>
+      </div>
       </div>
     </article>
   )

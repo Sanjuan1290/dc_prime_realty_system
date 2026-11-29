@@ -612,6 +612,12 @@ export const getAttendanceRecords = async (req, res) => {
       'a.attendance_date BETWEEN ? AND ?',
     ];
 
+    if (req.query.employeeId !== undefined) {
+      if (!/^[1-9]\d{0,9}$/.test(String(req.query.employeeId))) return res.status(400).json({ message: 'Select a valid employee.' });
+      where.push('a.employee_id = ?');
+      params.push(Number(req.query.employeeId));
+    }
+
     if (search) {
       const keyword = `%${search}%`;
 

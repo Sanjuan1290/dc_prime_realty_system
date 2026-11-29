@@ -7,6 +7,7 @@ import ActionPanelModal, { ActionPanelButton } from '../../components/Shared/Act
 import StatusAlert from '../../components/Shared/StatusAlert'
 import ConfirmActionModal from '../../components/Shared/ConfirmActionModal'
 import EmployeeModal from '../../components/System/employeeComponents/EmployeeModal'
+import EmployeeProfileModal from '../../components/System/employeeComponents/EmployeeProfileModal'
 import EmploymentChangeModal from '../../components/System/employeeComponents/EmploymentChangeModal'
 import EmploymentHistoryModal from '../../components/System/employeeComponents/EmploymentHistoryModal'
 import SalaryHistoryModal from '../../components/System/employeeSalaryComponents/SalaryHistoryModal'
@@ -31,7 +32,13 @@ const Employees = () => {
   const canViewPayrollHistory = hasPermission(currentUserData?.user, PERMISSIONS.PAYROLL_HISTORY_VIEW)
   const canRelease = HR_FEATURE_FLAGS.payrollRelease && hasPermission(currentUserData?.user, PERMISSIONS.PAYROLL_RELEASE)
   const canPrintReceipt = hasPermission(currentUserData?.user, 'employee_salary.receipt.print')
-  const canExportReceipt = false // Batch 9: protected receipt route pending
+  const canExportReceipt = hasPermission(currentUserData?.user, PERMISSIONS.PAYROLL_RECEIPT_EXPORT)
+  const governmentIdAccess = {
+    view: hasPermission(currentUserData?.user, PERMISSIONS.GOVERNMENT_IDS_VIEW),
+    manage: HR_FEATURE_FLAGS.writesEnabled && hasPermission(currentUserData?.user, PERMISSIONS.GOVERNMENT_IDS_MANAGE),
+    reveal: hasPermission(currentUserData?.user, PERMISSIONS.GOVERNMENT_IDS_REVEAL),
+    review: HR_FEATURE_FLAGS.writesEnabled && hasPermission(currentUserData?.user, PERMISSIONS.GOVERNMENT_IDS_REVIEW),
+  }
   const queryClient = useQueryClient()
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('all')
@@ -48,6 +55,7 @@ const Employees = () => {
   const [historyEmployee, setHistoryEmployee] = useState(null)
   const [salaryHistoryEmployee, setSalaryHistoryEmployee] = useState(null)
   const [actionsEmployee, setActionsEmployee] = useState(null)
+  const [profileEmployee, setProfileEmployee] = useState(null)
 
   const queryString = useMemo(() => new URLSearchParams({
     page: String(page), limit: String(limit),
@@ -123,7 +131,7 @@ const Employees = () => {
               {employeesQuery.isLoading ? <tr><td colSpan={9} className="px-6 py-16 text-center font-semibold text-slate-500">Loading employees...</td></tr> : null}
               {!employeesQuery.isLoading && rows.length === 0 ? <tr><td colSpan={9} className="px-6 py-16 text-center"><p className="font-black text-slate-800">No employees yet</p><p className="mt-1 text-sm font-semibold text-slate-500">Add the first employee. The system generates a department-based Employee Code and a separate secure 10-digit Attendance Barcode.</p></td></tr> : null}
               {rows.map((employee) => <tr key={employee.employee_id} className="hover:bg-slate-50">
-                <td className="px-4 py-4"><p className="font-black text-slate-950">{employee.full_name}</p></td>
+                <td className="px-4 py-4"><button type="button" className="text-left font-black text-blue-700 hover:underline" onClick={() => setProfileEmployee(employee)}>{employee.full_name}</button></td>
                 <td className="px-4 py-4 font-mono font-black text-blue-700">{employee.employee_code}</td>
                 <td className="px-4 py-4"><span className="rounded-lg bg-slate-950 px-2.5 py-1.5 font-mono text-xs font-black tracking-[0.12em] text-white">{employee.barcode_code || 'Not generated'}</span></td>
                 <td className="px-4 py-4 font-semibold text-slate-800">{employee.position || '—'}</td>
@@ -166,7 +174,16 @@ const Employees = () => {
           onClick={() => runOtherAction(action.value, actionsEmployee)}
         />)}
       </ActionPanelModal> : null}
-      {showModal ? <EmployeeModal employee={selectedEmployee} departmentConfigs={departmentConfigs} departments={departments} onClose={() => setShowModal(false)} onSaved={(message) => setAlert({ type: 'success', message })} /> : null}
+      {showModal ? <EmployeeModal employee={selectedEmployee} departmentConfigs={departmentConfigs} departments={departments} governmentIdAccess={governmentIdAccess} onClose={() => setShowModal(false)} onSaved={(message) => setAlert({ type: 'success', message })} /> : null}
+      {profileEmployee ? <EmployeeProfileModal
+        employee={profileEmployee} governmentIdAccess={governmentIdAccess}
+        canViewCompensation={canViewEmploymentHistory} canViewPayroll={canViewPayrollHistory}
+        canViewInstallments={hasPermission(currentUserData?.user, PERMISSIONS.EMPLOYEE_COMPENSATION_MANAGE)} canManageInstallments={canManageCompensation}
+        canViewAttendance={hasPermission(currentUserData?.user, PERMISSIONS.ATTENDANCE_VIEW)}
+        onClose={() => setProfileEmployee(null)}
+        onEmploymentHistory={() => { setProfileEmployee(null); setHistoryEmployee(profileEmployee) }}
+        onPayrollHistory={() => { setProfileEmployee(null); setSalaryHistoryEmployee(profileEmployee) }}
+      /> : null}
       {compensationEmployee ? <EmploymentChangeModal employee={compensationEmployee} departmentConfigs={departmentConfigs} departments={departments} onClose={() => setCompensationEmployee(null)} onSaved={(message) => setAlert({ type: 'success', message })} /> : null}
       {historyEmployee ? <EmploymentHistoryModal employee={historyEmployee} onClose={() => setHistoryEmployee(null)} /> : null}
       {salaryHistoryEmployee ? <SalaryHistoryModal employee={salaryHistoryEmployee} canRelease={canRelease} canPrintReceipt={canPrintReceipt} canExportReceipt={canExportReceipt} onClose={() => setSalaryHistoryEmployee(null)} /> : null}

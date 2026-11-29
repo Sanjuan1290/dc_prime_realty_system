@@ -15,6 +15,9 @@ import { useFetch, useFetchPost } from '../../../utils/useFetch'
 import { employmentLabel, formatPayrollDate, money, payrollStatusLabel, payrollStatusTone } from './payrollFormatters'
 import PayrollRateExplanation from './PayrollRateExplanation.jsx'
 import { formatPayrollDuration } from './payrollTimeFormat.mjs'
+import StatutoryBreakdown from './StatutoryBreakdown'
+import PayrollAdjustments from './PayrollAdjustments'
+import PayrollTaxAssessment from './PayrollTaxAssessment'
 
 const Metric = ({ label, value, hint }) => <div className="rounded-xl border border-slate-200 bg-white p-3"><p className="text-[11px] font-black uppercase tracking-wide text-slate-400">{label}</p><p className="mt-1 text-base font-black text-slate-950">{value}</p>{hint ? <p className="mt-1 text-xs font-semibold text-slate-500">{hint}</p> : null}</div>
 
@@ -46,6 +49,7 @@ const SalaryDetailModal = ({ payrollId, canManagePayrollSettings = false, initia
     enabled: Boolean(payrollId),
   })
   const payroll = query.data?.data || null
+  const statutory = payroll?.statutory_calculation
   const officialStatus = ['finalized', 'corrected', 'released'].includes(String(payroll?.payroll_status || '').toLowerCase())
 
   const recalcMutation = useMutation({
@@ -88,6 +92,7 @@ const SalaryDetailModal = ({ payrollId, canManagePayrollSettings = false, initia
           <div className="flex gap-2 overflow-x-auto">
             <button type="button" onClick={() => setTab('salary')} className={`inline-flex h-10 shrink-0 items-center gap-2 rounded-t-xl px-4 text-sm font-black ${tab === 'salary' ? 'border border-b-white border-slate-200 bg-white text-blue-700' : 'text-slate-500 hover:text-slate-900'}`}><FiFileText />Salary Detail</button>
             <button type="button" onClick={() => setTab('attendance')} className={`inline-flex h-10 shrink-0 items-center gap-2 rounded-t-xl px-4 text-sm font-black ${tab === 'attendance' ? 'border border-b-white border-slate-200 bg-white text-blue-700' : 'text-slate-500 hover:text-slate-900'}`}><FiActivity />Attendance Breakdown</button>
+            <button type="button" onClick={() => setTab('tax')} className={`inline-flex h-10 shrink-0 items-center gap-2 rounded-t-xl px-4 text-sm font-black ${tab === 'tax' ? 'border border-b-white border-slate-200 bg-white text-blue-700' : 'text-slate-500 hover:text-slate-900'}`}>Tax and Contributions</button>
           </div>
         </div>
 
@@ -121,12 +126,23 @@ const SalaryDetailModal = ({ payrollId, canManagePayrollSettings = false, initia
 
             {officialStatus ? <section className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4"><p className="text-sm font-bold text-emerald-900">{payroll.payroll_status === 'released' ? 'Salary Released' : 'Salary Finalized'}</p><p className="mt-1 text-sm text-emerald-900">Finalized {payroll.finalized_at ? formatPayrollDate(payroll.finalized_at) : '—'}{payroll.finalized_by_name ? ` by ${payroll.finalized_by_name}` : ''}</p></section> : null}
 
+            {payroll.payroll_status === 'draft' && payroll.attendance_change?.changed && <details className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+              <summary className="cursor-pointer font-bold">Attendance changed since the last draft calculation</summary>
+              <p className="mt-2">Review the changed records and recalculate before finalization.</p>
+              <dl className="mt-2 divide-y divide-amber-200">
+                {payroll.attendance_change.differences.map(item => <div key={item.field} className="py-2">
+                  <dt className="font-bold">{item.label}</dt><dd>{item.before ?? '—'} → {item.after ?? '—'}</dd>
+                </div>)}
+              </dl>
+            </details>}
+
             {officialStatus && payroll.attendance_change?.changed ? <section className="rounded-2xl border border-amber-300 bg-amber-50 p-4"><div className="flex items-start gap-3"><FiAlertTriangle className="mt-0.5 shrink-0 text-amber-700" /><div><p className="font-black text-amber-950">Attendance changed after this payroll was finalized.</p><p className="mt-1 text-sm font-semibold leading-5 text-amber-900">This finalized salary remains unchanged. Review the saved attendance and payroll records before the next salary run.</p></div></div><div className="mt-3 divide-y divide-amber-200 rounded-xl border border-amber-200 bg-white px-3">{(payroll.attendance_change.differences || []).map((item) => <div key={item.field} className="flex items-center justify-between gap-4 py-2 text-xs font-bold text-slate-700"><span>{item.label}</span><span className="text-right">{String(item.before ?? '—')} → {String(item.after ?? '—')}</span></div>)}</div></section> : null}
 
             <section>
               <h3 className="mb-3 text-sm font-black uppercase tracking-wide text-slate-500">Salary and Pay Rates</h3>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
                 <Metric label="Monthly Basic Pay" value={money(payroll.monthly_salary_snapshot)} />
+                {payroll.compensation_effective_from && <Metric label="Compensation Effective Date" value={formatPayrollDate(payroll.compensation_effective_from)} />}
                 <Metric label="Basic Pay This Period" value={money(payroll.half_month_basic)} />
                 <Metric label="Daily Rate" value={money(payroll.daily_rate)} />
                 <Metric label="Hourly Rate" value={money(payroll.hourly_rate_snapshot)} />
@@ -134,7 +150,9 @@ const SalaryDetailModal = ({ payrollId, canManagePayrollSettings = false, initia
               </div>
             </section>
 
-            <PayrollRateExplanation payroll={payroll} />
+            {statutory?.ruleVersions.company?.approved_by
+              ? <p className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">Approved salary basis uses {statutory.ruleVersions.company.rules.annualWorkdays} annual workdays and {statutory.ruleVersions.company.rules.ordinaryMinutes} ordinary minutes per workday.</p>
+              : <PayrollRateExplanation payroll={payroll} />}
 
             <section className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-black uppercase tracking-wide text-slate-500">Applied Payroll Settings</h3><span className="text-xs font-bold text-slate-500">Revision {payroll.payroll_settings_snapshot?.settings_revision ?? '—'}</span></div>
@@ -154,11 +172,14 @@ const SalaryDetailModal = ({ payrollId, canManagePayrollSettings = false, initia
               <p className="mt-3 text-xs font-semibold text-slate-500">Attendance calculated through {formatPayrollDate(payroll.attendance_calculated_through, { short: true })}. Regular working day: {Number(payroll.regular_working_minutes_snapshot || 0)} minutes.</p>
             </section>
 
-            <section className="grid gap-4 lg:grid-cols-3">
+            {statutory ? <StatutoryBreakdown detail={statutory} /> : <section className="grid gap-4 lg:grid-cols-3">
               <div className="rounded-2xl border border-slate-200 p-4"><h3 className="border-b border-slate-200 pb-3 text-sm font-black uppercase tracking-wide text-slate-500">Earnings</h3><div className="divide-y divide-slate-100"><MoneyRow label="Basic Pay This Period" value={payroll.half_month_basic} /><MoneyRow label="Overtime Pay" value={payroll.overtime_pay} /><MoneyRow label="Rest-Day Overtime Rate" value={payroll.rest_day_overtime_pay} /><MoneyRow label="Regular Holiday Pay" value={payroll.regular_holiday_pay} /><MoneyRow label="Special Holiday Pay" value={payroll.special_holiday_pay} /><MoneyRow label="Night Differential" value={payroll.night_differential_pay} /><MoneyRow label="Manual Additions" value={payroll.manual_additions_total} /></div></div>
               <div className="rounded-2xl border border-slate-200 p-4"><h3 className="border-b border-slate-200 pb-3 text-sm font-black uppercase tracking-wide text-slate-500">Allowances</h3><div className="divide-y divide-slate-100"><MoneyRow label="Rice Allowance" value={payroll.rice_allowance} /><MoneyRow label="Transportation" value={payroll.transportation_allowance} /><MoneyRow label="Attendance Bonus" value={payroll.attendance_bonus} /></div></div>
               <div className="rounded-2xl border border-slate-200 p-4"><h3 className="border-b border-slate-200 pb-3 text-sm font-black uppercase tracking-wide text-slate-500">Deductions and Take-Home Pay</h3><div className="divide-y divide-slate-100"><MoneyRow label="Late or Absent Time" value={payroll.attendance_deduction} /><MoneyRow label="Manual Deductions" value={payroll.manual_deductions_total} /><MoneyRow label="Take-Home Pay" value={payroll.net_fund_release} strong /></div></div>
-            </section>
+            </section>}
+            {statutory && canRecalculate && payroll.payroll_status === 'draft' && <PayrollAdjustments
+              payrollId={payrollId} detail={statutory} onChanged={() => recalcMutation.mutate()}
+            />}
 
             {(payroll.correction_history || []).length ? <section className="rounded-2xl border border-violet-200 bg-violet-50 p-4"><p className="text-xs font-black uppercase tracking-wide text-violet-700">Correction History</p><div className="mt-3 space-y-2">{payroll.correction_history.map((item) => <div key={item.employee_payroll_correction_id} className="rounded-xl border border-violet-200 bg-white p-3"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-black text-slate-900">Correction #{item.employee_payroll_correction_id}</p><p className="text-xs font-semibold text-slate-500">{item.created_by_name ? `By ${item.created_by_name} · ` : ''}{String(item.created_at || '').replace('T', ' ').slice(0, 16)}</p></div><p className="mt-1 text-sm font-semibold text-slate-700">{item.reason}</p><p className="mt-2 text-xs font-bold text-slate-500">Net Fund Release: {money(item.before_snapshot?.net_fund_release)} → {money(item.after_snapshot?.net_fund_release)}</p></div>)}</div></section> : null}
 
@@ -167,15 +188,22 @@ const SalaryDetailModal = ({ payrollId, canManagePayrollSettings = false, initia
             {officialStatus ? <section className="rounded-2xl border border-slate-200 bg-slate-50 p-4"><p className="text-xs font-black uppercase tracking-wide text-slate-600">Official Receipt</p><p className="mt-1 text-sm font-semibold leading-6 text-slate-700">You can preview, print, or save the approved salary receipt. Approved salary corrections appear on this receipt.</p></section> : null}
             {payroll.payroll_status === 'released' ? <section className="rounded-2xl border border-emerald-300 bg-emerald-50 p-4"><div className="flex items-start gap-3"><FiCheckCircle className="mt-0.5 shrink-0 text-emerald-700" /><div><p className="font-black text-emerald-950">Fund Release Recorded</p><p className="mt-1 text-sm font-semibold leading-6 text-emerald-900">Released {payroll.released_date ? formatPayrollDate(payroll.released_date) : '—'}{payroll.released_by_name ? ` by ${payroll.released_by_name}` : ''}. The approved salary amounts are kept in the receipt.</p>{payroll.release_reference ? <p className="mt-1 text-sm font-bold text-emerald-900">Reference: {payroll.release_reference}</p> : null}{payroll.release_notes ? <p className="mt-1 whitespace-pre-wrap text-sm font-semibold text-emerald-900">Notes: {payroll.release_notes}</p> : null}</div></div></section> : null}
           </div> : null}
+          {payroll && tab === 'tax' && <>
+            <StatutoryBreakdown detail={statutory} taxOnly />
+            {statutory && canRecalculate && canManagePayrollSettings && payroll.payroll_status === 'draft' && <PayrollTaxAssessment
+              payrollId={payrollId} tax={statutory.tax} periodEnd={payroll.period_end}
+              scheduledPaymentDate={payroll.scheduled_release_date} onChanged={() => recalcMutation.mutate()}
+            />}
+          </>}
 
           {!query.isLoading && payroll && tab === 'attendance' ? <div className="space-y-4">
             <section className="rounded-2xl border border-blue-200 bg-blue-50 p-4"><p className="text-sm font-black text-blue-900">Attendance source for {payroll.period_label}</p><p className="mt-1 text-xs font-semibold leading-5 text-blue-800">{officialStatus ? 'These attendance records were used to finalize this salary. Later attendance changes do not change this pay period.' : 'These attendance records were used for the draft. Recalculate the draft after fixing attendance.'}</p></section>
             <div className="overflow-x-auto rounded-2xl border border-slate-200">
               <table className="min-w-[1200px] w-full text-sm">
-                <thead className="border-b border-slate-200 bg-slate-50"><tr>{['Date', 'Day Type', 'Status', 'Time In', 'Time Out', 'Regular Time', 'Late (min)', 'Overtime', 'Rest Day OT', 'Regular Holiday', 'Special Holiday', 'Night Hrs'].map((head) => <th key={head} className="px-4 py-3 text-left text-xs font-black uppercase tracking-wide text-slate-500">{head}</th>)}</tr></thead>
+                <thead className="border-b border-slate-200 bg-slate-50"><tr>{['Date', 'Day Type', 'Status', 'Time In', 'Time Out', 'Regular Time', 'Late (min)', 'Undertime', 'Overtime', 'Rest Day OT', 'Regular Holiday', 'Special Holiday', 'Night Hrs'].map((head) => <th key={head} className="px-4 py-3 text-left text-xs font-black uppercase tracking-wide text-slate-500">{head}</th>)}</tr></thead>
                 <tbody className="divide-y divide-slate-100">
-                  {!breakdown.length ? <tr><td colSpan={12} className="px-5 py-12 text-center font-semibold text-slate-500">No attendance rows were recorded for this calculation range.</td></tr> : null}
-                  {breakdown.map((row) => <tr key={row.date} className="hover:bg-slate-50"><td className="px-4 py-3 font-black text-slate-900">{formatPayrollDate(row.date, { short: true })}</td><td className="px-4 py-3 font-semibold text-slate-700">{dayTypeLabel(row.day_type)}</td><td className="px-4 py-3 font-semibold text-slate-700">{stateLabel(row)}</td><td className="px-4 py-3 font-mono text-xs font-semibold text-slate-700">{row.time_in || '—'}</td><td className="px-4 py-3 font-mono text-xs font-semibold text-slate-700">{row.time_out || '—'}</td><td className="px-4 py-3 font-semibold text-slate-700">{formatPayrollDuration(row.regular_attended_minutes)}</td><td className="px-4 py-3 font-semibold text-slate-700">{Number(row.late_minutes || 0).toLocaleString('en-PH')} min</td><td className="px-4 py-3 font-semibold text-slate-700">{formatPayrollDuration(row.overtime_minutes)}</td><td className="px-4 py-3 font-semibold text-slate-700">{formatPayrollDuration(row.rest_day_overtime_minutes)}</td><td className="px-4 py-3 font-semibold text-slate-700">{formatPayrollDuration(row.regular_holiday_minutes)}</td><td className="px-4 py-3 font-semibold text-slate-700">{formatPayrollDuration(row.special_holiday_minutes)}</td><td className="px-4 py-3 font-semibold text-slate-700">{formatPayrollDuration(row.night_differential_minutes)}</td></tr>)}
+                  {!breakdown.length ? <tr><td colSpan={13} className="px-5 py-12 text-center font-semibold text-slate-500">No attendance rows were recorded for this calculation range.</td></tr> : null}
+                  {breakdown.map((row) => <tr key={row.date} className="hover:bg-slate-50"><td className="px-4 py-3 font-black text-slate-900">{formatPayrollDate(row.date, { short: true })}</td><td className="px-4 py-3 font-semibold text-slate-700">{dayTypeLabel(row.day_type)}</td><td className="px-4 py-3 font-semibold text-slate-700">{stateLabel(row)}</td><td className="px-4 py-3 font-mono text-xs font-semibold text-slate-700">{row.time_in || '—'}</td><td className="px-4 py-3 font-mono text-xs font-semibold text-slate-700">{row.time_out || '—'}</td><td className="px-4 py-3 font-semibold text-slate-700">{formatPayrollDuration(row.regular_attended_minutes)}</td><td className="px-4 py-3 font-semibold text-slate-700">{Number(row.late_minutes || 0).toLocaleString('en-PH')} min</td><td className="px-4 py-3 font-semibold text-slate-700">{formatPayrollDuration(row.undertime_minutes)}</td><td className="px-4 py-3 font-semibold text-slate-700">{formatPayrollDuration(row.overtime_minutes)}</td><td className="px-4 py-3 font-semibold text-slate-700">{formatPayrollDuration(row.rest_day_overtime_minutes)}</td><td className="px-4 py-3 font-semibold text-slate-700">{formatPayrollDuration(row.regular_holiday_minutes)}</td><td className="px-4 py-3 font-semibold text-slate-700">{formatPayrollDuration(row.special_holiday_minutes)}</td><td className="px-4 py-3 font-semibold text-slate-700">{formatPayrollDuration(row.night_differential_minutes)}</td></tr>)}
                 </tbody>
               </table>
             </div>

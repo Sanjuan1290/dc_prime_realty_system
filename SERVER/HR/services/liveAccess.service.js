@@ -1,7 +1,11 @@
 import {readFileSync} from 'node:fs';
 // Add only HR-owned schema and grants. No business rows are rewritten at startup.
 export async function ensureLiveAccess(db){
-  for (const sql of readFileSync(new URL('../migrations/20261118_payroll_undo.sql',import.meta.url),'utf8').split(';').map(s=>s.trim()).filter(Boolean)) await db.query(sql);
+  for (const migration of ['20261118_payroll_undo.sql', '20261129_government_ids.sql', '20261129_payroll_calculation.sql']) {
+    for (const sql of readFileSync(new URL(`../migrations/${migration}`, import.meta.url), 'utf8').split(';').map(s => s.trim()).filter(Boolean)) {
+      await db.query(sql);
+    }
+  }
   const permissions=[['audit.view','View HR and payroll audit history'],['employee_salary.receipt.print','Print finalized payroll receipts'],['employee_salary.receipt.export','Export finalized payroll receipts']];
   await db.query('INSERT IGNORE INTO hr_permissions(permission_code,description) VALUES (?,?),(?,?),(?,?)',permissions.flat());
   await db.query(`INSERT IGNORE INTO hr_role_permissions(role_code,permission_code)

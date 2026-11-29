@@ -23,15 +23,22 @@ const ReleasePayrollModal = ({ payroll, onClose, onReleased }) => {
   const [releaseDate, setReleaseDate] = useState(manilaDateOnly())
   const [witnessName, setWitnessName] = useState(payroll?.release_witness_name || payroll?.witness_name || '')
   const [notes, setNotes] = useState('')
+  const [method, setMethod] = useState('')
+  const [reference, setReference] = useState('')
+  const statutory = payroll?.statutory_calculation || payroll?.finalized_snapshot?.statutory_calculation
+  const [actualAmount, setActualAmount] = useState('')
 
   const payrollId = Number(payroll?.employee_payroll_id || 0)
-  const canSubmit = useMemo(() => payrollId > 0 && /^\d{4}-\d{2}-\d{2}$/.test(releaseDate), [payrollId, releaseDate])
+  const canSubmit = useMemo(() => payrollId > 0 && /^\d{4}-\d{2}-\d{2}$/.test(releaseDate)
+    && (!statutory || Boolean(method && reference.trim() && /^\d+(?:\.\d{1,2})?$/.test(actualAmount))), [payrollId, releaseDate, statutory, method, reference, actualAmount])
 
   const mutation = useMutation({
     mutationFn: () => useFetchPost(`/employee-payroll/payrolls/${payrollId}/release`, {
       release_date: releaseDate,
       release_witness_name: witnessName.trim() || null,
       release_notes: notes.trim() || null,
+      release_reference: reference.trim() || null,
+      ...(statutory ? { payment_method: method, actual_amount: actualAmount } : {}),
     }, { confirmationHandled: 'compact' }),
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ['employee-salary'] })
@@ -45,7 +52,7 @@ const ReleasePayrollModal = ({ payroll, onClose, onReleased }) => {
 
   return (
     <div className="fixed inset-0 z-[96] flex items-center justify-center bg-slate-950/70 p-3 backdrop-blur-sm sm:p-5">
-      <div role="dialog" aria-modal="true" aria-label="Mark Payroll as Released" className="w-full max-w-2xl overflow-hidden rounded-3xl bg-white shadow-2xl">
+      <div role="dialog" aria-modal="true" aria-label="Mark Payroll as Released" className="max-h-[94vh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-white shadow-2xl">
         <header className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4 sm:px-6">
           <div>
             <div className="flex items-center gap-2 text-emerald-700"><FiDollarSign /><span className="text-xs font-black uppercase tracking-[0.16em]">Fund Release</span></div>
@@ -66,6 +73,13 @@ const ReleasePayrollModal = ({ payroll, onClose, onReleased }) => {
           </section>
 
           <label className="block"><span className="mb-1.5 block text-xs font-black uppercase tracking-wide text-slate-500">Released Date *</span><input type="date" required min={payroll?.period_end} max={manilaDateOnly()} value={releaseDate} onChange={(event) => setReleaseDate(event.target.value)} className="h-11 w-full rounded-xl border border-slate-300 px-3 text-sm font-semibold" /></label>
+          {statutory && <div className="grid gap-3 sm:grid-cols-2">
+            <label className="grid gap-1 text-sm font-bold text-slate-700">Payment Method<select className="h-11 rounded-xl border border-slate-300 px-3" value={method} onChange={event => setMethod(event.target.value)}>
+              <option value="">Select payment method</option><option value="cash">Cash</option><option value="bank_transfer">Bank Transfer</option><option value="check">Check</option><option value="other">Other</option>
+            </select></label>
+            <label className="grid gap-1 text-sm font-bold text-slate-700">Actual Released Amount<input className="h-11 rounded-xl border border-slate-300 px-3" inputMode="decimal" value={actualAmount} onChange={event => setActualAmount(event.target.value)} /></label>
+            <label className="grid gap-1 text-sm font-bold text-slate-700 sm:col-span-2">Payment Reference<input className="h-11 rounded-xl border border-slate-300 px-3" value={reference} maxLength={180} onChange={event => setReference(event.target.value)} /></label>
+          </div>}
           <label className="block">
             <span className="mb-1.5 block text-xs font-black uppercase tracking-wide text-slate-500">Witness Name</span>
             <input value={witnessName} onChange={(event) => setWitnessName(event.target.value)} maxLength={180} placeholder="Name to print below the witness signature line" className="h-11 w-full rounded-xl border border-slate-300 px-3 text-sm font-semibold" />

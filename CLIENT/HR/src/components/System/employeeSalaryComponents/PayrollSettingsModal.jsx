@@ -4,15 +4,17 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FiSave, FiSettings, FiX } from 'react-icons/fi'
 import StatusAlert from '../../Shared/StatusAlert'
 import { useFetch, useFetchPut } from '../../../utils/useFetch'
+import PayrollRuleVersions from './PayrollRuleVersions'
 
 // Keep API/database keys unchanged. Only the labels displayed to staff are simplified.
 const numericFields = [
   ['regular_ot_multiplier', 'Regular Overtime Rate (× hourly pay)', '×'],
   ['rest_day_ot_multiplier', 'Rest-Day Work Rate (× hourly pay)', '×'],
+  ['regular_holiday_multiplier', 'Regular Holiday Work Rate', '×'],
+  ['regular_holiday_ot_multiplier', 'Regular Holiday Overtime Rate', '×'],
+  ['special_holiday_multiplier', 'Special Non-Working Holiday Work Rate', '×'],
+  ['special_holiday_ot_multiplier', 'Special Non-Working Holiday Overtime Rate', '×'],
 ]
-// Historical holiday overtime columns are preserved, not exposed as new settings.
-const legacyHolidayOtKeys = ['regular_holiday_ot_multiplier', 'special_holiday_ot_multiplier']
-const sameHolidayRate = (data) => data.regular_holiday_multiplier === data.special_holiday_multiplier
 
 const cleanInput = (value) => value === null || value === undefined ? '' : String(value)
 const payloadValue = (value) => String(value ?? '').trim() === '' ? null : Number(value)
@@ -60,8 +62,6 @@ const PayrollSettingsModal = ({ onClose, onSaved, initialSection = null }) => {
     const data = settingsQuery.data.data
     setForm({
       ...Object.fromEntries(numericFields.map(([key]) => [key, cleanInput(data[key])])),
-      ...Object.fromEntries(legacyHolidayOtKeys.map((key) => [key, cleanInput(data[key])])),
-      holiday_multiplier: sameHolidayRate(data) ? cleanInput(data.regular_holiday_multiplier) : '',
       night_differential_percentage: cleanInput(data.night_differential_percentage),
       mid_period_change_rule: data.mid_period_change_rule || 'period_boundary_only',
       first_half_payday: cleanInput(data.first_half_payday ?? 22),
@@ -74,9 +74,6 @@ const PayrollSettingsModal = ({ onClose, onSaved, initialSection = null }) => {
   const saveMutation = useMutation({
     mutationFn: () => useFetchPut('/employee-payroll/settings', {
       ...Object.fromEntries(numericFields.map(([key]) => [key, payloadValue(form?.[key])])),
-      regular_holiday_multiplier: payloadValue(form?.holiday_multiplier),
-      special_holiday_multiplier: payloadValue(form?.holiday_multiplier),
-      ...Object.fromEntries(legacyHolidayOtKeys.map((key) => [key, payloadValue(form?.[key])])),
       night_differential_percentage: payloadValue(form?.night_differential_percentage),
       mid_period_change_rule: 'period_boundary_only',
       first_half_payday: Number(form?.first_half_payday),
@@ -91,8 +88,6 @@ const PayrollSettingsModal = ({ onClose, onSaved, initialSection = null }) => {
     },
   })
 
-  const holidayRatesDiffer = settingsQuery.data?.data && !sameHolidayRate(settingsQuery.data.data)
-  const sharedHolidayRateRequired = holidayRatesDiffer && String(form?.holiday_multiplier ?? '').trim() === ''
   const set = (key, value) => setForm((current) => ({ ...(current || {}), [key]: value }))
 
   const fieldClass = 'mt-2 h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100'
@@ -107,6 +102,7 @@ const PayrollSettingsModal = ({ onClose, onSaved, initialSection = null }) => {
         </header>
 
         <div ref={settingsBodyRef} className="space-y-5 overflow-y-auto p-5 sm:p-6">
+          <PayrollRuleVersions />
           {settingsQuery.isLoading ? <StatusAlert type="loading" message="Loading payroll settings..." /> : null}
           {settingsQuery.isError ? <StatusAlert type="error" message={settingsQuery.error?.message || 'Unable to load payroll settings.'} /> : null}
           {saveMutation.isError ? <StatusAlert type="error" message={saveMutation.error?.message || 'Unable to save payroll settings.'} /> : null}
@@ -144,8 +140,7 @@ const PayrollSettingsModal = ({ onClose, onSaved, initialSection = null }) => {
 
             <section>
               <h3 className="text-base font-black text-slate-900">Extra Pay Rates</h3>
-              <p className="mt-1 mb-3 text-xs font-medium text-slate-600">Enter company-approved rates only. Leave unapproved rates blank; extra pay for those hours will be ₱0.00 in a draft.</p>
-              {holidayRatesDiffer ? <p role="alert" className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900">Existing holiday rates differ. Enter one approved Holiday Pay Rate before saving.</p> : null}
+              <p className="mt-1 mb-3 text-xs font-medium text-slate-600">Enter approved hours multipliers for the amount due in addition to basic pay. Final review flags hours that require an approved rate.</p>
               <div className="grid gap-3 sm:grid-cols-2">
                 {numericFields.map(([key, label, unit]) => (
                   <label key={key} className={fieldCardClass}>
@@ -156,13 +151,6 @@ const PayrollSettingsModal = ({ onClose, onSaved, initialSection = null }) => {
                     </div>
                   </label>
                 ))}
-                <label className={fieldCardClass}>
-                  <span className="block text-sm font-bold text-slate-800">Holiday Pay Rate (× hourly pay)</span>
-                  <div className="relative">
-                    <input type="number" min="0" step="0.0001" value={form.holiday_multiplier} onChange={(event) => set('holiday_multiplier', event.target.value)} placeholder="Not set" className={`${fieldClass} pr-10`} />
-                    <span className="pointer-events-none absolute right-4 top-[1.15rem] text-sm font-bold text-slate-500">×</span>
-                  </div>
-                </label>
                 <label className={fieldCardClass}>
                   <span className="block text-sm font-bold text-slate-800">Night Shift Extra Pay</span>
                   <div className="relative">
@@ -187,7 +175,7 @@ const PayrollSettingsModal = ({ onClose, onSaved, initialSection = null }) => {
 
         <footer className="flex flex-col-reverse gap-2 border-t border-slate-200 bg-slate-50 px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
           <button type="button" onClick={onClose} className="h-11 rounded-xl border border-slate-300 bg-white px-5 text-sm font-bold text-slate-700">Cancel</button>
-          <button type="button" onClick={() => saveMutation.mutate()} disabled={!form || saveMutation.isPending || sharedHolidayRateRequired} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50"><FiSave />{saveMutation.isPending ? 'Saving...' : 'Save Changes'}</button>
+          <button type="button" onClick={() => saveMutation.mutate()} disabled={!form || saveMutation.isPending} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50"><FiSave />{saveMutation.isPending ? 'Saving...' : 'Save Changes'}</button>
         </footer>
       </div>
     </div>

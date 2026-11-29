@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FiArrowLeft, FiArrowRight, FiCheckCircle, FiRefreshCw, FiSave, FiX } from 'react-icons/fi'
 import StatusAlert from '../../Shared/StatusAlert'
 import Code128Barcode from './Code128Barcode'
-import { useFetchPost, useFetchPut } from '../../../utils/useFetch'
+import GovernmentIds from './GovernmentIds'
+import { useFetch, useFetchPost, useFetchPut } from '../../../utils/useFetch'
 
 const WEEKDAYS = [
   ['monday', 'Monday'], ['tuesday', 'Tuesday'], ['wednesday', 'Wednesday'], ['thursday', 'Thursday'],
@@ -36,14 +37,20 @@ const normalizeConfigs = (departmentConfigs = [], departments = []) => {
   return (departments || []).filter(Boolean).map((name) => ({ name, prefix: '' }))
 }
 
-const EmployeeModal = ({ employee, departmentConfigs = [], departments = [], onClose, onSaved }) => {
+const EmployeeModal = ({ employee, departmentConfigs = [], departments = [], governmentIdAccess, onClose, onSaved }) => {
   const isEdit = Boolean(employee?.employee_id)
   const queryClient = useQueryClient()
+  const profile = useQuery({
+    queryKey: ['employees', employee?.employee_id],
+    queryFn: () => useFetch(`/employees/${employee.employee_id}`),
+    enabled: isEdit,
+  })
   const configs = useMemo(() => normalizeConfigs(departmentConfigs, departments), [departmentConfigs, departments])
   const configuredNames = useMemo(() => configs.map((item) => item.name), [configs])
   const initialDepartment = employee?.department || configuredNames[0] || ''
 
   const [step, setStep] = useState(isEdit ? 'edit' : 'details')
+  const [showGovernmentIds, setShowGovernmentIds] = useState(false)
   const [notice, setNotice] = useState(null)
   const [preview, setPreview] = useState(null)
   const [savedEmployee, setSavedEmployee] = useState(null)
@@ -183,6 +190,7 @@ const EmployeeModal = ({ employee, departmentConfigs = [], departments = [], onC
 
   const saveEmployee = (event) => {
     event?.preventDefault?.()
+    if (step === 'saved' || showGovernmentIds) return
     if (!validateDetails()) return
     if (!isEdit && !preview?.employee_code) {
       setNotice({ type: 'warning', message: 'Generate the Employee Code before saving.' })
@@ -219,11 +227,15 @@ const EmployeeModal = ({ employee, departmentConfigs = [], departments = [], onC
           </div>
           <button type="button" onClick={closeModal} className="rounded-xl p-2 text-slate-500 hover:bg-slate-100"><FiX /></button>
         </header>
+        {isEdit && governmentIdAccess?.view && <nav aria-label="Employee sections" className="flex gap-2 border-b border-slate-200 px-5 py-2">
+          <button type="button" aria-pressed={!showGovernmentIds} onClick={() => setShowGovernmentIds(false)} className="rounded-lg px-3 py-2 text-sm font-semibold text-blue-700 aria-pressed:bg-blue-50">Employee Details</button>
+          <button type="button" aria-pressed={showGovernmentIds} onClick={() => setShowGovernmentIds(true)} className="rounded-lg px-3 py-2 text-sm font-semibold text-blue-700 aria-pressed:bg-blue-50">Government IDs &amp; Documents</button>
+        </nav>}
 
         <div className="grid min-h-0 gap-4 overflow-y-auto bg-slate-50/50 p-4 sm:p-6">
           {notice ? <StatusAlert type={notice.type} message={notice.message} /> : null}
 
-          {(step === 'details' || isEdit) ? (
+          {(step === 'details' || (isEdit && !showGovernmentIds)) ? (
             <>
               <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
                 <h3 className="mb-4 text-sm font-bold text-slate-900">Personal Details</h3>
@@ -236,6 +248,14 @@ const EmployeeModal = ({ employee, departmentConfigs = [], departments = [], onC
                   <label className="grid gap-1.5"><span className="text-xs font-semibold text-slate-600">Hire Date *</span><input type="date" required max={getManilaDate()} className={inputClass} value={form.hire_date} onChange={(e) => setValue('hire_date', e.target.value)} /></label>
                   <label className="grid gap-1.5"><span className="text-xs font-semibold text-slate-600">Employee Status</span><select className={inputClass} value={form.employee_status} onChange={(e) => setValue('employee_status', e.target.value)}><option value="active">Active</option><option value="inactive">Inactive</option></select></label>
                 </div>
+                {(!isEdit || profile.isSuccess) && <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <label className="grid gap-1.5"><span className="text-xs font-semibold text-slate-600">Email</span><input type="email" className={inputClass} maxLength={150} value={form.email ?? profile.data?.data?.email ?? ''} onChange={event => setValue('email', event.target.value)} /></label>
+                  <label className="grid gap-1.5"><span className="text-xs font-semibold text-slate-600">Contact Number</span><input type="tel" className={inputClass} maxLength={60} value={form.contact_number ?? profile.data?.data?.contact_number ?? ''} onChange={event => setValue('contact_number', event.target.value)} /></label>
+                  <label className="grid gap-1.5 sm:col-span-2"><span className="text-xs font-semibold text-slate-600">Address</span><textarea rows={2} className="w-full rounded-lg border border-slate-300 bg-white p-2 text-sm" maxLength={2000} value={form.address ?? profile.data?.data?.address ?? ''} onChange={event => setValue('address', event.target.value)} /></label>
+                  <label className="grid gap-1.5"><span className="text-xs font-semibold text-slate-600">Date Separated</span><input type="date" min={form.hire_date} className={inputClass} value={form.separated_on ?? profile.data?.data?.separated_on ?? ''} onChange={event => setValue('separated_on', event.target.value)} /></label>
+                  {form.separated_on !== undefined && form.separated_on !== (profile.data?.data?.separated_on || '') && <label className="grid gap-1.5"><span className="text-xs font-semibold text-slate-600">Separation Reason</span><input className={inputClass} maxLength={500} value={form.separation_reason || ''} onChange={event => setValue('separation_reason', event.target.value)} /></label>}
+                </div>}
+                {isEdit && profile.isError && <p className="mt-2 text-sm text-amber-800">Contact information could not be loaded.</p>}
                 {isHireDateChanged ? (
                   <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
                     <label className="grid gap-1.5"><span className="text-xs font-semibold text-amber-900">Reason for changing hire date *</span><input className={inputClass} maxLength={500} value={form.hire_date_change_reason} onChange={(e) => setValue('hire_date_change_reason', e.target.value)} placeholder="e.g. Correcting the original start date" /></label>
@@ -350,10 +370,15 @@ const EmployeeModal = ({ employee, departmentConfigs = [], departments = [], onC
               <Code128Barcode compact value={savedEmployee?.barcode_code || form.barcode_code} employeeName={savedEmployee?.full_name || fullName} employeeCode={savedEmployee?.employee_code || form.employee_code} />
             </section>
           ) : null}
+          {governmentIdAccess?.view && ((isEdit && showGovernmentIds) || (step === 'saved' && savedEmployee?.employee_id)) && (
+            <GovernmentIds employeeId={employee?.employee_id || savedEmployee.employee_id} access={governmentIdAccess} />
+          )}
         </div>
 
         <footer className="flex shrink-0 flex-col-reverse gap-2 border-t border-slate-200 bg-white px-5 py-3 sm:flex-row sm:justify-end sm:px-7">
-          {isEdit ? (
+          {isEdit && showGovernmentIds ? (
+            <button type="button" onClick={closeModal} className="h-11 rounded-xl border border-slate-300 px-5 text-sm font-bold text-slate-700">Done</button>
+          ) : isEdit ? (
             <><button type="button" onClick={closeModal} disabled={saveMutation.isPending} className="h-11 rounded-xl border border-slate-300 bg-white px-5 text-sm font-black text-slate-700">Cancel</button><button type="submit" disabled={saveMutation.isPending} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-black text-white disabled:opacity-60"><FiSave />{saveMutation.isPending ? 'Saving...' : 'Save Employee'}</button></>
           ) : step === 'details' ? (
             <><button type="button" onClick={closeModal} disabled={previewMutation.isPending} className="h-11 rounded-xl border border-slate-300 bg-white px-5 text-sm font-black text-slate-700">Cancel</button><button type="button" onClick={generateEmployeeCode} disabled={previewMutation.isPending} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-black text-white disabled:opacity-60">{previewMutation.isPending ? 'Generating...' : 'Next: Generate Employee Code'}<FiArrowRight /></button></>

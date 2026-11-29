@@ -37,7 +37,9 @@ export const assessPayrollReadiness = async (connection, employee, { period, tod
   const checks = payrollRequirements.filter(({ source }) => source === 'Employees' || source === 'Employees / Employment History')
     .map((entry) => {
       const fieldValue = employee[entry.field];
-      const ok = entry.field === 'employee_status' ? fieldValue === 'active' : valuePresent(fieldValue);
+      const ok = entry.field === 'employee_status'
+        ? fieldValue === 'active' || (fieldValue === 'inactive' && employee.separated_on >= period.periodStart)
+        : valuePresent(fieldValue);
       if (!ok && entry.required) issues.push({ code: `MISSING_${entry.field.toUpperCase()}`, message: `${entry.label} must be provided in Employees.` });
       return { ...entry, ok, value: fieldValue ?? null };
     });
