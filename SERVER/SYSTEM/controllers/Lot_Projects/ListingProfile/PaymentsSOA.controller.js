@@ -3,6 +3,7 @@ import { capturePaymentSchedule } from '../../../services/paymentReviewSchedule.
 import { normalizeFullPaymentReview, readFullPaymentSettlement } from '../../../services/fullPaymentSettlement.service.js';
 import {locksSoaFirstDueDate,planSoaDueDateUpdates} from '../../../services/soaFirstDueDate.service.js';
 import { isOwnerAdministrator } from '../../../config/permissions.js';
+import { cleanAcknowledgementName, getAcknowledgementBuyers } from '../../../../../CLIENT/shared/paymentAcknowledgement.js';
 import bcrypt from 'bcrypt';
 import {
   db,
@@ -108,6 +109,20 @@ const createHttpError = (statusCode, message) => {
   const error = new Error(message);
   error.statusCode = statusCode;
   return error;
+};
+
+const resolvePaymentPayer = async (connection, listing, payerType, enteredName) => {
+  if (payerType === 'other') return enteredName;
+
+  const [profiles] = await connection.query(
+    'SELECT * FROM lot_project_client_profiles WHERE lot_project_client_profile_id = ?',
+    [listing.lot_project_client_profile_id]
+  );
+  const buyers = getAcknowledgementBuyers(mapClientProfile(profiles[0]));
+  if (payerType === 'second_buyer' && !buyers.second) {
+    throw createHttpError(400, 'Select a saved spouse or second buyer with a complete name, or enter another payer.');
+  }
+  return payerType === 'second_buyer' ? buyers.second.name : buyers.principal.name || null;
 };
 
 
@@ -1384,6 +1399,19 @@ export const createLotProjectListingPayment = async (req, res) => {
     const penaltyHandling = String(req.body.penaltyHandling || req.body.penalty_handling || 'apply').trim().toLowerCase();
     const penaltyWaiverReason = String(req.body.penaltyWaiverReason || req.body.penalty_waiver_reason || '').trim();
     const penaltyWaiverInternalNotes = toNullable(req.body.penaltyWaiverInternalNotes || req.body.penalty_waiver_internal_notes);
+    const hasPayerInput = req.body.payerType != null || req.body.receivedFrom != null;
+    const payerType = req.body.payerType ?? 'principal_buyer';
+    const enteredPayerName = cleanAcknowledgementName(req.body.receivedFrom);
+
+    if (!['principal_buyer', 'second_buyer', 'other'].includes(payerType)) {
+      return res.status(400).json({ message: 'Choose who made this payment.' });
+    }
+    if (payerType === 'other' && !enteredPayerName) {
+      return res.status(400).json({ message: 'Enter the full name of the person who made this payment.' });
+    }
+    if ([...enteredPayerName].length > 255) {
+      return res.status(400).json({ message: 'The payer name must be 255 characters or fewer.' });
+    }
 
     if (!['apply', 'waive'].includes(penaltyHandling)) return res.status(400).json({ message: 'Penalty handling must be apply or waive.' });
     if (penaltyHandling === 'waive' && !scheduleId) return res.status(400).json({ message: 'A specific SOA row is required to waive a payment penalty.' });
@@ -1454,6 +1482,14 @@ export const createLotProjectListingPayment = async (req, res) => {
           throw createHttpError(409, 'This payment request key was already used for a different payment request.');
         }
 
+        const savedPayerName = existingRequest.lot_project_payment_received_from ?? null;
+        if (hasPayerInput) {
+          const requestedPayerName = enteredPayerName || await resolvePaymentPayer(connection, listing, payerType, enteredPayerName);
+          if (savedPayerName !== requestedPayerName) {
+            throw createHttpError(409, 'This payment request key was already used for a different payer.');
+          }
+        }
+
         return {
           paymentId: existingRequest.lot_project_payment_id,
           referenceId: existingRequest.lot_project_payment_reference_id,
@@ -1468,7 +1504,19 @@ export const createLotProjectListingPayment = async (req, res) => {
           paymentMethod: existingRequest.lot_project_payment_method,
           bankName: existingRequest.lot_project_payment_bank_name,
           accountNumber: existingRequest.lot_project_payment_account_number,
+          receivedFrom: savedPayerName,
         };
+      }
+
+      const hasReceivedFromColumn = await columnExists(connection, 'lot_project_payments', 'lot_project_payment_received_from');
+      if (hasPayerInput && !hasReceivedFromColumn) {
+        throw createHttpError(503, 'The Paid By / Remitter field requires the payment receipt database update.');
+      }
+      const receivedFrom = hasReceivedFromColumn
+        ? await resolvePaymentPayer(connection, listing, payerType, enteredPayerName)
+        : null;
+      if (enteredPayerName && enteredPayerName !== receivedFrom) {
+        throw createHttpError(409, 'The saved buyer name changed. Reload the buyer profile and review the payer before saving.');
       }
 
       if (hasSchedules) {
@@ -1569,6 +1617,12 @@ export const createLotProjectListingPayment = async (req, res) => {
         valueSql.push('?');
       }
 
+      if (hasReceivedFromColumn) {
+        paymentColumns.push('lot_project_payment_received_from');
+        paymentValues.push(receivedFrom);
+        valueSql.push('?');
+      }
+
       if (settlement) {
         paymentColumns.push('lot_project_payment_settlement_json');
         paymentValues.push(JSON.stringify(settlement));
@@ -1649,6 +1703,7 @@ export const createLotProjectListingPayment = async (req, res) => {
           listingId: listing.lot_project_listing_id,
           unitId: listing.lot_project_listing_unit_id,
           clientName: listing.buyer_full_name || null,
+          receivedFrom,
           amount,
           paymentDate,
           paymentType,
@@ -1679,6 +1734,7 @@ export const createLotProjectListingPayment = async (req, res) => {
           bankName, accountNumber, scheduleId, listingId: listing.lot_project_listing_id,
           projectSlug: project.lot_project_slug || slug, unitId: listing.lot_project_listing_unit_id,
           buyerName: listing.buyer_full_name || null,
+          receivedFrom,
         },
         headPreApprovedByUserId: settlementAuthorization?.headPreApprovedByUserId || penaltyWaiverAuthorization?.headPreApprovedByUserId || null,
       });
@@ -1695,6 +1751,7 @@ export const createLotProjectListingPayment = async (req, res) => {
         paymentId, referenceId, storageCode, idempotentReplay: false, penaltyWaivedAmount: paymentPenaltyWaiverAmount,
         unitId: listing.lot_project_listing_unit_id,
         buyerName: listing.buyer_full_name || null,
+        receivedFrom,
         amount, paymentDate, paymentType, paymentMethod, bankName, accountNumber,
         operationalReview,
       };
@@ -1723,6 +1780,7 @@ export const createLotProjectListingPayment = async (req, res) => {
       payment_id: result.paymentId,
       reference_id: result.referenceId,
       storage_code: result.storageCode,
+      received_from: result.receivedFrom,
       idempotent_replay: result.idempotentReplay,
       penalty_waived_amount: Number(result.penaltyWaivedAmount || 0),
       payment_notification: paymentNotification,
@@ -1743,6 +1801,9 @@ export const updateLotProjectListingPayment = async (req, res) => {
 
     if (!project) return res.status(404).json({ message: 'Lot project not found.' });
     if (!paymentId) return res.status(400).json({ message: 'Payment id is required.' });
+    if ('payerType' in req.body || 'receivedFrom' in req.body) {
+      return res.status(400).json({ message: 'The payer name is fixed when the payment is verified.' });
+    }
 
     const result = await runTransactionWithRetry(db, async (connection) => {
       const listing = await getListingForPayment(connection, project, listingLookup, { forUpdate: true });

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { FiCreditCard, FiX } from 'react-icons/fi'
 import StatusAlert from '../../../Shared/StatusAlert'
+import { cleanAcknowledgementName, getAcknowledgementBuyers, getAcknowledgementPayerName } from '../../../../../../shared/paymentAcknowledgement.js'
 import {
   cleanPaymentNumber,
   formatPaymentAmountInput,
@@ -123,6 +124,7 @@ const Field = ({
   required = false,
   disabled = false,
   max,
+  maxLength,
 }) => (
   <label className="flex flex-col gap-1.5">
     <span className="text-sm font-black text-slate-700">
@@ -133,6 +135,7 @@ const Field = ({
       type={type}
       value={value}
       max={max}
+      maxLength={maxLength}
       onChange={(event) => onChange(event.target.value)}
       placeholder={placeholder}
       disabled={disabled}
@@ -167,6 +170,7 @@ const SelectField = ({ label, value, onChange, children, helper, required = fals
 
 const AddSOAPaymentModal = ({
   listing = {},
+  client,
   rows = [],
   initialPayment = null,
   mode = 'add',
@@ -187,6 +191,7 @@ const AddSOAPaymentModal = ({
   const unitCode = getListingValue(listing, ['unit_id', 'unitCode', 'unitNo'], 'Unit')
   const buyerName = getListingValue(listing, ['buyer_name', 'buyerName', 'clientName'], 'Client')
   const projectName = getListingValue(listing, ['project_name', 'projectName'], 'Project')
+  const { principal, second } = getAcknowledgementBuyers(client, listing)
 
   const [alert, setAlert] = useState(null)
   const [settlementReview, setSettlementReview] = useState(initialPayment?.settlement?.review || { interest: 'review', penalties: 'review', reason: '' })
@@ -201,6 +206,8 @@ const AddSOAPaymentModal = ({
     ),
     paymentDate: formatDate(initialPayment?.paymentDate),
     method: initialPayment?.method || 'Cash',
+    payerType: 'principal_buyer',
+    otherPayerName: '',
     bankName:
       initialPayment?.bankName ||
       initialPayment?.bank_name ||
@@ -497,6 +504,16 @@ const AddSOAPaymentModal = ({
     event.preventDefault()
     if (submitLockRef.current || isSaving || alert?.type === 'loading') return
 
+    const receivedFrom = {
+      principal_buyer: principal.name,
+      second_buyer: second?.name,
+      other: cleanAcknowledgementName(form.otherPayerName),
+    }[form.payerType]
+    if (!isEdit && form.payerType !== 'principal_buyer' && !receivedFrom) {
+      setAlert({ type: 'error', message: 'Enter or select the full name of the person who made this payment.' })
+      return
+    }
+
     if (typeof onPreview === 'function' && isPreviewLoading) {
       setAlert({ type: 'error', message: 'Wait for the payment-date calculation to finish.' })
       return
@@ -609,6 +626,7 @@ const AddSOAPaymentModal = ({
         amount: paymentAmount,
         paymentDate: form.paymentDate,
         method: form.method,
+        ...(!isEdit ? { payerType: form.payerType, receivedFrom: receivedFrom || null } : {}),
         bankName: form.method === 'Cash' ? null : form.bankName.trim(),
         accountNumber: form.method === 'Cash' ? null : form.accountNumber.trim(),
         referenceId: form.method === 'Cash' ? form.referenceId : form.referenceId.trim(),
@@ -896,6 +914,27 @@ const AddSOAPaymentModal = ({
               <option value="Check">Check</option>
               <option value="Other">Other</option>
             </SelectField>
+
+            {isEdit ? (
+              <Field label="Paid By / Remitter" value={getAcknowledgementPayerName(initialPayment, principal.name) || '—'} disabled />
+            ) : (
+              <>
+                <SelectField label="Paid By / Remitter" value={form.payerType} onChange={(value) => updateField('payerType', value)}>
+                  <option value="principal_buyer">{principal.role}{principal.name ? ` — ${principal.name}` : ''}</option>
+                  {second ? <option value="second_buyer">{second.role} — {second.name}</option> : null}
+                  <option value="other">Other</option>
+                </SelectField>
+                {form.payerType === 'other' ? (
+                  <Field
+                    label="Payer Full Name"
+                    value={form.otherPayerName}
+                    maxLength={255}
+                    onChange={(value) => updateField('otherPayerName', value)}
+                    required
+                  />
+                ) : null}
+              </>
+            )}
 
             {form.method !== 'Cash' ? (
               <>

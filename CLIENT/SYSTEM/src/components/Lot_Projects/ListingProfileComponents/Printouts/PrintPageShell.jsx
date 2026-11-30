@@ -1,7 +1,7 @@
 import { FiPrinter, FiX } from 'react-icons/fi'
 import { printWithTemporaryBlankTitle } from './pdfExportUtils'
 
-const PrintPageShell = ({ title, children, printDisabled = false, printDisabledMessage = '', pageOrientation = 'portrait', pageSize = 'A4' }) => {
+const PrintPageShell = ({ title, children, printDisabled = false, printDisabledMessage = '', printHint, toolbarActions, pageOrientation = 'portrait', pageSize = 'A4' }) => {
   const isLegalPage = pageSize === 'legal'
   const resolvedPageSize = pageSize === 'legal' ? 'legal portrait' : `A4 ${pageOrientation === 'landscape' ? 'landscape' : 'portrait'}`
 
@@ -76,6 +76,7 @@ const PrintPageShell = ({ title, children, printDisabled = false, printDisabledM
       <div className="print-hidden sticky top-0 z-50 flex flex-col gap-3 border-b border-slate-200 bg-white px-5 py-3 shadow-sm lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
           <div className="flex flex-wrap items-center gap-2">
+            {toolbarActions}
             <button
               type="button"
               onClick={printWithTemporaryBlankTitle}
@@ -95,7 +96,7 @@ const PrintPageShell = ({ title, children, printDisabled = false, printDisabledM
                 ? printDisabledMessage
                 : isLegalPage
                   ? 'Legal 8.5 × 14 in · Print at 100% / Actual size · Margins: None.'
-                  : 'Print or Save as PDF.'}
+                  : (printHint || 'Print or Save as PDF.')}
             </p>
           </div>
         </div>

@@ -16,6 +16,7 @@ export const captureListingReviewSnapshot = async (connection,listingId,{account
   FROM lot_project_accounts WHERE lot_project_account_id=? AND lot_project_listing_id=?`,[selectedAccountId,listingId]):[[]];
  return {listingId:Number(row.lot_project_listing_id),unitCode:row.lot_project_listing_unit_id,oldUnitIds:row.lot_project_listing_old_unit_ids,
   status:row.lot_project_listing_status,soldSubstatus:row.lot_project_listing_sold_substatus,lotType:row.lot_project_listing_unit_type,
+  classification:row.lot_project_listing_classification??null,
   cancellationType:row.lot_project_listing_cancellation_type??null,holdClientName:row.hold_client_name??null,holdNote:row.hold_note??null,
   accountReference:account?.account_reference??null,accountStatus:account?.account_status??null,
   refundAmount:account?.refund_amount==null?null:Number(account.refund_amount),cancellationReason:account?.cancellation_reason??null,

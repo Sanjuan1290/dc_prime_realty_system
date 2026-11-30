@@ -7,6 +7,7 @@ import { hydrateUserPermissions } from '../../../services/accessControl.service.
 import { getUserProjectAccess } from '../../../services/projectAccess.service.js';
 import { buildLatestScheduleAllocationTiming } from '../../../services/paymentTiming.service.js';
 import { calculateFullPaymentSettlement, readFullPaymentSettlement } from '../../../services/fullPaymentSettlement.service.js';
+import { cleanAcknowledgementName } from '../../../../../CLIENT/shared/paymentAcknowledgement.js';
 
 export { db, jwt, bcrypt };
 
@@ -582,6 +583,7 @@ export const mapClientProfile = (profile = {}, sellerName = '-') => {
   const secondBuyerMiddleName = profile.second_buyer_middle_name || secondBuyerNameParts.middleName;
   const secondBuyerLastName = profile.second_buyer_last_name || secondBuyerNameParts.lastName;
   const secondBuyerSuffix = profile.second_buyer_suffix || secondBuyerNameParts.suffix;
+  const hasStructuredSecondBuyerName = profile.second_buyer_first_name || profile.second_buyer_last_name;
 
   return {
     id: profile.lot_project_client_profile_id || null,
@@ -622,6 +624,9 @@ export const mapClientProfile = (profile = {}, sellerName = '-') => {
     secondBuyerLastName,
     secondBuyerSuffix,
     secondBuyerName: profile.second_buyer_full_name || [secondBuyerFirstName, secondBuyerMiddleName, secondBuyerLastName, secondBuyerSuffix].filter(Boolean).join(' '),
+    secondBuyerNameComplete: Boolean(hasStructuredSecondBuyerName
+      ? cleanAcknowledgementName(profile.second_buyer_first_name) && cleanAcknowledgementName(profile.second_buyer_last_name)
+      : cleanAcknowledgementName(secondBuyerNameParts.firstName) && cleanAcknowledgementName(secondBuyerNameParts.lastName)),
     secondBuyerBirthDate: plainDate(profile.second_buyer_birth_date) === '-' ? '' : plainDate(profile.second_buyer_birth_date),
     secondBuyerPlaceOfBirth: profile.second_buyer_place_of_birth || '',
     secondBuyerComputedAge: computeAgeFromDate(profile.second_buyer_birth_date),
@@ -3429,6 +3434,7 @@ export const mapPaymentRow = (row = {}) => ({
   method: row.lot_project_payment_method || '-',
   bankName: row.lot_project_payment_bank_name || '',
   accountNumber: row.lot_project_payment_account_number || '',
+  receivedFrom: row.lot_project_payment_received_from ?? null,
   amount: Number(row.lot_project_payment_amount || 0),
   paymentDate: plainDate(row.lot_project_payment_date),
   referenceId: row.lot_project_payment_reference_id || '-',

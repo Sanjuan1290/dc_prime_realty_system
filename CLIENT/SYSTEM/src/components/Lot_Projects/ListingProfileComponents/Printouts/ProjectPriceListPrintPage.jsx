@@ -1,9 +1,11 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useParams } from 'react-router-dom'
+import { FiDownload } from 'react-icons/fi'
 import PrintPageShell from './PrintPageShell'
 import { money, formatDate } from './printUtils'
-import { useFetch as fetchJson } from '../../../../utils/useFetch'
+import { sanitizePdfFileName } from './pdfExportUtils'
+import { useFetch as fetchJson, useFetchBlob } from '../../../../utils/useFetch'
 
 const DEFAULT_STRAIGHT_PAYMENT_MONTHS = 20
 
@@ -14,11 +16,7 @@ const normalizeStraightPaymentMonths = (value) => {
     : DEFAULT_STRAIGHT_PAYMENT_MONTHS
 }
 
-const numberValue = (value) =>
-  new Intl.NumberFormat('en-PH', {
-    maximumFractionDigits: 2,
-    minimumFractionDigits: 0,
-  }).format(Number(value || 0))
+const areaFormatter = new Intl.NumberFormat('en-PH', { maximumFractionDigits: 2 })
 
 const todayDateOnly = () =>
   new Intl.DateTimeFormat('en-CA', {
@@ -74,10 +72,13 @@ const ProjectPriceListPrintPage = () => {
   const searchParams = new URLSearchParams(window.location.search)
   const requestedStatus = String(searchParams.get('status') || 'available').trim().toLowerCase()
   const statusFilter = PRICE_LIST_STATUS_LABELS[requestedStatus] ? requestedStatus : 'available'
+  const priceListPath = `/projects/lot-projects/${projectSlug}/price-list`
+  const [downloading, setDownloading] = useState(false)
+  const [downloadError, setDownloadError] = useState('')
 
   const { data, isLoading, isError, error } = useQuery({
     queryKey: ['lot-project-price-list', projectSlug, statusFilter],
-    queryFn: () => fetchJson(`/projects/lot-projects/${projectSlug}/price-list?status=${encodeURIComponent(statusFilter)}`),
+    queryFn: () => fetchJson(`${priceListPath}?status=${encodeURIComponent(statusFilter)}`),
     enabled: Boolean(projectSlug),
   })
 
@@ -92,18 +93,62 @@ const ProjectPriceListPrintPage = () => {
     if (project?.name) document.title = `${project.name} Price Inventory`
   }, [project?.name])
 
+  const downloadPdf = async () => {
+    if (downloading) return
+    setDownloading(true)
+    setDownloadError('')
+    try {
+      const params = new URLSearchParams({ format: 'pdf', status: statusFilter, straightPaymentMonths })
+      const { blob, contentType } = await useFetchBlob(`${priceListPath}?${params}`, { redirectOnUnavailable: false })
+      if (!contentType.includes('application/pdf')) throw new Error('The server did not return a PDF. Please try again.')
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `${sanitizePdfFileName(`${project.name || 'Project'}-Price-List-${formatDate(priceListDate)}`)}.pdf`
+      document.body.append(link)
+      link.click()
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch (downloadFailure) {
+      setDownloadError(downloadFailure?.message || 'Could not download the price list PDF.')
+    } finally {
+      setDownloading(false)
+    }
+  }
+
   if (isLoading) {
-    return <PrintPageShell title="Project Unit Price List" pageOrientation="landscape"><div className="p-6 text-sm font-semibold text-slate-600">Loading price list...</div></PrintPageShell>
+    return <PrintPageShell title="Project Unit Price List" pageOrientation="landscape" printDisabled printDisabledMessage="Loading price list…" />
   }
 
   if (isError) {
-    return <PrintPageShell title="Project Unit Price List" pageOrientation="landscape"><div className="p-6 text-sm font-semibold text-red-700">{error?.message || 'Failed to load price list.'}</div></PrintPageShell>
+    return <PrintPageShell title="Project Unit Price List" pageOrientation="landscape" printDisabled printDisabledMessage="Price list unavailable."><div role="alert" className="p-6 text-sm font-semibold text-red-700">{error?.message || 'Failed to load price list.'}</div></PrintPageShell>
   }
 
   return (
-    <PrintPageShell title="Project Unit Price List" pageOrientation="landscape">
+    <PrintPageShell
+      title="Project Unit Price List" pageOrientation="landscape"
+      printHint="Download a PDF or print on A4 landscape."
+      toolbarActions={<button type="button" onClick={downloadPdf} disabled={downloading} className="inline-flex h-10 items-center gap-2 rounded-xl border border-blue-200 bg-white px-4 text-sm font-black text-blue-700 hover:bg-blue-50 disabled:opacity-60">
+        <FiDownload />{downloading ? 'Downloading…' : 'Download PDF'}
+      </button>}
+    >
+      {downloadError && <p role="alert" className="print-hidden mx-auto mb-3 max-w-[297mm] rounded-lg bg-red-50 p-3 text-sm font-semibold text-red-800">{downloadError}</p>}
       <style>{`
+        .project-price-list-table {
+          overflow-wrap: anywhere;
+        }
+
         @media print {
+          .project-price-list-page,
+          .project-price-list-page * {
+            font-family: Arial, Helvetica, sans-serif;
+          }
+
+          .project-price-list-page {
+            max-width: 100%;
+            min-height: 0;
+          }
+
           .project-price-list-table thead {
             display: table-header-group;
           }
@@ -112,10 +157,14 @@ const ProjectPriceListPrintPage = () => {
             break-inside: avoid;
             page-break-inside: avoid;
           }
+
+          .project-price-list-table :is(th, td) {
+            padding-block: 2px;
+          }
         }
       `}</style>
 
-      <section className="print-page mx-auto min-h-[210mm] w-[297mm] bg-white p-[8mm] text-black shadow-lg print:shadow-none">
+      <section className="project-price-list-page print-page mx-auto min-h-[210mm] w-[297mm] bg-white p-[8mm] text-black shadow-lg print:shadow-none">
         <div className="border-b-2 border-black pb-3 text-center">
           <p className="text-[10px] font-black uppercase tracking-[0.22em]">D&amp;C Prime Realty</p>
           <h1 className="mt-1 text-xl font-black uppercase">
@@ -129,22 +178,22 @@ const ProjectPriceListPrintPage = () => {
           </p>
         </div>
 
-        <div className="mt-4 overflow-hidden border border-black">
+        <div className="mt-4">
           <table className="project-price-list-table w-full table-fixed border-collapse text-[7px] leading-tight">
             <colgroup>
               <col className="w-[3%]" />
-              <col className="w-[7%]" />
-              <col className="w-[7%]" />
+              <col className="w-[11%]" />
               <col className="w-[7%]" />
               <col className="w-[6%]" />
-              <col className="w-[9%]" />
-              <col className="w-[11%]" />
-              <col className="w-[9%]" />
-              <col className="w-[12%]" />
-              <col className="w-[9%]" />
-              <col className="w-[10%]" />
+              <col className="w-[6%]" />
               <col className="w-[7%]" />
               <col className="w-[9%]" />
+              <col className="w-[8%]" />
+              <col className="w-[10%]" />
+              <col className="w-[8%]" />
+              <col className="w-[8%]" />
+              <col className="w-[7%]" />
+              <col className="w-[10%]" />
             </colgroup>
             <thead>
               <tr className="bg-slate-200 text-center font-black uppercase">
@@ -173,7 +222,7 @@ const ProjectPriceListPrintPage = () => {
                     <td className="border border-black px-1 py-1 text-center font-black">{listing.unitCode || '-'}</td>
                     <td className="border border-black px-1 py-1 text-center font-bold">{listing.status || '-'}</td>
                     <td className="border border-black px-1 py-1 text-center uppercase">{listing.lotType || '-'}</td>
-                    <td className="border border-black px-1 py-1 text-right">{numberValue(values.area)}</td>
+                    <td className="border border-black px-1 py-1 text-right">{areaFormatter.format(values.area)}</td>
                     <td className="border border-black px-1 py-1 text-right font-bold">{money(values.cashPricePerSqm)}</td>
                     <td className="border border-black px-1 py-1 text-right">{money(values.cashSellingPrice)}</td>
                     <td className="border border-black px-1 py-1 text-right font-bold">{money(values.installmentPricePerSqm)}</td>

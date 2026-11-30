@@ -315,6 +315,7 @@ const ListingProfile = () => {
               unit: listing?.unit_id || listing?.unitCode,
               cadastralLot: listing?.cadastral_lot_no,
               lotType: listing?.lot_type || listing?.lotType,
+              classification: listing?.classification || '',
               areaSqm: listing?.lotAreaSqm || listing?.lot_project_listing_area_sqm,
               installmentPricePerSqm: listing?.installmentPricePerSqm || listing?.pricePerSqm,
               cashPricePerSqm: listing?.cashPricePerSqm,
@@ -325,6 +326,7 @@ const ListingProfile = () => {
             },
             newValues: {
               ...payload,
+              classification: payload.classification ?? listing?.classification ?? '',
               projectName: project?.name || project?.lot_project_name || listing?.project_name || projectSlug,
             },
           },
@@ -974,6 +976,7 @@ const ListingProfile = () => {
       {!profileQuery.isLoading && !profileQuery.isError && activeTab === 'payments' ? (
         <PaymentsSOA
           listing={paymentListing}
+          client={client}
           soaRows={soaRows}
           payments={payments}
           readOnly={readOnly}

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { getListingClassificationInput, resolveListingClassification } from '../../../CLIENT/SYSTEM/src/utils/listingClassification.js';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
@@ -26,7 +27,7 @@ test('protected listing edits are governed by Operations Head approval on the se
 
 test('protected listing financial fields are rejected and never written by generic edit', () => {
   assert.match(listingController, /PROTECTED_LISTING_CONTRACT_FIELDS_LOCKED/);
-  assert.match(listingController, /if \(!isProtectedListing\) \{/);
+  assert.match(listingController, /const updateInventoryPricing = !isProtectedListing &&/);
   assert.match(listingController, /lot_project_listing_installment_price_per_sqm = \?/);
   assert.match(listingController, /lot_project_listing_cash_price_per_sqm = \?/);
   assert.match(listingController, /lot_project_listing_reservation_fee = \?/);
@@ -52,6 +53,23 @@ test('frontend exposes protected edit to Operations and Super Admin and locks co
   assert.match(editModal, /const isProtectedListing = !\['available', 'hold'\]\.includes\(currentStatus\)/);
   assert.match(editModal, /disabled=\{isProtectedListing\}/);
   assert.match(editModal, /Protected listing: pricing, lot area, reservation fee, LMF, interest rate/);
+});
+
+test('classification in Edit Listing prefills standard and custom values and can be cleared', () => {
+  assert.deepEqual(getListingClassificationInput('Residential'), { choice: 'Residential', customValue: '' });
+  assert.deepEqual(getListingClassificationInput('Mixed Use'), { choice: 'Other', customValue: 'Mixed Use' });
+  assert.equal(resolveListingClassification(getListingClassificationInput('Mixed Use')), 'Mixed Use');
+  assert.equal(resolveListingClassification({ choice: 'Other', customValue: '  ' }), null);
+  assert.equal(resolveListingClassification({ choice: 'Other', customValue: 'other' }), null);
+  assert.equal(resolveListingClassification(getListingClassificationInput(null)), '');
+  assert.match(editModal, /<ListingClassificationField value=\{classificationInput\}/);
+  assert.match(editModal, /classification !== savedClassification \? \{ classification \} : \{\}/);
+});
+
+test('classification changes are included in protected approval and leave classification-only pricing intact', () => {
+  assert.match(listingController, /buildProtectedListingEditPayload\(req\.body, existingListing, classificationChanged \? classification : undefined\)/);
+  assert.match(listingController, /if \(isCancellationAction && classificationChanged\)/);
+  assert.match(listingController, /updateInventoryPricing = !isProtectedListing && \(!classificationChanged \|\| pricingChanges\.length > 0\)/);
 });
 
 

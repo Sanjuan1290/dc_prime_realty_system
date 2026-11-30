@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { FiFileText, FiPrinter, FiX } from 'react-icons/fi'
 import SignedCopyUploadModal from '../../../Shared/SignedCopyUploadModal'
 import StatusAlert from '../../../Shared/StatusAlert'
+import { isVerifiedAcknowledgementPayment } from '../../../../../../shared/paymentAcknowledgement.js'
 
 const money = (value) => new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP', minimumFractionDigits: 2 }).format(Number(value || 0))
 
@@ -21,7 +22,7 @@ const AcknowledgementReceiptsModal = ({
   const [localPayments, setLocalPayments] = useState(() => payments)
   const [selectedPayment, setSelectedPayment] = useState(null)
   const [printNotice, setPrintNotice] = useState(null)
-  const verifiedPayments = useMemo(() => localPayments.filter((payment) => String(payment?.status || 'Verified').toLowerCase() === 'verified'), [localPayments])
+  const verifiedPayments = useMemo(() => localPayments.filter(isVerifiedAcknowledgementPayment), [localPayments])
   const printableSignedPayments = useMemo(() => verifiedPayments.filter((payment) => {
     const signedCopy = payment?.acknowledgementSignedCopy || null
     return signedCopy && String(signedCopy.malwareScanStatus || '').toLowerCase() === 'approved'

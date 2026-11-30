@@ -1,3 +1,7 @@
+import { useQuery } from '@tanstack/react-query'
+import { useParams, useSearchParams } from 'react-router-dom'
+import { getAcknowledgementBuyers, getAcknowledgementPayerName, isVerifiedAcknowledgementPayment } from '../../../../../../shared/paymentAcknowledgement.js'
+import { useFetch } from '../../../../utils/useFetch'
 import PrintPageShell from './PrintPageShell'
 import { cleanMoney, getValue, readPrintPayload } from './printUtils'
 
@@ -165,13 +169,10 @@ const AcknowledgementReceiptPage = ({
   payment = {},
   project = {},
   listing = {},
-  client = {},
+  buyers,
 }) => {
-  const buyerName = cleanDisplay(
-    getValue(client, ['buyerName', 'buyer_name'], '') ||
-      getValue(listing, ['buyer_name', 'buyerName'], ''),
-    'Buyer'
-  )
+  const payerName = getAcknowledgementPayerName(payment, buyers[0].name)
+  const registeredBuyerNames = buyers.map((buyer) => buyer.name).join(' and ')
   const unitId = cleanDisplay(
     getValue(listing, ['unit_id', 'unitCode', 'lot_project_listing_unit_id'], ''),
     '-'
@@ -235,7 +236,7 @@ const AcknowledgementReceiptPage = ({
 
         <p className="mt-[16mm] text-[12px]">
           This is to acknowledge receiving from{' '}
-          <span className="font-bold uppercase">{buyerName}</span>{' '}
+          <span className="break-words font-bold uppercase">{payerName}</span>{' '}
           the amount of:
         </p>
 
@@ -297,7 +298,8 @@ const AcknowledgementReceiptPage = ({
           as payment for{' '}
           <span className="font-bold uppercase">{paymentPurpose}</span>{' '}
           for Unit ID: <span className="font-bold">{unitId}</span> in Project:{' '}
-          <span className="font-bold uppercase">{projectName}</span> with the total
+          <span className="font-bold uppercase">{projectName}</span>, under the purchase account of{' '}
+          <span className="break-words font-bold">{registeredBuyerNames}</span>, with the total
           lot area of <span className="font-bold">{areaWords} ({wholeNumberFormatter.format(lotArea)} SQM)</span>{' '}
           that is a portion of the property located at {projectLocation}, Lot No.{' '}
           {lotNumber}, with Tax Declaration No. {taxDeclaration} and PIN {pin},
@@ -314,18 +316,24 @@ const AcknowledgementReceiptPage = ({
           <p className="mt-2">Witness</p>
         </div>
 
-        <div className="mt-auto w-[43%] pb-[9mm]">
-          <div className="border-b border-[#4b5563] px-2 pb-1 font-bold uppercase">
-            {buyerName}
+        <div className="mt-auto pb-[9mm]">
+          <div className={`grid items-end ${buyers.length === 2 ? 'grid-cols-[43%_47%] justify-between' : 'grid-cols-[43%]'}`}>
+            {buyers.map(({ name, role }) => (
+              <div className="min-w-0" key={role}>
+                <div className="break-words border-b border-[#4b5563] px-2 pb-1 font-bold uppercase">{name}</div>
+                <p className="mt-2 text-center">{role}</p>
+              </div>
+            ))}
           </div>
-          <p className="mt-2 text-center">Principal Buyer</p>
 
-          <p className="mt-6">Unit ID: {unitId}</p>
-          <p className="mt-5">{formatLongDate(paymentDate)}</p>
-          <p className="mt-5">{projectLocation}</p>
-          {companyAddress ? (
-            <p className="mt-2 whitespace-pre-line">Company Address: {companyAddress}</p>
-          ) : null}
+          <div className="mt-6 w-[43%]">
+            <p>Unit ID: {unitId}</p>
+            <p className="mt-5">{formatLongDate(paymentDate)}</p>
+            <p className="mt-5">{projectLocation}</p>
+            {companyAddress ? (
+              <p className="mt-2 whitespace-pre-line break-words">Company Address: {companyAddress}</p>
+            ) : null}
+          </div>
         </div>
       </div>
     </section>
@@ -333,22 +341,28 @@ const AcknowledgementReceiptPage = ({
 }
 
 const PaymentAcknowledgementReceiptsPrintPage = () => {
-  const {
-    project = {},
-    listing = {},
-    client = {},
-    payments = [],
-    selectedPaymentId = 0,
-  } = readPrintPayload()
+  const { projectSlug } = useParams()
+  const [params] = useSearchParams()
+  const legacyPayload = params.has('listingId') ? {} : readPrintPayload()
+  const listingId = params.get('listingId') ?? getValue(legacyPayload.listing, ['id', 'listingId', 'lot_project_listing_id', 'unitId', 'unitCode', 'unit_id'], '')
+  const accountId = params.get('accountId') ?? legacyPayload.account?.id
+  const selectedPaymentId = params.get('paymentId') ?? (legacyPayload.selectedPaymentId || null)
+  const profileUrl = `/projects/lot-projects/${encodeURIComponent(projectSlug)}/listings/${encodeURIComponent(listingId)}${accountId ? `/accounts/${encodeURIComponent(accountId)}` : ''}`
+  const profileQuery = useQuery({
+    queryKey: ['payment-acknowledgement-receipts', projectSlug, listingId, accountId || 'current'],
+    queryFn: () => useFetch(profileUrl),
+    enabled: Boolean(projectSlug && listingId),
+    retry: false,
+  })
+  const { project = {}, listing = {}, client, payments = [] } = profileQuery.data?.data || {}
+  const { principal, second, requiresSecondBuyer } = getAcknowledgementBuyers(client, listing)
+  const buyers = second ? [principal, second] : [principal]
 
   const verifiedPayments = [...payments]
     .filter(
-      (payment) => !Number(selectedPaymentId || 0) || Number(payment.paymentId || payment.id || 0) === Number(selectedPaymentId)
+      (payment) => selectedPaymentId === null || String(payment.paymentId || payment.id) === String(selectedPaymentId)
     )
-    .filter(
-      (payment) =>
-        String(payment?.status || 'Verified').toLowerCase() === 'verified'
-    )
+    .filter(isVerifiedAcknowledgementPayment)
     .sort(
       (left, right) =>
         String(left.paymentDate || '').localeCompare(
@@ -358,34 +372,40 @@ const PaymentAcknowledgementReceiptsPrintPage = () => {
           Number(right.paymentId || right.id || 0)
     )
 
+  let message = ''
+  if (profileQuery.isFetching) {
+    message = 'Loading verified payments and buyer details…'
+  } else if (!profileQuery.isSuccess) {
+    message = 'Receipt details could not be loaded. Reopen the preview from the listing’s Printouts tab.'
+  } else if (!verifiedPayments.length) {
+    message = 'No verified payments are available for this receipt preview.'
+  } else if (!principal.name) {
+    message = 'Add the principal buyer’s full name in Client Profile before printing an acknowledgement receipt.'
+  } else if (requiresSecondBuyer && !second) {
+    message = `Complete the ${client.buyerType === 'spouses' ? 'spouse’s' : 'second buyer’s'} first and last names in Client Profile before printing an acknowledgement receipt.`
+  }
+
   return (
     <PrintPageShell
-      title={Number(selectedPaymentId || 0) ? 'Acknowledgement Receipt' : `Acknowledgement Receipts${verifiedPayments.length ? ` (${verifiedPayments.length})` : ''}`}
-      printDisabled={!verifiedPayments.length}
-      printDisabledMessage="No verified payments are available for acknowledgement receipts."
+      title={selectedPaymentId !== null ? 'Acknowledgement Receipt' : `Acknowledgement Receipts${verifiedPayments.length ? ` (${verifiedPayments.length})` : ''}`}
+      printDisabled={Boolean(message)}
+      printDisabledMessage={message}
     >
-      {verifiedPayments.length ? (
-        <div className="mx-auto flex w-[210mm] flex-col bg-white print:w-[210mm]">
+      {!message ? (
+        <div className="mx-auto w-[210mm] bg-white">
           {verifiedPayments.map((payment) => (
             <AcknowledgementReceiptPage
               key={payment.paymentId || payment.id || payment.referenceId}
               payment={payment}
               project={project}
               listing={listing}
-              client={client}
+              buyers={buyers}
             />
           ))}
         </div>
       ) : (
-        <section className="print-page mx-auto flex h-[297mm] w-[210mm] items-center justify-center bg-white p-[20mm] text-center text-sm text-slate-600 shadow-lg print:shadow-none">
-          <div>
-            <h2 className="text-xl font-black text-slate-900">
-              No verified payments
-            </h2>
-            <p className="mt-2 font-semibold">
-              Add and verify a payment before generating acknowledgement receipts.
-            </p>
-          </div>
+        <section role={profileQuery.isFetching ? 'status' : 'alert'} className="print-hidden mx-auto max-w-xl rounded-xl border border-slate-200 bg-white px-6 py-8 text-center text-sm font-semibold text-slate-700 shadow-sm">
+          {message}
         </section>
       )}
     </PrintPageShell>

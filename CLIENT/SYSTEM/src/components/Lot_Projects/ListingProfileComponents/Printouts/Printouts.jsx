@@ -3,6 +3,7 @@ import { FiFileText, FiImage, FiPrinter } from 'react-icons/fi'
 import AcknowledgementReceiptsModal from './AcknowledgementReceiptsModal'
 import { openSignedReceiptPrintPreview } from './signedReceiptPrint'
 import { safeLocalStorage } from '../../../../utils/safeStorage'
+import { isVerifiedAcknowledgementPayment } from '../../../../../../shared/paymentAcknowledgement.js'
 
 const printItems = [
   {
@@ -51,7 +52,8 @@ const Printouts = ({
   workflowAuditCaseId = null,
 }) => {
   const [showAcknowledgementReceipts, setShowAcknowledgementReceipts] = useState(false)
-  const listingLookup = listing?.id || listing?.listingId || listing?.lot_project_listing_id || listing?.unitId || listing?.unitCode
+  const listingLookup = listing?.id || listing?.listingId || listing?.lot_project_listing_id || listing?.unitId || listing?.unitCode || listing?.unit_id
+  const paymentCount = payments.filter(isVerifiedAcknowledgementPayment).length
 
   useEffect(() => {
     if (autoOpenAcknowledgements) setShowAcknowledgementReceipts(true)
@@ -88,6 +90,13 @@ const Printouts = ({
     )
   }
 
+  const openUnsignedReceiptPreview = (paymentId) => {
+    const params = new URLSearchParams({ listingId: listingLookup })
+    if (account?.id) params.set('accountId', account.id)
+    if (paymentId) params.set('paymentId', paymentId)
+    window.open(`${import.meta.env.BASE_URL}portal/lot-projects/${encodeURIComponent(projectSlug)}/printouts/acknowledgement-receipts?${params}`, '_blank')
+  }
+
   const handlePrintAllSignedAcknowledgements = (signedPayments = []) => {
     const files = signedPayments.map((payment) => {
       const paymentId = Number(payment?.paymentId || payment?.id || 0)
@@ -122,9 +131,6 @@ const Printouts = ({
       <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         {printItems.map((item) => {
           const Icon = item.icon
-          const paymentCount = payments.filter(
-            (payment) => String(payment?.status || 'Verified').toLowerCase() === 'verified'
-          ).length
 
           return (
             <button
@@ -170,9 +176,9 @@ const Printouts = ({
           workflowReviewId={workflowReviewId}
           workflowAuditCaseId={workflowAuditCaseId}
           onClose={() => setShowAcknowledgementReceipts(false)}
-          onPrintAllUnsigned={() => handlePreview(printItems.find((item) => item.type === 'acknowledgement-receipts'))}
+          onPrintAllUnsigned={() => openUnsignedReceiptPreview()}
           onPrintAllSigned={handlePrintAllSignedAcknowledgements}
-          onPrintUnsigned={(paymentId) => handlePreview(printItems.find((item) => item.type === 'acknowledgement-receipts'), { selectedPaymentId: Number(paymentId) })}
+          onPrintUnsigned={openUnsignedReceiptPreview}
         />
       ) : null}
     </section>

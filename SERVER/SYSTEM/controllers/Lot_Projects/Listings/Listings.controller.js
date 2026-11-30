@@ -142,7 +142,7 @@ const listingReviewFinancialsAfterEdit = ({ installmentPricePerSqm, cashPricePer
 
 // Fields a reserved/sold listing edit can change. The Head approves exactly
 // these values; submitting different values needs a new approval.
-const buildProtectedListingEditPayload = (body = {}, listing = {}) => {
+const buildProtectedListingEditPayload = (body = {}, listing = {}, classification) => {
   const text = (value) => String(value ?? '').trim();
   const number = (value) => (value === undefined || value === null || value === '' ? null : Number(Number(value).toFixed(4)));
   return {
@@ -150,6 +150,7 @@ const buildProtectedListingEditPayload = (body = {}, listing = {}) => {
     unitCode: text(body.unitCode || body.unit_id).toUpperCase(),
     oldUnitIds: text(body.oldUnitIds ?? body.old_unit_ids),
     lotType: text(body.lotType || body.lot_type).toLowerCase(),
+    ...(classification === undefined ? {} : { classification }),
     lotAreaSqm: number(body.lotAreaSqm ?? body.lot_area_sqm),
     installmentPricePerSqm: number(body.installmentPricePerSqm ?? body.pricePerSqm),
     cashPricePerSqm: number(body.cashPricePerSqm ?? body.pricePerSqm),
@@ -1365,6 +1366,9 @@ export const updateLotProjectListing = async (req, res) => {
     if (!listingLookup) return res.status(400).json({ message: 'Listing id is required.' });
 
     const unitCode = String(req.body.unitCode || req.body.unit_id || '').trim().toUpperCase();
+    const requestedClassification = Object.hasOwn(req.body, 'classification')
+      ? normalizeListingClassification(req.body.classification) || null
+      : undefined;
     const legacyPricePerSqm = Number(req.body.pricePerSqm ?? req.body.price_per_sqm ?? 0);
     const installmentPricePerSqm = Number(
       req.body.installmentPricePerSqm ??
@@ -1471,6 +1475,9 @@ export const updateLotProjectListing = async (req, res) => {
     );
     const currentClientProfileId = Number(currentAccount?.lot_project_client_profile_id || 0);
     const originalListingReviewSnapshot=await captureListingReviewSnapshot(connection,existingListing.lot_project_listing_id);
+    const savedClassification = originalListingReviewSnapshot.classification;
+    const classification = requestedClassification === undefined ? savedClassification : requestedClassification;
+    const classificationChanged = savedClassification !== classification;
     const statusTransitionAction = String(req.body.statusTransitionAction || '').trim().toLowerCase() || null;
     const cancellationPermission = cancellationPermissionForAction(statusTransitionAction);
     const isCancellationAction = Boolean(cancellationPermission);
@@ -1481,6 +1488,14 @@ export const updateLotProjectListing = async (req, res) => {
     if (isCancellationAction && !canPerformCancellationAction) {
       await connection.rollback();
       return res.status(403).json({ message: 'You do not have permission to perform this cancellation action.' });
+    }
+
+    if (isCancellationAction && classificationChanged) {
+      await connection.rollback();
+      return res.status(409).json({
+        code: 'CANCELLATION_WORKFLOW_LISTING_FIELDS_LOCKED',
+        message: 'Save the classification separately in Edit Listing before changing the cancellation status.',
+      });
     }
 
     if (isCancellationAction && cancellationActionRequiresVerification(statusTransitionAction)) {
@@ -1584,7 +1599,7 @@ export const updateLotProjectListing = async (req, res) => {
         projectId: project.lot_project_id,
         entityId: existingListing.lot_project_listing_id,
         entityLabel: existingListing.lot_project_listing_unit_id,
-        payload: buildProtectedListingEditPayload(req.body, existingListing),
+        payload: buildProtectedListingEditPayload(req.body, existingListing, classificationChanged ? classification : undefined),
         reason: req.body.reason || req.body.editReason,
         approvalRequestId: req.body.approvalRequestId,
       });
@@ -1658,29 +1673,21 @@ export const updateLotProjectListing = async (req, res) => {
       ?? 0
     );
 
-    const protectedContractFieldChanges = [];
-    if (isProtectedListing) {
-      if (!sameNumber(lotAreaSqm, existingListing.lot_project_listing_area_sqm)) {
-        protectedContractFieldChanges.push('Lot Area SQM');
-      }
-      if (!sameNumber(installmentPricePerSqm, existingInstallmentPricePerSqm)) {
-        protectedContractFieldChanges.push('Installment Price / SQM');
-      }
-      if (!sameNumber(cashPricePerSqm, existingCashPricePerSqm)) {
-        protectedContractFieldChanges.push('Cash Price / SQM');
-      }
-      if (!sameNumber(legalMiscRate, existingListing.lot_project_listing_lmf_rate)) {
-        protectedContractFieldChanges.push('Legal / Misc Rate');
-      }
-      if (!sameNumber(reservationFee, existingListing.lot_project_listing_reservation_fee)) {
-        protectedContractFieldChanges.push('Reservation Fee');
-      }
-      if (hasAnnualInterestRate && !sameNumber(annualInterestRate, existingListing.annual_interest_rate)) {
-        protectedContractFieldChanges.push('Annual Interest Rate');
-      }
+    const pricingChanges = [
+      ['Lot Area SQM', lotAreaSqm, existingListing.lot_project_listing_area_sqm],
+      ['Installment Price / SQM', installmentPricePerSqm, existingInstallmentPricePerSqm],
+      ['Cash Price / SQM', cashPricePerSqm, existingCashPricePerSqm],
+      ['Legal / Misc Rate', legalMiscRate, existingListing.lot_project_listing_lmf_rate],
+      ['Reservation Fee', reservationFee, existingListing.lot_project_listing_reservation_fee],
+    ].filter(([, requested, saved]) => !sameNumber(requested, saved)).map(([label]) => label);
+    const annualInterestChanged = hasAnnualInterestRate
+      && !sameNumber(annualInterestRate, existingListing.annual_interest_rate);
+    const protectedContractFieldChanges = [...pricingChanges];
+    if (annualInterestChanged) {
+      protectedContractFieldChanges.push('Annual Interest Rate');
     }
 
-    if (protectedContractFieldChanges.length) {
+    if (isProtectedListing && protectedContractFieldChanges.length) {
       await connection.rollback();
       return res.status(409).json({
         code: 'PROTECTED_LISTING_CONTRACT_FIELDS_LOCKED',
@@ -1692,8 +1699,6 @@ export const updateLotProjectListing = async (req, res) => {
     const unitIdChanged = unitCode !== String(existingListing.lot_project_listing_unit_id || '').trim().toUpperCase();
     const statusChanged = listingStatus.status !== existingListing.lot_project_listing_status
       || String(listingStatus.soldSubstatus || '') !== String(existingListing.lot_project_listing_sold_substatus || '');
-    const annualInterestChanged = hasAnnualInterestRate
-      && !sameNumber(annualInterestRate, existingListing.annual_interest_rate);
     const oldUnitIdsValue = req.body.oldUnitIds ?? req.body.old_unit_ids ?? existingListing.lot_project_listing_old_unit_ids ?? '';
     const oldUnitIdAliases = String(oldUnitIdsValue || '')
       .split(/[,;\n]+/)
@@ -1841,7 +1846,8 @@ export const updateLotProjectListing = async (req, res) => {
     // in a protected sale state. Even unchanged values are intentionally not
     // written so this endpoint cannot become an accidental financial mutation
     // path for an existing buyer account.
-    if (!isProtectedListing) {
+    const updateInventoryPricing = !isProtectedListing && (!classificationChanged || pricingChanges.length > 0);
+    if (updateInventoryPricing) {
       updateColumns.splice(3, 0,
         'lot_project_listing_area_sqm = ?',
         'lot_project_listing_price_per_sqm = ?',
@@ -1869,6 +1875,11 @@ export const updateLotProjectListing = async (req, res) => {
     if (annualInterestChanged) {
       updateColumns.push('annual_interest_rate = ?');
       updateParams.push(annualInterestRate);
+    }
+
+    if (classificationChanged) {
+      updateColumns.push('lot_project_listing_classification = ?');
+      updateParams.push(classification);
     }
 
     const requestedCancellationType = cancellationSettlement?.legacyCancellationType || (
@@ -2417,14 +2428,14 @@ export const updateLotProjectListing = async (req, res) => {
       : { synced: 0, skipped: 0 };
 
     const savedListingFinancials = storedListingReviewFinancials(existingListing);
-    const updatedListingFinancials = isProtectedListing ? savedListingFinancials : listingReviewFinancialsAfterEdit({
+    const updatedListingFinancials = updateInventoryPricing ? listingReviewFinancialsAfterEdit({
       installmentPricePerSqm,
       cashPricePerSqm,
       installmentPricing,
       legalMiscRate,
       reservationFee,
       annualInterestRate: annualInterestChanged ? annualInterestRate : savedListingFinancials.annualInterestRate,
-    });
+    }) : { ...savedListingFinancials, ...(annualInterestChanged ? { annualInterestRate } : {}) };
     const auditTitle = statusTransitionAction === LISTING_STATUS_ACTIONS.VOID_UNPAID_CANCELLATION
       ? 'Voided unpaid reservation'
       : statusTransitionAction === LISTING_STATUS_ACTIONS.CANCEL_CANCELLATION
@@ -2455,6 +2466,7 @@ export const updateLotProjectListing = async (req, res) => {
           unitCode: existingListing.lot_project_listing_unit_id,
           oldUnitIds: existingListing.lot_project_listing_old_unit_ids,
           lotType: existingListing.lot_project_listing_unit_type,
+          classification: savedClassification,
           lotAreaSqm: Number(existingListing.lot_project_listing_area_sqm || 0),
           ...savedListingFinancials,
           status: existingListing.lot_project_listing_status,
@@ -2466,6 +2478,7 @@ export const updateLotProjectListing = async (req, res) => {
           unitCode,
           oldUnitIds: toNullable(oldUnitIdsValue),
           lotType: normalizeLotType(req.body.lotType || req.body.lot_type),
+          classification,
           lotAreaSqm: isProtectedListing ? Number(existingListing.lot_project_listing_area_sqm || 0) : lotAreaSqm,
           ...updatedListingFinancials,
           status: listingStatus.status,
@@ -2490,6 +2503,7 @@ export const updateLotProjectListing = async (req, res) => {
           unitIdChanged,
           statusChanged,
           annualInterestChanged,
+          classificationChanged,
         },
       },
     });
@@ -2642,6 +2656,7 @@ export const updateLotProjectListing = async (req, res) => {
       review: governedReview || inventoryReview,
       listing_id: existingListing.lot_project_listing_id,
       unit_id: unitCode,
+      classification,
     });
   } catch (error) {
     try { await connection.rollback(); } catch {}

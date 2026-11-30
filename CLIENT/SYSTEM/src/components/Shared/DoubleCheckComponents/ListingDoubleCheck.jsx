@@ -65,6 +65,7 @@ const ListingDoubleCheck = ({ request, onConfirm, onCancel }) => {
             { label: 'Unit', value: pick(current, 'unit', 'unitCode') },
             { label: 'Cadastral Lot', value: pick(current, 'cadastralLot') },
             { label: 'Lot Type', value: pick(current, 'lotType'), formatter: titleCase },
+            { label: 'Classification', value: current.classification },
             { label: 'Area (SQM)', value: pick(current, 'areaSqm') },
             { label: 'Status', value: pick(current, 'status'), formatter: statusLabel },
           ]} /></div> : null}

@@ -3,8 +3,10 @@ import { useEffect, useMemo, useState } from 'react'
 import { FiFileText, FiSave, FiX } from 'react-icons/fi'
 import StatusAlert from '../../../Shared/StatusAlert'
 import EditListingDocumentsModal from '../../ListingComponents/EditListingDocumentsModal/EditListingDocumentsModal'
+import ListingClassificationField from '../../ListingComponents/ListingClassificationField'
 import { calculateContractPricing } from '../../../../utils/listingPricing.js'
 import { resolveDocumentRequirement, resolveDocumentResponsibleParty } from '../../../../utils/documentRequirement.js'
+import { getListingClassificationInput, resolveListingClassification } from '../../../../utils/listingClassification.js'
 
 const statusOptions = [
   { value: 'available', label: 'Available' },
@@ -235,6 +237,10 @@ const EditUnitStatusModal = ({ listing, project = {}, listingDocuments = [], lib
     status: currentStatus,
   })
 
+  const [savedClassification] = useState(() => String(listing?.classification ?? '').trim())
+  const [classificationInput, setClassificationInput] = useState(() => getListingClassificationInput(savedClassification))
+  const classification = resolveListingClassification(classificationInput)
+
   const initialDocumentRequirements = useMemo(() => {
     const sourceDocuments = listingDocuments.length ? listingDocuments : projectDefaultDocuments
     return sourceDocuments
@@ -326,6 +332,11 @@ const EditUnitStatusModal = ({ listing, project = {}, listingDocuments = [], lib
       return false
     }
 
+    if (classification === null) {
+      setAlert({ type: 'error', message: 'Enter the custom classification name for Other.' })
+      return false
+    }
+
     const allowedStatusValues = new Set(allowedStatusOptions.map((status) => status.value))
     if (!allowedStatusValues.has(form.status)) {
       setAlert({
@@ -348,6 +359,7 @@ const EditUnitStatusModal = ({ listing, project = {}, listingDocuments = [], lib
       old_unit_ids: oldUnitIds,
       lotType: lotTypeLabel,
       lot_type: lotTypeLabel,
+      ...(classification !== savedClassification ? { classification } : {}),
       status: form.status,
       lotAreaSqm: Number(form.lotAreaSqm || 0),
       pricePerSqm: Number(form.installmentPricePerSqm || 0),
@@ -524,6 +536,11 @@ const EditUnitStatusModal = ({ listing, project = {}, listingDocuments = [], lib
                 </option>
               ))}
             </SelectField>
+
+            <ListingClassificationField value={classificationInput} onChange={(value) => {
+              setClassificationInput(value)
+              if (alert?.type === 'error') setAlert(null)
+            }} />
 
             <Field
               label="Reservation Fee"

@@ -482,6 +482,7 @@ const UnitStatus = ({
         />
         <DetailBox label="Old Unit IDs" value={unitData.old_unit_ids} />
         <DetailBox label="Lot Type" value={unitData.lot_type} />
+        <DetailBox label="Classification" value={unitData.classification || '-'} />
         <DetailBox label="Listing Status" value={unitData.listing_status} highlight />
       </SectionBlock>
 

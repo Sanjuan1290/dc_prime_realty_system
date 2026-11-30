@@ -846,6 +846,7 @@ const SoaTermsModal = ({ listing = {}, payments = [], isSaving = false, serverAl
 }
 const PaymentsSOA = ({
   listing = {},
+  client,
   soaRows = [],
   payments = [],
   readOnly = false,
@@ -2097,6 +2098,7 @@ const PaymentsSOA = ({
       {!readOnly && (canCreate || canEdit) && showPaymentModal ? (
         <AddSOAPaymentModal
           listing={listing}
+          client={client}
           rows={rows}
           initialPayment={editingPayment}
           mode={editingPayment ? 'edit' : 'add'}

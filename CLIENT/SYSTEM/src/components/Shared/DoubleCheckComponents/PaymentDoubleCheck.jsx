@@ -10,6 +10,7 @@ const paymentFields = (payment = {}) => {
     { label: 'Amount', value: pick(payment, 'amount'), formatter: money, tone: 'financial' },
     { label: 'Payment Date', value: pick(payment, 'paymentDate'), formatter: formatDate },
     { label: 'Method', value: pick(payment, 'method'), formatter: titleCase },
+    ...(payment.receivedFrom ? [{ label: 'Paid By / Remitter', value: payment.receivedFrom }] : []),
     { label: 'Bank / Provider', value: pick(payment, 'bankName') },
     { label: 'Account No. / Wallet', value: pick(payment, 'accountNumber') },
     { label: 'Reference ID / OR / Transaction No.', value: pick(payment, 'referenceId'), wide: true },
