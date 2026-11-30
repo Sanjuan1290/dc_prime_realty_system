@@ -1,11 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useParams } from 'react-router-dom'
-import { FiDownload } from 'react-icons/fi'
 import PrintPageShell from './PrintPageShell'
 import { money, formatDate } from './printUtils'
-import { sanitizePdfFileName } from './pdfExportUtils'
-import { useFetch as fetchJson, useFetchBlob } from '../../../../utils/useFetch'
+import { useFetch as fetchJson } from '../../../../utils/useFetch'
 
 const DEFAULT_STRAIGHT_PAYMENT_MONTHS = 20
 
@@ -73,9 +71,6 @@ const ProjectPriceListPrintPage = () => {
   const requestedStatus = String(searchParams.get('status') || 'available').trim().toLowerCase()
   const statusFilter = PRICE_LIST_STATUS_LABELS[requestedStatus] ? requestedStatus : 'available'
   const priceListPath = `/projects/lot-projects/${projectSlug}/price-list`
-  const [downloading, setDownloading] = useState(false)
-  const [downloadError, setDownloadError] = useState('')
-
   const { data, isLoading, isError, error } = useQuery({
     queryKey: ['lot-project-price-list', projectSlug, statusFilter],
     queryFn: () => fetchJson(`${priceListPath}?status=${encodeURIComponent(statusFilter)}`),
@@ -93,29 +88,6 @@ const ProjectPriceListPrintPage = () => {
     if (project?.name) document.title = `${project.name} Price Inventory`
   }, [project?.name])
 
-  const downloadPdf = async () => {
-    if (downloading) return
-    setDownloading(true)
-    setDownloadError('')
-    try {
-      const params = new URLSearchParams({ format: 'pdf', status: statusFilter, straightPaymentMonths })
-      const { blob, contentType } = await useFetchBlob(`${priceListPath}?${params}`, { redirectOnUnavailable: false })
-      if (!contentType.includes('application/pdf')) throw new Error('The server did not return a PDF. Please try again.')
-      const url = URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = url
-      link.download = `${sanitizePdfFileName(`${project.name || 'Project'}-Price-List-${formatDate(priceListDate)}`)}.pdf`
-      document.body.append(link)
-      link.click()
-      link.remove()
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-    } catch (downloadFailure) {
-      setDownloadError(downloadFailure?.message || 'Could not download the price list PDF.')
-    } finally {
-      setDownloading(false)
-    }
-  }
-
   if (isLoading) {
     return <PrintPageShell title="Project Unit Price List" pageOrientation="landscape" printDisabled printDisabledMessage="Loading price list…" />
   }
@@ -125,14 +97,7 @@ const ProjectPriceListPrintPage = () => {
   }
 
   return (
-    <PrintPageShell
-      title="Project Unit Price List" pageOrientation="landscape"
-      printHint="Download a PDF or print on A4 landscape."
-      toolbarActions={<button type="button" onClick={downloadPdf} disabled={downloading} className="inline-flex h-10 items-center gap-2 rounded-xl border border-blue-200 bg-white px-4 text-sm font-black text-blue-700 hover:bg-blue-50 disabled:opacity-60">
-        <FiDownload />{downloading ? 'Downloading…' : 'Download PDF'}
-      </button>}
-    >
-      {downloadError && <p role="alert" className="print-hidden mx-auto mb-3 max-w-[297mm] rounded-lg bg-red-50 p-3 text-sm font-semibold text-red-800">{downloadError}</p>}
+    <PrintPageShell title="Project Unit Price List" pageOrientation="landscape" printHint="Print on A4 landscape.">
       <style>{`
         .project-price-list-table {
           overflow-wrap: anywhere;

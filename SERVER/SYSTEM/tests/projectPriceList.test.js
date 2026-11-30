@@ -1,9 +1,7 @@
   import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { inflateSync } from 'node:zlib';
 import { BULK_STATUS_OPTIONS } from '../controllers/Lot_Projects/Listings/listingBulkFields.js';
-import { buildProjectPriceListPdf } from '../services/projectPriceListPdf.service.js';
 
 const readDashboardController = () =>
   readFile(new URL('../controllers/Lot_Projects/Dashboard/Dashboard.controller.js', import.meta.url), 'utf8');
@@ -77,6 +75,7 @@ test('project unit price list matches the inventory sheet columns and straight-p
   assert.match(printSource, /getPriceListValues\(listing, straightPaymentMonths\)/);
   assert.match(printSource, /netAfterReservation \/ straightPaymentMonths/);
   assert.match(printSource, /pageOrientation="landscape"/);
+  assert.doesNotMatch(printSource, /Download PDF|useFetchBlob/);
   assert.doesNotMatch(printSource, />Installment TCP</);
   assert.doesNotMatch(printSource, />Cash TCP</);
   assert.doesNotMatch(printSource, />LMF Rate</);
@@ -97,34 +96,4 @@ test('project price list print audit endpoint is registered', async () => {
     /router\.post\('\/lot-projects\/:projectSlug\/price-list\/print-audit',\s*requirePermission\(PERMISSIONS\.SYSTEM_PROJECTS_PRINT_PRICE_LIST\),\s*auditLotProjectPriceListPrint\);/
   );
 });
-
-test('direct PDF uses landscape pages, repeats headings, and preserves all 63 filtered listings', () => {
-  const listings = Array.from({ length: 63 }, (_, index) => ({
-    unitCode: `QA-${String(index + 1).padStart(3, '0')}`, status: 'Available', lotType: 'Inner',
-    area: 300, cashPricePerSqm: 1800, installmentPricePerSqm: 2000, reservationFee: 50000,
-  }));
-  const pdf = buildProjectPriceListPdf({
-    project: { name: 'QA Estates', location: 'Cavite', locationCode: 'QA' },
-    listings, statusFilter: 'available', printedAt: '2026-11-30',
-  }, 25);
-  const raw = pdf.toString('latin1');
-  assert.equal(raw.match(/\/Count (\d+)/)?.[1], '2');
-  assert.equal([...raw.matchAll(/\/MediaBox \[0 0 841.89 595.28\]/g)].length, 2);
-  const pages = [...raw.matchAll(/<< \/Length (\d+) \/Filter \/FlateDecode >>\nstream\n/g)].map((match) => {
-    const start = match.index + match[0].length;
-    return inflateSync(pdf.subarray(start, start + Number(match[1]))).toString('latin1');
-  });
-  assert.equal(pages.length, 2);
-  for (const [index, page] of pages.entries()) {
-    assert.match(page, /\(Orientation\)/);
-    assert.match(page, /\(PHP 22,000\.00\)/);
-    assert.match(page, new RegExp(`\\(Page ${index + 1} of 2\\)`));
-    assert.match(page, /Units: Available Only \| Records: 63/);
-  }
-  const text = pages.join('');
-  assert.deepEqual(text.match(/QA-\d{3}/g), listings.map((listing) => listing.unitCode));
-});
-
-
-
 

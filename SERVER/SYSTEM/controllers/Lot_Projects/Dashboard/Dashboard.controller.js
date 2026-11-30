@@ -15,8 +15,6 @@ import {
 } from '../_shared/lotProject.shared.js';
 import { writeAuditLog } from '../../System/auditLogs.controller.js';
 import { loadProjectPerformance } from './reportPerformance.service.js';
-import { buildProjectPriceListPdf } from '../../../services/projectPriceListPdf.service.js';
-import { sanitizeAttachmentFileName } from '../../../services/paymentSoaPdf.service.js';
 
 const toNumber = (value) => Number(value || 0);
 const roundMoney = (value) => Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
@@ -1503,15 +1501,6 @@ export const getLotProjectDashboard = async (req, res) => {
 };
 
 
-const sendProjectPriceList = (req, res, data) => {
-  if (req.query.format === 'pdf') {
-    const pdf = buildProjectPriceListPdf(data, req.query.straightPaymentMonths);
-    const filename = sanitizeAttachmentFileName(`${data.project.name}-Price-List-${data.printedAt}`);
-    return res.attachment(filename).type('application/pdf').set('Cache-Control', 'private, no-store').send(pdf);
-  }
-  return res.json({ success: true, data });
-};
-
 export const getLotProjectPriceList = async (req, res) => {
   const connection = await db.getConnection();
 
@@ -1523,12 +1512,7 @@ export const getLotProjectPriceList = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Lot project not found.' });
     }
 
-    const isPdf = req.query.format === 'pdf';
-    const projectPayload = isPdf ? {
-      name: project.lot_project_name,
-      location: project.lot_project_location,
-      locationCode: project.lot_project_location_code,
-    } : await buildProjectPayload(project);
+    const projectPayload = await buildProjectPayload(project);
     const requestedStatus = String(req.query.status || 'available').trim().toLowerCase();
     const supportedStatuses = new Set(BULK_STATUS_OPTIONS.map(([value]) => value));
     const statusFilter = supportedStatuses.has(requestedStatus) ? requestedStatus : 'available';
@@ -1536,10 +1520,10 @@ export const getLotProjectPriceList = async (req, res) => {
     const hasListings = await tableExists(connection, 'lot_project_listings');
 
     if (!hasListings) {
-      return sendProjectPriceList(req, res, { project: projectPayload, listings: [], statusFilter, printedAt });
+      return res.json({ success: true, data: { project: projectPayload, listings: [], statusFilter, printedAt } });
     }
 
-    const hasListingCadastralLinks = !isPdf && await tableExists(connection, 'lot_project_listing_cadastral_lots');
+    const hasListingCadastralLinks = await tableExists(connection, 'lot_project_listing_cadastral_lots');
     const cadastralSelect = hasListingCadastralLinks
       ? `(
           SELECT GROUP_CONCAT(c.lot_project_cadastral_lot_number ORDER BY c.lot_project_cadastral_lot_number SEPARATOR ', ')
@@ -1576,11 +1560,14 @@ export const getLotProjectPriceList = async (req, res) => {
       [project.lot_project_id, ...statusParams]
     );
 
-    return sendProjectPriceList(req, res, {
-      project: projectPayload,
-      listings: rows.map(mapListingRow),
-      statusFilter,
-      printedAt,
+    return res.json({
+      success: true,
+      data: {
+        project: projectPayload,
+        listings: rows.map(mapListingRow),
+        statusFilter,
+        printedAt,
+      },
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: getErrorMessage(error) });

@@ -52,7 +52,7 @@ const ExportListingsModal = ({ projectSlug, projectName, canPrint, onClose, edit
         <div className="grid gap-5 p-5">
           <fieldset className="grid gap-2"><legend className="mb-2 text-xs font-black uppercase text-slate-600">Export Type</legend>
             {[
-              ...(!editableOnly && canPrint ? [{ value: 'print', label: 'Price List — Print / PDF', helper: 'Print or download an A4 PDF with the monthly payment computation.' }] : []),
+              ...(!editableOnly && canPrint ? [{ value: 'print', label: 'Price List — Print', helper: 'Print the price list on A4 landscape with the monthly payment computation.' }] : []),
               ...(!editableOnly ? [{ value: 'inventory', label: 'Complete Listings — Excel', helper: 'Read-only reference inventory and calculated TCPs' }] : []),
               { value: 'editable', label: 'Editable Listings Template — Excel', helper: 'Current values beside blank New columns for your adjustments' },
             ].map((choice) => <label key={choice.value} className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 ${format === choice.value ? 'border-blue-400 bg-blue-50' : 'border-slate-200'}`}>

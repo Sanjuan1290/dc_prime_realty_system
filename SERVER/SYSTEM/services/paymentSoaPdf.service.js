@@ -1,8 +1,7 @@
 import { Buffer } from 'node:buffer';
-import { deflateSync } from 'node:zlib';
 
-export const PAGE_WIDTH = 841.89;
-export const PAGE_HEIGHT = 595.28;
+const PAGE_WIDTH = 841.89;
+const PAGE_HEIGHT = 595.28;
 const DEFAULT_COMPANY = 'D&C Prime Realty';
 
 const toAscii = (value = '') => String(value ?? '')
@@ -148,7 +147,7 @@ const fitImageInside = (image, boxX, boxTop, boxWidth, boxHeight) => {
   };
 };
 
-export const createContentBuilder = () => {
+const createContentBuilder = () => {
   const commands = [];
   const y = (top) => PAGE_HEIGHT - top;
 
@@ -208,39 +207,30 @@ export const createContentBuilder = () => {
   return { commands, line, rect, text, wrappedText, image };
 };
 
-export const buildPdfBuffer = (content, metadata = {}, logoImage = null) => {
-  const pages = Array.isArray(content) ? content : [content];
+const buildPdfBuffer = (content, metadata = {}, logoImage = null) => {
+  const stream = Buffer.from(content, 'latin1');
   const title = escapePdfText(metadata.title || 'Statement of Account');
   const author = escapePdfText(metadata.author || DEFAULT_COMPANY);
   const createdAt = new Date();
   const pdfDate = `D:${createdAt.getUTCFullYear()}${String(createdAt.getUTCMonth() + 1).padStart(2, '0')}${String(createdAt.getUTCDate()).padStart(2, '0')}${String(createdAt.getUTCHours()).padStart(2, '0')}${String(createdAt.getUTCMinutes()).padStart(2, '0')}${String(createdAt.getUTCSeconds()).padStart(2, '0')}Z`;
   const normalizedLogo = normalizeJpegImage(logoImage);
-  const lastContentObjectId = 4 + pages.length * 2;
-  const logoObjectId = normalizedLogo ? lastContentObjectId + 1 : null;
-  const infoObjectId = (logoObjectId ?? lastContentObjectId) + 1;
+  const logoObjectId = normalizedLogo ? 7 : null;
+  const infoObjectId = normalizedLogo ? 8 : 7;
   const resourceXObject = normalizedLogo ? ` /XObject << /Logo ${logoObjectId} 0 R >>` : '';
-  const pageIds = pages.map((_, index) => 5 + index * 2);
 
   const objects = {
     1: '<< /Type /Catalog /Pages 2 0 R >>',
-    2: `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pages.length} >>`,
-    3: '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
-    4: '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>',
-    [infoObjectId]: `<< /Title (${title}) /Author (${author}) /Creator (D&C Prime Realty System) /CreationDate (${pdfDate}) >>`,
-  };
-  pages.forEach((page, index) => {
-    const pageId = pageIds[index];
-    const contentId = pageId + 1;
-    const rawStream = Buffer.from(page, 'latin1');
-    const stream = metadata.compressStreams ? deflateSync(rawStream) : rawStream;
-    const filter = metadata.compressStreams ? ' /Filter /FlateDecode' : '';
-    objects[pageId] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_WIDTH} ${PAGE_HEIGHT}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>${resourceXObject} >> /Contents ${contentId} 0 R >>`;
-    objects[contentId] = Buffer.concat([
-      Buffer.from(`<< /Length ${stream.length}${filter} >>\nstream\n`, 'latin1'),
+    2: '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    3: `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_WIDTH} ${PAGE_HEIGHT}] /Resources << /Font << /F1 4 0 R /F2 5 0 R >>${resourceXObject} >> /Contents 6 0 R >>`,
+    4: '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+    5: '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>',
+    6: Buffer.concat([
+      Buffer.from(`<< /Length ${stream.length} >>\nstream\n`, 'latin1'),
       stream,
       Buffer.from('\nendstream', 'latin1'),
-    ]);
-  });
+    ]),
+    [infoObjectId]: `<< /Title (${title}) /Author (${author}) /Creator (D&C Prime Realty System) /CreationDate (${pdfDate}) >>`,
+  };
 
   if (normalizedLogo) {
     objects[logoObjectId] = Buffer.concat([
