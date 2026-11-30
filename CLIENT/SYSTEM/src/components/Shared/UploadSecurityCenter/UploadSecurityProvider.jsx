@@ -1,3 +1,5 @@
+import { useAvailablePoll } from '../../../../../shared/useApiAvailability.js'
+import { systemAvailability } from '../../../utils/apiClient.js'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import {
   FiAlertTriangle,
@@ -443,11 +445,13 @@ const UploadSecurityProvider = ({ children }) => {
     }
   }, [beginSecurityScan, removeUpload, updateUpload])
 
+  const scanInterval = useAvailablePoll(systemAvailability, POLL_INTERVAL_MS)
   useEffect(() => {
     const scanTasks = tasks.filter((task) => task.status === 'scanning' && task.accessPath)
-    if (!scanTasks.length) return undefined
+    if (!scanInterval || !scanTasks.length) return undefined
 
     const poll = () => {
+      if (document.visibilityState === 'hidden') return
       scanTasks.forEach((task) => {
         const elapsed = Date.now() - Number(task.scanStartedAt || task.createdAt || Date.now())
         if (elapsed >= AUTO_POLL_TIMEOUT_MS) {
@@ -462,9 +466,9 @@ const UploadSecurityProvider = ({ children }) => {
       })
     }
 
-    const intervalId = window.setInterval(poll, POLL_INTERVAL_MS)
+    const intervalId = window.setInterval(poll, scanInterval)
     return () => window.clearInterval(intervalId)
-  }, [tasks, checkScanStatus, updateUpload])
+  }, [scanInterval, tasks, checkScanStatus, updateUpload])
 
   const value = useMemo(() => ({
     tasks,

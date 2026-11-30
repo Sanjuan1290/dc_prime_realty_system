@@ -5,8 +5,14 @@ import DoubleCheckProvider from './components/Shared/DoubleCheckComponents/core/
 import InputExampleDecorator from './components/Shared/InputExampleDecorator.jsx'
 import UploadSecurityProvider from './components/Shared/UploadSecurityCenter/UploadSecurityProvider.jsx'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { systemAvailability } from './utils/apiClient'
+import { refreshUnavailableQueries } from '../../shared/useApiAvailability.js'
 
-const queryClient = new QueryClient()
+const queryClient = new QueryClient({ defaultOptions: {
+  queries: { retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false, retryOnMount: false, refetchIntervalInBackground: false },
+  mutations: { retry: false, networkMode: 'always' },
+} })
+refreshUnavailableQueries(systemAvailability, queryClient)
 
 const App = lazy(() => import('./App.jsx'))
 

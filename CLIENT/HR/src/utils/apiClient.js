@@ -1,7 +1,7 @@
 import { HR_FEATURE_FLAGS } from '../config/featureFlags'
 import { readApiFailure } from '../../../shared/apiFailure.js'
-import { createApiReadiness } from '../../../shared/apiReadiness.js'
-const ensureReady=createApiReadiness()
+import { getRetryAfterSeconds } from '../../../shared/upstreamAvailability.js'
+import { AvailabilityError, createApiCircuit, isApiOutage } from '../../../shared/apiCircuit.js'
 
 const AUTH_PATHS = new Set(['/auth/login','/auth/logout','/auth/forgot-password','/auth/reset-password'])
 const KIOSK_MUTATION_PATHS = new Set(['/attendance-kiosk/unlock','/attendance-kiosk/lock','/attendance-kiosk/scan'])
@@ -15,7 +15,7 @@ export class ApiError extends Error {
   }
 }
 export const isAuthenticationError = (error) => Number(error?.status) === 401
-export const isServerUnavailableError = (error) => ['SERVER_UNAVAILABLE', 'SERVER_WAKING_UP', 'REQUEST_TIMEOUT'].includes(error?.code)
+export const isServerUnavailableError = isApiOutage
 export const isMaintenanceError = (error) => error?.code === 'MAINTENANCE_MODE'
 
 export const resolveHrApiBase = (raw) => {
@@ -27,6 +27,8 @@ export const resolveHrApiBase = (raw) => {
   return value
 }
 const apiBase = () => resolveHrApiBase(import.meta.env.VITE_HR_API_URL)
+export const hrAvailability = createApiCircuit({ service: 'HR', healthUrl: () => `${apiBase()}/health`,
+  isHealthy: data => data.service === 'hr' && data.status === 'ok' })
 
 const normalizePath = (path) => {
   const value = String(path || '').trim()
@@ -77,13 +79,10 @@ const fetchHr = async (path, options = {}, asBlob = false) => {
       }
     }
   }
-  if(pathname==='/auth/me'||pathname==='/auth/login'){
-    try{await ensureReady(`${apiBase()}/health`,'HR')}
-    catch(error){throw new ApiError(error.message,error)}
-  }
   // Do not pass UI-only mutation policy data into fetch.
   const { confirmationHandled, doubleCheck, confirmationToken, redirectOnUnavailable, timeoutMs = TIMEOUT_MS, onUploadProgress, ...fetchOptions } = options
   if (onUploadProgress) {
+    const request = hrAvailability.before(`${method}:${pathname}`)
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest()
       xhr.open(method, `${apiBase()}${normalized}`)
@@ -95,18 +94,32 @@ const fetchHr = async (path, options = {}, asBlob = false) => {
         if (event.lengthComputable) onUploadProgress(Math.round(100 * event.loaded / event.total))
       }
       xhr.onload = () => {
-        if (xhr.status >= 200 && xhr.status < 300) resolve(xhr.response)
-        else reject(new ApiError(xhr.response?.message || `Upload failed (${xhr.status}).`, { status: xhr.status, code: xhr.response?.code }))
+        if (xhr.status >= 200 && xhr.status < 300 && xhr.response) {
+          hrAvailability.record(request, null)
+          resolve(xhr.response)
+        } else {
+          const error = new ApiError(xhr.response?.message || `Upload failed (${xhr.status}).`, {
+            status: xhr.status, code: xhr.response?.code || (xhr.status >= 200 && xhr.status < 300 ? 'API_ROUTING_UNAVAILABLE' : ''),
+            retryAfterSeconds: getRetryAfterSeconds(xhr.getResponseHeader('Retry-After'), xhr.response?.retryAfterSeconds || 0),
+          })
+          hrAvailability.record(request, error)
+          reject(error)
+        }
       }
-      xhr.onerror = () => reject(new ApiError('HR API unavailable.', { code: 'SERVER_UNAVAILABLE' }))
-      xhr.ontimeout = () => reject(new ApiError('Upload timed out.', { code: 'REQUEST_TIMEOUT' }))
+      const fail = (message, code) => {
+        const error = new ApiError(message, { code })
+        hrAvailability.record(request, error)
+        reject(error)
+      }
+      xhr.onerror = () => fail('HR API unavailable.', 'SERVER_UNAVAILABLE')
+      xhr.ontimeout = () => fail('Upload timed out.', 'REQUEST_TIMEOUT')
       xhr.send(fetchOptions.body)
     })
   }
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), timeoutMs)
   try {
-    const response = await fetch(`${apiBase()}${normalized}`, {
+    const response = await hrAvailability.guardedFetch(`${apiBase()}${normalized}`, {
       ...fetchOptions,
       method,
       credentials:'include',
@@ -115,7 +128,7 @@ const fetchHr = async (path, options = {}, asBlob = false) => {
         ...fetchOptions.headers,
       },
       signal: controller.signal,
-    })
+    }, { key: `${method}:${pathname}`, json: !asBlob })
     if (!response.ok) {
       const failure = await readApiFailure(response, 'HR')
       throw new ApiError(failure.message,{status:response.status,code:failure.code,data:failure.data,retryAfterSeconds:failure.retryAfterSeconds})
@@ -128,6 +141,7 @@ const fetchHr = async (path, options = {}, asBlob = false) => {
     return parseResponse(response)
   } catch (error) {
     if (error instanceof ApiError) throw error
+    if (error instanceof AvailabilityError) throw new ApiError(error.message, error)
     throw new ApiError(error?.name==='AbortError' ? 'HR API request timed out.' : 'HR API unavailable.',{
       code:error?.name==='AbortError'?'REQUEST_TIMEOUT':'SERVER_UNAVAILABLE',
       retryAfterSeconds:30,

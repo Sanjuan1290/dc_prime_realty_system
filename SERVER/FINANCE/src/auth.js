@@ -1,3 +1,4 @@
+import {requestControl} from './requestControl.js';
 import {randomBytes} from 'node:crypto';
 import {hashPassword,verifyPassword,sessionHash} from './passwords.js';
 export {hashPassword,verifyPassword,sessionHash};
@@ -30,7 +31,7 @@ export async function requireUser(req,res,next) {
     const [rows] = await getPool().execute(`SELECT u.id,u.email,u.display_name,u.role,u.is_active,u.must_change_password,u.temporary_password_expires_at>UTC_TIMESTAMP() AS temporary_valid FROM finance_sessions s JOIN finance_users u ON u.id=s.user_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>UTC_TIMESTAMP() LIMIT 1`,[sessionHash(token)]);
     const user=rows[0];if (!user||Number(user.is_active)!==1) throw problem('UNAUTHENTICATED','Session expired.',401);
     if(Number(user.must_change_password)&&!Number(user.temporary_valid))throw problem('INVITATION_EXPIRED','Your temporary password has expired. Ask an administrator to resend your invitation.',401);
-    req.financeUser=user;req.financeSessionHash=sessionHash(token); next();
+    req.financeUser=user;req.financeSessionHash=sessionHash(token); return requestControl.forUser(req,res,next);
   } catch(err) {next(err);}
 }
 export const requirePermanentPassword=(req,res,next)=>Number(req.financeUser?.must_change_password)?next(problem('PASSWORD_CHANGE_REQUIRED','Choose your own password before accessing Finance.',403)):next();

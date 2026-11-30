@@ -1,5 +1,6 @@
 import { consumeDoubleCheckToken, requestDoubleCheck } from './doubleCheck'
 import { getRenderStartupError, getRetryAfterSeconds } from '../../../shared/upstreamAvailability.js'
+import { AvailabilityError, createApiCircuit } from '../../../shared/apiCircuit.js'
 
 const DEFAULT_API_BASE_URL = '/api/v1'
 const DEFAULT_TIMEOUT_MS = 75_000
@@ -45,6 +46,14 @@ const TECHNICAL_MUTATION_PATTERNS = [
 
 const normalizeBaseUrl = (value) =>
   String(value || DEFAULT_API_BASE_URL).trim().replace(/\/+$/, '')
+
+const apiBase = () => normalizeBaseUrl(import.meta.env.VITE_API_URL)
+export const systemAvailability = createApiCircuit({
+  service: 'System', healthUrl: () => `${apiBase()}/health?availability=1`, isHealthy: data => data.status === 'success',
+})
+let maintenanceAdmin = false
+let navigatingToAvailability = false
+const canReachDuringMaintenance = path => maintenanceAdmin || ['/user/me', '/user/login', '/user/logout', '/system-status'].includes(path)
 
 const normalizePath = (value) => {
   const path = String(value || '').trim()
@@ -92,6 +101,7 @@ export const isAuthenticationError = (error) => Number(error?.status || 0) === 4
 export const isMaintenanceError = (error) => error?.code === 'MAINTENANCE_MODE'
 export const isServerUnavailableError = (error) =>
   error?.code === 'SERVER_UNAVAILABLE'
+  || error?.code === 'API_ROUTING_UNAVAILABLE'
   || error?.code === 'SERVER_WAKING_UP'
   || error?.code === 'REQUEST_TIMEOUT'
   || [502, 504].includes(Number(error?.status || 0))
@@ -100,9 +110,10 @@ export const isServerUnavailableError = (error) =>
 const redirectToAvailabilityPage = (target, state = {}) => {
   if (typeof window === 'undefined') return
   const siteBase = import.meta.env.BASE_URL.replace(/\/$/, '')
-  if (window.location.pathname === `${siteBase}${target}`) return
+  if (navigatingToAvailability || window.location.pathname === `${siteBase}${target}`) return
+  navigatingToAvailability = true
   try {
-    window.sessionStorage.setItem('dc_prime_availability_state', JSON.stringify({ ...state, savedAt: Date.now() }))
+    window.sessionStorage.setItem('dc_prime_availability_state', JSON.stringify({ ...state, retryAt: systemAvailability.getSnapshot().retryAt, savedAt: Date.now() }))
   } catch {
     // Navigation still works when browser storage is unavailable.
   }
@@ -131,7 +142,7 @@ const parseResponseBody = async (response) => {
 // A failed mutation has an uncertain outcome: the database may have committed
 // even when the response was lost. Never navigate away and discard form state.
 const shouldRedirectOnUnavailable = (method, redirectOnUnavailable) =>
-  redirectOnUnavailable && ['GET', 'HEAD'].includes(String(method || '').toUpperCase())
+  redirectOnUnavailable && systemAvailability.getSnapshot().mode !== 'closed' && ['GET', 'HEAD'].includes(String(method || '').toUpperCase())
 
 const requireMutationConfirmation = async ({ normalizedPath, method, body, doubleCheck, confirmationHandled, confirmationToken }) => {
   if (!MUTATING_METHODS.has(method)) return
@@ -237,7 +248,7 @@ export const requestApi = async (
     const setTimer = typeof window !== 'undefined' ? window.setTimeout.bind(window) : setTimeout
     timeoutId = setTimer(() => controller.abort(), timeoutMs)
 
-    const response = await fetch(url, {
+    const response = await systemAvailability.guardedFetch(url, {
       credentials: 'include',
       ...options,
       headers: {
@@ -245,7 +256,7 @@ export const requestApi = async (
         ...(headers || {}),
       },
       signal: controller.signal,
-    })
+    }, { key: `${method}:${mutationPath}`, allowDuringMaintenance: canReachDuringMaintenance(mutationPath) })
 
     const data = await parseResponseBody(response)
     if (!response.ok) {
@@ -255,20 +266,23 @@ export const requestApi = async (
         data,
         retryAfterSeconds: getRetryAfterSeconds(response.headers.get('retry-after')),
       })
-      if (redirectOnUnavailable && isMaintenanceError(error)) {
+      if (shouldRedirectOnUnavailable(method, redirectOnUnavailable) && isMaintenanceError(error)) {
         redirectToAvailabilityPage('/maintenance', { message: error.message })
       } else if (shouldRedirectOnUnavailable(method, redirectOnUnavailable) && isServerUnavailableError(error)) {
         redirectToAvailabilityPage('/server-down', { message: error.message })
       }
       throw error
     }
+    if (['/user/me', '/user/login', '/user/logout'].includes(mutationPath)) maintenanceAdmin = ['system_admin', 'super_admin'].includes(data?.user?.role)
     return data
   } catch (error) {
     if (error instanceof ApiError) throw error
-    const apiError = error?.name === 'AbortError'
+    const apiError = error instanceof AvailabilityError ? new ApiError(error.message, error) : error?.name === 'AbortError'
       ? new ApiError('The server took too long to respond.', { code: 'REQUEST_TIMEOUT', cause: error })
       : new ApiError('The server could not be reached.', { code: 'SERVER_UNAVAILABLE', cause: error })
-    if (shouldRedirectOnUnavailable(method, redirectOnUnavailable)) redirectToAvailabilityPage('/server-down', { message: apiError.message })
+    if (shouldRedirectOnUnavailable(method, redirectOnUnavailable) && (isMaintenanceError(apiError) || isServerUnavailableError(apiError))) {
+      redirectToAvailabilityPage(isMaintenanceError(apiError) ? '/maintenance' : '/server-down', { message: apiError.message })
+    }
     throw apiError
   } finally {
     if (timeoutId) {
@@ -299,7 +313,7 @@ export const requestApiBlob = async (
     const setTimer = typeof window !== 'undefined' ? window.setTimeout.bind(window) : setTimeout
     timeoutId = setTimer(() => controller.abort(), timeoutMs)
 
-    const response = await fetch(url, {
+    const response = await systemAvailability.guardedFetch(url, {
       credentials: 'include',
       method: 'GET',
       ...options,
@@ -308,7 +322,7 @@ export const requestApiBlob = async (
         ...(headers || {}),
       },
       signal: controller.signal,
-    })
+    }, { key: `GET:${normalizePathWithoutQuery(path)}`, json: false, allowDuringMaintenance: maintenanceAdmin })
 
     if (!response.ok) {
       const data = await parseResponseBody(response)
@@ -318,7 +332,7 @@ export const requestApiBlob = async (
         data,
         retryAfterSeconds: getRetryAfterSeconds(response.headers.get('retry-after')),
       })
-      if (redirectOnUnavailable && isMaintenanceError(error)) {
+      if (shouldRedirectOnUnavailable(method, redirectOnUnavailable) && isMaintenanceError(error)) {
         redirectToAvailabilityPage('/maintenance', { message: error.message })
       } else if (shouldRedirectOnUnavailable(method, redirectOnUnavailable) && isServerUnavailableError(error)) {
         redirectToAvailabilityPage('/server-down', { message: error.message })
@@ -333,10 +347,12 @@ export const requestApiBlob = async (
     }
   } catch (error) {
     if (error instanceof ApiError) throw error
-    const apiError = error?.name === 'AbortError'
+    const apiError = error instanceof AvailabilityError ? new ApiError(error.message, error) : error?.name === 'AbortError'
       ? new ApiError('The server took too long to return the protected file.', { code: 'REQUEST_TIMEOUT', cause: error })
       : new ApiError('The protected file could not be retrieved from the server.', { code: 'SERVER_UNAVAILABLE', cause: error })
-    if (redirectOnUnavailable) redirectToAvailabilityPage('/server-down', { message: apiError.message })
+    if (shouldRedirectOnUnavailable(method, redirectOnUnavailable) && (isMaintenanceError(apiError) || isServerUnavailableError(apiError))) {
+      redirectToAvailabilityPage(isMaintenanceError(apiError) ? '/maintenance' : '/server-down', { message: apiError.message })
+    }
     throw apiError
   } finally {
     if (timeoutId) {

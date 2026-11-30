@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { requestApi } from './apiClient'
 
-const useCurrentUser = ({ redirectOnUnavailable = true, refetchOnWindowFocus = true } = {}) => {
+const useCurrentUser = ({ redirectOnUnavailable = true, refetchOnWindowFocus = false } = {}) => {
   return useQuery({
     queryKey: ['currentUser'],
     queryFn: () => requestApi('/user/me', { redirectOnUnavailable }),

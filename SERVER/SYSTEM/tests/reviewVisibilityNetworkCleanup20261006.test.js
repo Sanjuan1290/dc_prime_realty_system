@@ -17,7 +17,8 @@ test("History scopes exclude queued work and role UI remains distinct", ()=>{con
 
 test('Review details do not retry 4xx answers and reload after a failed action', () => {
   const center = read('CLIENT/SYSTEM/src/pages/System/ReviewCenter.jsx');
-  assert.match(center, /retry: \(count, error\)/);
+  assert.match(read('CLIENT/SYSTEM/src/main.jsx'), /queries: \{ retry: false/);
+  assert.doesNotMatch(center, /retry: \(count, error\)/);
   assert.match(center, /onError: async \(error\) => \{[\s\S]*query\.refetch\(\)/);
   assert.match(center, /title="View only"/);
 });

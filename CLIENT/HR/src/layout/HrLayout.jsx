@@ -2,7 +2,8 @@ import { NavLink, Outlet, useNavigate, Navigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { PERMISSIONS, hasPermission } from '../config/permissions'
 import { HR_FEATURE_FLAGS } from '../config/featureFlags'
-import { requestApi } from '../utils/apiClient'
+import { hrAvailability, isServerUnavailableError, requestApi } from '../utils/apiClient'
+import { useApiAvailability } from '../../../shared/useApiAvailability.js'
 import useCurrentUser from '../utils/useCurrentUser'
 const links = [
   {path:'/audit-logs',name:'Audit log',permission:PERMISSIONS.AUDIT_VIEW},
@@ -12,8 +13,10 @@ const links = [
 ]
 const HrLayout = () => {
   const userQuery = useCurrentUser();const cache=useQueryClient();const navigate=useNavigate()
+  const availability = useApiAvailability(hrAvailability)
   const signOut = async() => {try{await requestApi('/auth/logout',{method:'POST'})}finally{cache.clear();navigate('/login',{replace:true})}}
   if (userQuery.isPending) return <main className="p-8">Checking HR session…</main>
+  if (isServerUnavailableError(userQuery.error)) return <main className="p-8" role="status">HR is temporarily unavailable. {availability.mode === 'half-open' ? 'Checking service availability…' : 'The service status will be checked automatically.'}</main>
   if (userQuery.isError) return <Navigate to="/login" replace />
   const user=userQuery.data?.user
   if (!user) return <Navigate to="/login" replace />
@@ -28,6 +31,7 @@ const HrLayout = () => {
       </nav>
     </header>
     <main className="mx-auto max-w-7xl p-4 sm:p-8">
+      {availability.mode !== 'closed' && <div role="status" className="mb-5 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">HR is temporarily unavailable. The service status will be checked automatically.</div>}
       {!HR_FEATURE_FLAGS.writesEnabled && <div role="status" className="mb-5 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"><strong>HR is temporarily read-only.</strong> Your administrator has paused editing.</div>}
       <Outlet/>
     </main>

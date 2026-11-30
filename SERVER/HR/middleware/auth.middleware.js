@@ -1,3 +1,4 @@
+import {requestControl} from './requestControl.js';
 import jwt from 'jsonwebtoken';
 import { db } from '../db/connect.js';
 export const HR_COOKIE = 'hr_auth_session';
@@ -24,7 +25,7 @@ export const authenticateUser = async (req,res,next) => {
     if (!user || user.account_status !== 'active' || user.login_state !== 'active' || Number(user.auth_version) !== Number(claims.ver)) return denial(res,401,'HR_AUTH_REVOKED');
     const [permRows] = await db.query(`SELECT DISTINCT rp.permission_code FROM hr_user_roles ur INNER JOIN hr_role_permissions rp ON rp.role_code = ur.role_code WHERE ur.hr_user_id = ?`,[user.id]);
     req.authUser = { id:Number(user.id), displayName:user.display_name_snapshot, permissions:new Set(permRows.map(p=>p.permission_code)) };
-    return next();
+    return requestControl.forUser(req,res,next);
   } catch (err) { if (['JsonWebTokenError','TokenExpiredError','NotBeforeError'].includes(err.name)) return denial(res,401,'HR_AUTH_INVALID'); return next(err); }
 };
 export const requirePermission = permission => (req,res,next) => req.authUser?.permissions?.has(permission) ? next() : denial(res,403,'HR_PERMISSION_DENIED');

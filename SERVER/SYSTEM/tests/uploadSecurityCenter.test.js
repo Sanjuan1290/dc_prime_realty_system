@@ -44,7 +44,7 @@ test('pending scans poll every 3 seconds for at most 5 minutes, then switch to m
   assert.match(center, /sessionStorage/);
   assert.match(center, /POLL_INTERVAL_MS = 3_000/);
   assert.match(center, /AUTO_POLL_TIMEOUT_MS = 5 \* 60_000/);
-  assert.match(center, /setInterval\(poll, POLL_INTERVAL_MS\)/);
+  assert.match(center, /setInterval\(poll, scanInterval\)/);
   assert.match(center, /elapsed >= AUTO_POLL_TIMEOUT_MS/);
   assert.match(center, /status: 'scan_delayed'/);
   assert.match(center, /Automatic checks stopped after 5 minutes\./);

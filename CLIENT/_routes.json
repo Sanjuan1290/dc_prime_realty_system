@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "include": [
+    "/api", "/api/*",
+    "/hr-api", "/hr-api/*",
+    "/finance-api", "/finance-api/*",
+    "/system", "/system/*",
+    "/hr", "/hr/*",
+    "/finance", "/finance/*",
+    "/portal", "/portal/*",
+    "/buyer-form", "/buyer-form/*"
+  ],
+  "exclude": [
+    "/system/assets/*",
+    "/hr/assets/*",
+    "/finance/assets/*"
+  ]
+}

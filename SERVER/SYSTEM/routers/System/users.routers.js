@@ -1,3 +1,4 @@
+import { requestControl } from '../../utils/requestControl.js';
 import express from 'express';
 import {
   login,
@@ -33,7 +34,7 @@ import { PERMISSIONS } from '../../config/permissions.js';
 
 const router = express.Router();
 
-router.post('/login', loginRateLimit, login);
+router.post('/login', loginRateLimit, requestControl.forLogin(10, 15 * 60_000), login);
 router.post('/forgot-password/request', requestForgotPasswordCode);
 router.post('/forgot-password/verify', verifyForgotPasswordCode);
 router.post('/forgot-password/reset', resetForgottenPassword);

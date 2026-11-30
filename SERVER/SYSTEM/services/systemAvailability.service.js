@@ -3,6 +3,8 @@ import { db } from '../db/connect.js'
 const cacheMs = Math.max(Number(process.env.SYSTEM_STATUS_CACHE_MS || 5_000), 0)
 let cachedValue = null
 let cachedUntil = 0
+let pendingLookup
+let cacheRevision = 0
 
 const mapAvailability = (row = {}) => ({
   status: row.system_status === 'maintenance' ? 'maintenance' : 'active',
@@ -12,6 +14,8 @@ const mapAvailability = (row = {}) => ({
 export const clearSystemAvailabilityCache = () => {
   cachedValue = null
   cachedUntil = 0
+  cacheRevision++
+  pendingLookup = undefined
 }
 
 export const getSystemAvailability = async ({ force = false } = {}) => {
@@ -20,20 +24,30 @@ export const getSystemAvailability = async ({ force = false } = {}) => {
   if (!force && cachedValue && cachedUntil > now) {
     return cachedValue
   }
+  if (!force && pendingLookup) return pendingLookup
 
-  const [rows] = await db.query(
+  const revision = force ? ++cacheRevision : cacheRevision
+  const lookup = db.query(
     `
       SELECT system_status, maintenance_message
       FROM system_settings
       WHERE system_setting_id = 1
       LIMIT 1
     `
-  )
-
-  cachedValue = mapAvailability(rows[0])
-  cachedUntil = now + cacheMs
-
-  return cachedValue
+  ).then(([rows]) => {
+    const value = mapAvailability(rows[0])
+    if (revision === cacheRevision) {
+      cachedValue = value
+      cachedUntil = Date.now() + cacheMs
+    }
+    return value
+  })
+  pendingLookup = lookup
+  try {
+    return await lookup
+  } finally {
+    if (pendingLookup === lookup) pendingLookup = undefined
+  }
 }
 
 

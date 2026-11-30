@@ -48,7 +48,7 @@ test('Data Integrity stays hidden from navigation and opens only through the PIN
   assert.match(accessPage, /Open Data Integrity/);
   assert.match(accessPage, /Data Integrity PIN/);
   assert.match(accessPage, /\/data-integrity\/unlock/);
-  assert.match(accessPage, /refetchInterval:\s*30_000/);
+  assert.match(accessPage, /useAvailablePoll\(systemAvailability, 30_000\)/);
   assert.doesNotMatch(layout, /label: "Data Integrity"|pathname: "data-integrity"/);
   assert.doesNotMatch(dashboard, /data-integrity\/summary|View Integrity Report|>Data Integrity</);
   assert.doesNotMatch(listingProfile, /data-integrity\/summary|View Breakdown|>Account Integrity</);

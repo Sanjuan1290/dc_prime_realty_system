@@ -8,8 +8,8 @@ const controller = readFileSync(new URL('../controllers/Lot_Projects/ListingProf
 test('payment proof status list polls while a saved proof is pending', () => {
   assert.match(modal, /SCAN_STATUS_POLL_MS = 4_000/)
   assert.match(modal, /hasPendingProofScans = proofs\.some\(\(proof\) => getMalwareScanStatus\(proof\) === 'pending'\)/)
-  assert.match(modal, /if \(!paymentId \|\| !hasPendingProofScans \|\| isUploading \|\| deletingProofId\) return undefined/)
-  assert.match(modal, /window\.setInterval\(\(\) => \{ void refreshScanStatuses\(\) \}, SCAN_STATUS_POLL_MS\)/)
+  assert.match(modal, /if \(!scanInterval \|\| !paymentId \|\| !hasPendingProofScans \|\| isUploading \|\| deletingProofId\) return undefined/)
+  assert.match(modal, /window\.setInterval\(\(\) => \{ void refreshScanStatuses\(\) \}, scanInterval\)/)
   assert.match(modal, /const result = await useFetch\(basePath\)/)
   assert.match(modal, /setProofs\(nextProofs\)/)
 })

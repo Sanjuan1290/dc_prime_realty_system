@@ -19,12 +19,12 @@ test('sidebar uses the count of Needs My Action reviews, not notification totals
   assert.ok(center.includes("params.set('scope','history')"));
 });
 
-test('badge is account scoped, permission gated, and refreshed on changes and focus', () => {
+test('badge is account scoped, permission gated, and refreshed on changes and while available', () => {
   assert.match(hook, /user\?\.id \|\| 0, user\?\.role \|\| ''/);
   assert.match(hook, /hasPermission\(user, PERMISSIONS\.WORKFLOW_REVIEW_CENTER_VIEW\)/);
   assert.match(hook, /queryKey: \['workflow-reviews', 'sidebar-count'/);
-  assert.match(hook, /refetchInterval: 30_000/);
-  assert.match(hook, /refetchOnWindowFocus: true/);
+  assert.match(hook, /useAvailablePoll\(systemAvailability, 30_000\)/);
+  assert.doesNotMatch(hook, /refetchOnWindowFocus: true/);
   assert.match(details, /invalidateQueries\(\{ queryKey: \['workflow-reviews'\] \}\)/);
 });
 

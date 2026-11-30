@@ -11,20 +11,22 @@ import PasswordField from './PasswordField.jsx';
 import PasswordRecovery from './PasswordRecovery.jsx';
 import React,{useCallback,useEffect,useState,useRef} from 'react';
 import {FiBarChart2,FiBookOpen,FiGrid,FiPlus,FiLogOut,FiShield,FiList,FiUserPlus} from 'react-icons/fi';
-import {api} from './api.js';
+import {api,financeAvailability} from './api.js';
+import {useApiAvailability} from '../../shared/useApiAvailability.js';
+import {isApiOutage} from '../../shared/apiCircuit.js';
 import useRetryCooldown from './useRetryCooldown.js';
 import FinanceImport from './FinanceImport.jsx';
 const defaultRange=()=>{const to=today();return {from:`${to.slice(0,7)}-01`,to};};
 const peso=value=>`₱${String(value??'0.00').replace(/^-?/,'') .replace(/\B(?=(\d{3})+(?!\d))/g,',')}`;
 const inputDefault={kind:'expense',amount:'',description:'',notes:'',category_id:'',transaction_date:today()};
 function ErrorNotice({message,onDismiss}){return message?<Notice type="error" title="Please review" onDismiss={onDismiss}>{message}</Notice>:null;}
-function Login({onLogin,initialError}){const[email,setEmail]=useState(''),[password,setPassword]=useState(''),[error,setError]=useState(''),[saving,setSaving]=useState(false);
+function Login({onLogin,initialError,unavailable}){const[email,setEmail]=useState(''),[password,setPassword]=useState(''),[error,setError]=useState(''),[saving,setSaving]=useState(false);
   const [forgot,setForgot]=useState(false);
   const {retrySeconds,delayRetry}=useRetryCooldown(initialError);
-  useEffect(()=>{if(initialError)setError(initialError.message)},[initialError]);
-  const submit=async e=>{e.preventDefault();if(saving||retrySeconds>0)return;setSaving(true);setError('');try{const r=await api('/auth/login',{method:'POST',data:{email,password}});onLogin(r.user);}catch(err){delayRetry(err);setError(err.message);}finally{setSaving(false);}};
+  useEffect(()=>{setError(initialError?.message||'')},[initialError]);
+  const submit=async e=>{e.preventDefault();if(saving||retrySeconds>0||unavailable)return;setSaving(true);setError('');try{const r=await api('/auth/login',{method:'POST',data:{email,password}});onLogin(r.user);}catch(err){delayRetry(err);setError(err.message);}finally{setSaving(false);}};
   if(forgot)return <PasswordRecovery initialEmail={email} onClose={()=>setForgot(false)}/>;
-  return <main className="login-shell"><form className="login-box" onSubmit={submit}><div className="eyebrow">D&C Prime Realty</div><h1>Finance Management</h1><p>Independent finance account. Your Realty and HR sessions do not grant access here.</p><label>Email<input type="email" autoComplete="username" maxLength={150} value={email} required onChange={e=>setEmail(e.target.value)}/></label><PasswordField autoComplete="current-password" value={password} required onChange={e=>setPassword(e.target.value)}/><button className="text-btn forgot-password" type="button" onClick={()=>{setPassword('');setError('');setForgot(true)}}>Forgot password?</button><ErrorNotice message={error} onDismiss={()=>setError('')}/><button disabled={saving||retrySeconds>0} className="btn primary" type="submit">{saving?'Signing in…':retrySeconds>0?`Try again in ${retrySeconds}s`:'Sign in'}</button></form></main>;
+  return <main className="login-shell"><form className="login-box" onSubmit={submit}><div className="eyebrow">D&C Prime Realty</div><h1>Finance Management</h1><p>Independent finance account. Your Realty and HR sessions do not grant access here.</p><label>Email<input type="email" autoComplete="username" maxLength={150} value={email} required onChange={e=>setEmail(e.target.value)}/></label><PasswordField autoComplete="current-password" value={password} required onChange={e=>setPassword(e.target.value)}/><button className="text-btn forgot-password" type="button" onClick={()=>{setPassword('');setError('');setForgot(true)}}>Forgot password?</button><ErrorNotice message={error} onDismiss={()=>setError('')}/><button disabled={saving||retrySeconds>0||unavailable} className="btn primary" type="submit">{saving?'Signing in…':retrySeconds>0?`Try again in ${retrySeconds}s`:'Sign in'}</button></form></main>;
 }
 function EntryForm({categories,initial,onSubmit,onCancel,busy,correcting=false}){
   const [form,setForm]=useState(initial||{...inputDefault,transaction_date:today()});const set=(k,v)=>setForm(p=>({...p,[k]:v,...(k==='kind'?{category_id:''}:{})}));
@@ -81,16 +83,36 @@ export default function App(){
       if(version===requestVersion.current)setLoading(false);
     }
   },[user,range,dashboardRange,page,status,kind,source,categoryId,canAdmin,tab]);
-  useEffect(()=>{api('/auth/me').then(r=>setUser(r.user)).catch(error=>{setSessionError(error.status===401?null:error);setUser(null);});},[]);
+  const availability=useApiAvailability(financeAvailability);
+  const unavailable=availability.mode!=='closed';
+  const recovered=useRef(availability.recovered);
+  const checkSession=useCallback(async()=>{
+    try {
+      const result=await api('/auth/me');
+      setSessionError(null);
+      setUser(result.user);
+    } catch (error) {
+      setSessionError(error.status===401?null:error);
+      setUser(null);
+    }
+  },[]);
+  useEffect(()=>{void checkSession();},[checkSession]);
+  useEffect(()=>{
+    if(recovered.current===availability.recovered)return;
+    recovered.current=availability.recovered;
+    if(user)void refresh();
+    else if(isApiOutage(sessionError))void checkSession();
+  },[availability.recovered,user,sessionError,checkSession,refresh]);
   useEffect(()=>{if(user)refresh();},[user,refresh]);
   const mutate=async(path,data,method='POST')=>{setBusy(true);setError('');setNotice('');try{await api(path,{method,data});setEntry(null);setPrompt(null);await refresh();setNotice(method==='DELETE'?'Category deleted.':path.endsWith('/void')?'Transaction voided. The original record remains in your history.':path.endsWith('/correct')?'Correction saved. The original and replacement remain in your history.':'Changes saved. Finance records are up to date.');return true;}catch(e){setError(e.message);return false;}finally{setBusy(false);}};
   if(resetToken)return <PasswordRecovery key={resetToken} token={resetToken} onClose={()=>{setResetToken('');setUser(null);setSessionError(null)}}/>;
   if(user===undefined)return <main className="login-shell"><p>Connecting to Finance…</p></main>;
-  if(!user)return <Login initialError={sessionError} onLogin={value=>{setSessionError(null);setUser(value);}}/>;
+  if(!user)return <Login unavailable={unavailable} initialError={sessionError} onLogin={value=>{setSessionError(null);setUser(value);}}/>;
   if(user.must_change_password)return <PasswordSetup user={user} onChanged={setUser} onSignOut={async()=>{await api('/auth/logout',{method:'POST'});setUser(null)}}/>;
   const tabs=[{id:'overview',label:'Dashboard',icon:FiGrid},{id:'transactions',label:'Transactions',icon:FiList},{id:'reports',label:'Reports',icon:FiBarChart2},{id:'categories',label:'Categories',icon:FiBookOpen},...(canImport?[{id:'imports',label:'Imports',icon:FiBookOpen}]:[]),...(canAdmin?[{id:'audit',label:'Audit Logs',icon:FiShield},{id:'users',label:'Users',icon:FiUserPlus}]:[])];
   return <div className="app-shell"><aside className="sidebar"><div className="sidebar-brand"><span className="brand-mark">D&C</span><div><strong>Prime Finance</strong><small>Independent Management</small></div></div><nav aria-label="Finance navigation">{tabs.map(t=><button key={t.id} type="button" aria-current={tab===t.id?'page':undefined} className={tab===t.id?'nav-item active':'nav-item'} onClick={()=>{setTab(t.id);setNotice('');setEntry(null);setPrompt(null);}}><t.icon/>{t.label}</button>)}</nav><div className="sidebar-bottom"><div>{user.display_name}<small>{user.role}</small></div><button type="button" className="nav-item" onClick={async()=>{try{await api('/auth/logout',{method:'POST'});}finally{setUser(null);}}}><FiLogOut/>Sign out</button></div></aside>
   <main className="main" aria-busy={loading}><header className="topbar"><div><div className="eyebrow">D&C Prime Realty / Finance</div><h1>{tabs.find(t=>t.id===tab)?.label}</h1><p>{{overview:'Track cash received, payments made and your current balance.',transactions:'Review posted payments and trace every correction.',categories:'Organize income and expenses for consistent reporting.',audit:'Review account activity and changes to the ledger.',users:'Invite colleagues and manage their Finance access.',imports:'Bring salary and Company Finances payments into your ledger.',reports:'Review cash movement, balances, and category totals.'}[tab]}</p></div><div className="top-actions">{canWrite&&(tab==='overview'||tab==='transactions')&&<button className="btn primary" type="button" onClick={()=>setEntry({...inputDefault,transaction_date:today()})}><FiPlus/>New entry</button>}</div></header>
+  {unavailable&&<Notice type="error" title="Finance API unavailable">Finance will check for recovery automatically.</Notice>}
   {loading&&(tab!=='overview'||dashboard)&&<div className="loading-bar" role="status"><Spinner label="Updating Finance…"/></div>}
   <ErrorNotice message={error} onDismiss={()=>setError('')}/>
   {notice&&<Notice type="success" title="Changes saved" onDismiss={()=>setNotice('')}>{notice}</Notice>}

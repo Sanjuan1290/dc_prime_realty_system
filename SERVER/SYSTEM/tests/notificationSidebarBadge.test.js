@@ -20,7 +20,7 @@ test('notification badge counts payment notices plus document records that need 
   assert.match(hook, /paymentSummary/)
   assert.match(hook, /documentSummary/)
   assert.match(hook, /refetch: \(\) => Promise\.all/)
-  assert.match(hook, /refetchInterval:\s*60_000/)
+  assert.match(hook, /useAvailablePoll\(systemAvailability, 60_000\)/)
 })
 
 test('super admin and admin sidebars display the live Notifications badge only when there are pending items', () => {

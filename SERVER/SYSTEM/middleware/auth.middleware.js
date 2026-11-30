@@ -1,3 +1,4 @@
+import { requestControl } from '../utils/requestControl.js';
 import bcrypt from 'bcrypt';
 import { getAuthenticatedUser } from '../controllers/Lot_Projects/_shared/lotProject.shared.js';
 import { roleHasPermission } from '../config/permissions.js';
@@ -11,7 +12,7 @@ export const authenticateUser = async (req, res, next) => {
   const user = await getAuthenticatedUser(req);
   if (!user) return denied(res, 401, 'Authentication is required.');
   req.authUser = user;
-  return next();
+  return requestControl.forUser(req, res, next);
 };
 
 export const requireRole = (...allowedRoles) => (req, res, next) => {

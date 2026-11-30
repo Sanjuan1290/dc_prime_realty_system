@@ -1,3 +1,5 @@
+import { useAvailablePoll } from '../../../../shared/useApiAvailability.js'
+import { systemAvailability } from '../../utils/apiClient.js'
 import ConfirmActionModal from '../../components/Shared/ConfirmActionModal'
 import {ReviewHistoryDialog,ReviewInformationDialog} from '../../components/Shared/ReviewDetailsDialogs'
 import BulkListingReviewPanel from '../../components/Shared/BulkListingReviewPanel'
@@ -274,6 +276,7 @@ const APPROVAL_TYPE_LABELS = {
 }
 
 export const ReviewDetails = ({ reviewId, onClose, onChanged }) => {
+  const scanInterval = useAvailablePoll(systemAvailability, 5_000)
   const navigate = useNavigate()
   const { data: me } = useCurrentUser()
   const actor = me?.user || {}
@@ -288,8 +291,7 @@ export const ReviewDetails = ({ reviewId, onClose, onChanged }) => {
   const query = useQuery({
     queryKey: ['workflow-review', actor.id || 0, actor.role || '', reviewId],
     queryFn: () => useFetch(`/workflow/reviews/${reviewId}`),
-    retry: (count, error) => !(Number(error?.status || 0) >= 400 && Number(error?.status || 0) < 500) && count < 2,
-    refetchInterval: (result) => result.state.data?.data?.proofFiles?.some((file) => file.malwareScanStatus === 'pending') ? 5000 : false,
+    refetchInterval: (result) => result.state.data?.data?.proofFiles?.some((file) => file.malwareScanStatus === 'pending') ? scanInterval : false,
   })
   const review = query.data?.data || null
   const auditCase = review?.auditCase || null
@@ -543,6 +545,7 @@ export const ReviewDetails = ({ reviewId, onClose, onChanged }) => {
 }
 
 const ReviewCenter = () => {
+ const summaryInterval = useAvailablePoll(systemAvailability, 30_000)
  const navigate=useNavigate(),{data:me}=useCurrentUser(),actor=me?.user||{}
  const owner=['system_admin','super_admin'].includes(actor.role),auditor=actor.role==='auditor',head=Object.values(DEPARTMENT_HEAD_ROLE).includes(actor.role)
  const [tab,setTab]=useState('queue'),[page,setPage]=useState(1),[limit,setLimit]=useState(20),[search,setSearch]=useState(''),[category,setCategory]=useState(''),[approvalPage,setApprovalPage]=useState(1),[opened,setOpened]=useState(null),[notice,setNotice]=useState(null)
@@ -554,7 +557,7 @@ const ReviewCenter = () => {
  else if(head){if(tab!=='queue'){params.set('scope','history');if(tab==='returned')params.set('status','returned_for_correction')}}
  else if(tab==='history')params.set('scope','history')
  const reviews=useQuery({queryKey:['workflow-reviews',actor.id,actor.role,params.toString()],queryFn:()=>useFetch('/workflow/reviews?'+params),enabled})
- const summary=useQuery({queryKey:['workflow-summary',actor.id,actor.role],queryFn:()=>useFetch('/workflow/summary'),enabled,refetchInterval:30000})
+ const summary=useQuery({queryKey:['workflow-summary',actor.id,actor.role],queryFn:()=>useFetch('/workflow/summary'),enabled,refetchInterval:summaryInterval})
  const approvalParams=new URLSearchParams({page:approvalPage,limit,search,status:tab==='queue'?'pending':tab==='returned'?'returned':'approved,rejected,used,expired,cancelled'})
  const approvals=useQuery({queryKey:['workflow-protected-changes',actor.id,approvalParams.toString()],queryFn:()=>useFetch('/workflow/protected-changes?'+approvalParams),enabled:enabled&&head})
  const mutation=useMutation({mutationFn:({decision,note})=>useFetchPost(`/workflow/protected-changes/${opened.protected_change_request_id}/review`,{decision,note},{confirmationHandled:'compact'}),onSuccess:async result=>{setOpened(null);setNotice({type:'success',message:result.message});await Promise.all([approvals.refetch(),reviews.refetch(),summary.refetch()])},onError:error=>setNotice({type:'error',message:error.message})})

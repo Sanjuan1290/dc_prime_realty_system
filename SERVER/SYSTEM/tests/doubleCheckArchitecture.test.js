@@ -33,7 +33,7 @@ test('DoubleCheck provider uses an explicit feature registry rather than arbitra
 test('apiClient blocks unclassified mutations before fetch and supports only explicit review/compact/technical policies', () => {
   const source = read('CLIENT/SYSTEM/src/utils/apiClient.js')
   const confirmationIndex = source.indexOf('await requireMutationConfirmation')
-  const fetchIndex = source.indexOf('const response = await fetch')
+  const fetchIndex = source.indexOf('const response = await systemAvailability.guardedFetch')
   assert.ok(confirmationIndex > -1 && fetchIndex > confirmationIndex)
   assert.match(source, /doubleCheck = null/)
   assert.match(source, /confirmationHandled = ''/)

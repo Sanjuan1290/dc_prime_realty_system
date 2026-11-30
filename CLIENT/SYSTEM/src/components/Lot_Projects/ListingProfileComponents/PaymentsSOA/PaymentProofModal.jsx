@@ -1,3 +1,5 @@
+import { useAvailablePoll } from '../../../../../../shared/useApiAvailability.js'
+import { systemAvailability } from '../../../../utils/apiClient.js'
 import { formatPhilippineDateTime } from '../../../../utils/formatDateTime'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -85,6 +87,7 @@ const PaymentProofModal = ({
   onChanged,
   onCountChange,
 }) => {
+  const scanInterval = useAvailablePoll(systemAvailability, SCAN_STATUS_POLL_MS)
   const paymentId = Number(payment?.paymentId || payment?.id || 0)
   const basePath = `/projects/lot-projects/${projectSlug}/listings/${listingId}/payments/${paymentId}/proofs`
   const workflowPayload = {
@@ -195,7 +198,7 @@ const PaymentProofModal = ({
   // Poll only while saved proofs are pending, without showing a loading state
   // or allowing a stale request to overwrite an upload/delete operation.
   useEffect(() => {
-    if (!paymentId || !hasPendingProofScans || isUploading || deletingProofId) return undefined
+    if (!scanInterval || !paymentId || !hasPendingProofScans || isUploading || deletingProofId) return undefined
 
     let active = true
     let inFlight = false
@@ -219,7 +222,7 @@ const PaymentProofModal = ({
       }
     }
 
-    const intervalId = window.setInterval(() => { void refreshScanStatuses() }, SCAN_STATUS_POLL_MS)
+    const intervalId = window.setInterval(() => { void refreshScanStatuses() }, scanInterval)
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') void refreshScanStatuses()
     }
@@ -229,7 +232,7 @@ const PaymentProofModal = ({
       window.clearInterval(intervalId)
       document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
-  }, [basePath, paymentId, hasPendingProofScans, isUploading, deletingProofId])
+  }, [scanInterval, basePath, paymentId, hasPendingProofScans, isUploading, deletingProofId])
 
   const uploadOne = async (file, uploadIndex, uploadCount, { allowUnscanned = false, fallbackToken = '' } = {}) => {
     const signatureResponse = await useFetchPost(`${basePath}/upload-signature`, {

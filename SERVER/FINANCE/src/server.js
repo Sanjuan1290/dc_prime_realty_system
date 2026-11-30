@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import {getTrustedClientIp,requestControl,requestControlHeaders} from './requestControl.js';
 import express from 'express';
 import {fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
@@ -15,7 +16,7 @@ import {getFinanceReconciliation} from './reconciliation.js';
 import {previewImport,commitImport,listImportBatches,getImportDetails} from './importService.js';
 import {previewUndoImport,requestUndoAuthorization,undoImport} from './importUndo.js';
 import {requestPasswordReset,resetPassword} from './passwordRecovery.js';
-const app=express();app.disable('x-powered-by');app.use(helmet());app.use((req,res,next)=>express.json({limit:req.path==='/api/v1/finance/imports/preview'?'3mb':'64kb'})(req,res,next));
+const app=express();app.disable('x-powered-by');app.use(requestControl.observe);app.use(helmet());app.use((req,res,next)=>express.json({limit:req.path==='/api/v1/finance/imports/preview'?'3mb':'64kb'})(req,res,next));
 let databaseReady=false;
 const allowed=(process.env.FINANCE_ALLOWED_ORIGINS||'http://localhost:5177').split(',').map(s=>s.trim()).filter(Boolean);
 const secure=process.env.FINANCE_COOKIE_SECURE==='true'||process.env.NODE_ENV==='production';
@@ -23,7 +24,7 @@ app.use((req,res,next)=>{
   const origin=req.headers.origin;
   if(origin){if(!allowed.includes(origin))return next(problem('ORIGIN_DENIED','Finance origin is not permitted.',403));
     res.set('Access-Control-Allow-Origin',origin);res.set('Vary','Origin');res.set('Access-Control-Allow-Credentials','true');
-    res.set('Access-Control-Allow-Headers','Content-Type,X-Requested-With');res.set('Access-Control-Allow-Methods','GET,POST,PATCH,DELETE,OPTIONS');}
+    res.set('Access-Control-Expose-Headers',requestControlHeaders);res.set('Access-Control-Allow-Headers','Content-Type,X-Requested-With,X-DC-Recovery-Probe');res.set('Access-Control-Allow-Methods','GET,POST,PATCH,DELETE,OPTIONS');}
   if(req.method==='OPTIONS')return res.sendStatus(204);
   if(['POST','PATCH','PUT','DELETE'].includes(req.method)){
     if(req.headers['x-requested-with']!=='dcprime-finance')return next(problem('CSRF_GUARD','Missing Finance request header.',403));
@@ -40,9 +41,11 @@ app.get('/api/v1/health',(_req,res)=>{
 });
 app.use('/api/v1',(_req,res,next)=>databaseReady?next():res.status(503).set('Retry-After','5').json({error:{code:'SERVER_UNAVAILABLE',message:'Finance is connecting to its database. Please try again shortly.',retryAfterSeconds:5}}));
 // In-memory attempt throttle adds a staging-only limit; use distributed protection before production.
-const attempts=new Map();
-app.post('/api/v1/auth/login',wrap(async(req,res)=>{
-  const ip=req.ip||'unknown', now=Date.now(),prev=attempts.get(ip)||{count:0,until:now+600000};
+const attempts=new Map();let sweepAt=0;
+app.post('/api/v1/auth/login',requestControl.forLogin(8,10*60_000),wrap(async(req,res)=>{
+  const ip=getTrustedClientIp(req),now=Date.now();
+  if(now>=sweepAt){for(const [key,bucket] of attempts)if(bucket.until<=now)attempts.delete(key);sweepAt=now+60_000;}
+  const prev=attempts.get(ip)||{count:0,until:now+600000};
   const a=prev.until<now?{count:0,until:now+600000}:prev;
   if(a.count>=8){res.set('Retry-After',String(Math.max(1,Math.ceil((a.until-now)/1000))));throw problem('RATE_LIMIT','Too many login attempts. Try again later.',429);}
   a.count++;attempts.set(ip,a);
@@ -54,7 +57,7 @@ app.post('/api/v1/auth/login',wrap(async(req,res)=>{
 app.get('/api/v1/auth/me',requireUser,wrap(async(req,res)=>{const u=req.financeUser;res.json({user:publicUser(u)});}));
 app.post('/api/v1/auth/logout',requireUser,wrap(async(req,res)=>{await getPool().execute('UPDATE finance_sessions SET revoked_at=UTC_TIMESTAMP() WHERE token_hash=?',[req.financeSessionHash]);res.set('Set-Cookie',clearCookie(secure));res.json({ok:true});}));
 app.post('/api/v1/auth/change-password',requireUser,wrap(async(req,res)=>res.json(await changePassword(req))));
-app.post('/api/v1/auth/forgot-password',wrap(async(req,res)=>res.json(await requestPasswordReset(req.body,req.ip))));
+app.post('/api/v1/auth/forgot-password',wrap(async(req,res)=>res.json(await requestPasswordReset(req.body,getTrustedClientIp(req)))));
 app.post('/api/v1/auth/reset-password',wrap(async(req,res)=>{const result=await resetPassword(req.body);res.set('Set-Cookie',clearCookie(secure));res.json(result);}));
 const prefix='/api/v1/finance';
 app.use(prefix,requireUser,requirePermanentPassword);
@@ -90,7 +93,7 @@ app.delete(`${prefix}/users/:id`,requireRole('admin'),wrap(async(req,res)=>res.j
 app.post(`${prefix}/users/:id/invitation`,requireRole('admin'),wrap(async(req,res)=>res.json(await resendInvitation(req.params.id,req.financeUser))));
 app.post(`${prefix}/users`,requireRole('admin'),wrap(async(req,res)=>res.status(201).json(await createUser(req.body,req.financeUser))));
 app.use((req,res)=>res.status(404).json({error:{code:'NOT_FOUND',message:'Finance endpoint not found.'}}));
-app.use((err,req,res,next)=>{const status=err.status|| (err.code==='ER_DUP_ENTRY'?409:500);if(status>=500)console.error('[Finance API error]',{method:req.method,path:req.path,code:err.code||err.name,errno:err.errno||null,sqlState:err.sqlState||null});res.status(status).json({error:{code:err.code==='ER_DUP_ENTRY'?'DUPLICATE':(status>=500&&status!==503?'SERVER_ERROR':err.code||'BAD_REQUEST'),message:status>=500&&status!==503?'Finance request failed.':err.message}});});
+app.use((err,req,res,next)=>{const status=err.status|| (err.code==='ER_DUP_ENTRY'?409:500);if(status===429&&!res.getHeader('Retry-After'))res.set('Retry-After',String(err.retryAfterSeconds||(String(err.code).includes('RATE_LIMITED')?900:60)));res.status(status).json({error:{code:err.code==='ER_DUP_ENTRY'?'DUPLICATE':(status>=500&&status!==503?'SERVER_ERROR':err.code||'BAD_REQUEST'),message:status>=500&&status!==503?'Finance request failed.':err.message}});});
 if(process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])){
   try {
     assertSafeDatabase();

@@ -1,3 +1,5 @@
+import { useAvailablePoll } from '../../../../../shared/useApiAvailability.js'
+import { hrAvailability } from '../../../utils/apiClient.js'
 import {useEffect,useRef,useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
 import {useFetch,useFetchPost} from '../../../utils/useFetch'
@@ -5,7 +7,8 @@ import StatusAlert from '../../Shared/StatusAlert'
 
 const expiryLabel=value=>value?new Intl.DateTimeFormat('en-PH',{timeZone:'Asia/Manila',dateStyle:'long',timeStyle:'short'}).format(new Date(value)):'Not yet generated'
 export default function KioskPasswordSettings(){
- const status=useQuery({queryKey:['attendance-kiosk-password-status'],queryFn:()=>useFetch('/attendance/kiosk-password'),refetchInterval:60000})
+ const interval=useAvailablePoll(hrAvailability,60_000)
+ const status=useQuery({queryKey:['attendance-kiosk-password-status'],queryFn:()=>useFetch('/attendance/kiosk-password'),refetchInterval:interval})
  const [password,setPassword]=useState(null),[remaining,setRemaining]=useState(0),[busy,setBusy]=useState(false),[error,setError]=useState('')
  const deadline=useRef(0),timer=useRef(null),inFlight=useRef(false)
  const hide=()=>{setPassword(null);setRemaining(0);deadline.current=0;if(timer.current)clearTimeout(timer.current)}

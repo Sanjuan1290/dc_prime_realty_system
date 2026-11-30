@@ -1,3 +1,4 @@
+import {getTrustedClientIp,requestControl} from '../middleware/requestControl.js';
 import express from 'express';
 import bcrypt from 'bcrypt';
 import { db } from '../db/connect.js';
@@ -7,9 +8,10 @@ const router = express.Router();
 const cookieOptions = () => ({ httpOnly:true,secure:process.env.HR_COOKIE_SECURE === 'true' || process.env.NODE_ENV === 'production',sameSite:'lax',path:'/api/v1',maxAge:8*3600000 });
 // Staging only. Provision identities through a separate approved administrative process.
 const attempts = new Map();
-router.post('/login',async (req,res,next)=> {
+router.post('/login',requestControl.forLogin(5,15*60_000),async (req,res,next)=> {
   try {
-    const key = String(req.ip || 'unknown'); const state = attempts.get(key) || { n:0, until:0 };
+    const key = getTrustedClientIp(req);
+    const state = attempts.get(key) || { n:0, until:0 };
     if (state.until > Date.now()) {
       const retryAfterSeconds=Math.max(1,Math.ceil((state.until-Date.now())/1000));
       return res.status(429).set('Retry-After',String(retryAfterSeconds)).json({code:'HR_LOGIN_RATE_LIMITED',message:'Too many HR sign-in attempts. Please wait before trying again.',retryAfterSeconds});
@@ -29,7 +31,7 @@ router.post('/login',async (req,res,next)=> {
   } catch(err){return next(err)}
 });
 router.post('/logout',(_req,res)=>{res.clearCookie(HR_COOKIE,{...cookieOptions(),maxAge:undefined});res.json({success:true});});
-router.post('/forgot-password',async(req,res,next)=>{try{res.set('Cache-Control','no-store').json(await requestPasswordReset(req.body,req.ip));}catch(error){next(error);}});
+router.post('/forgot-password',async(req,res,next)=>{try{res.set('Cache-Control','no-store').json(await requestPasswordReset(req.body,getTrustedClientIp(req)));}catch(error){next(error);}});
 router.post('/reset-password',async(req,res,next)=>{try{const result=await resetPassword(req.body);res.clearCookie(HR_COOKIE,{...cookieOptions(),maxAge:undefined});res.set('Cache-Control','no-store').json(result);}catch(error){next(error);}});
 router.get('/me',authenticateUser,(req,res)=>res.json({success:true,user:{id:req.authUser.id,displayName:req.authUser.displayName,permissions:[...req.authUser.permissions]}}));
 export default router;

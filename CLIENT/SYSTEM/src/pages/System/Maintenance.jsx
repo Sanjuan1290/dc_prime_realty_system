@@ -1,61 +1,13 @@
-import { useEffect, useState } from 'react'
 import { FiRefreshCw, FiTool } from 'react-icons/fi'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { requestApi } from '../../utils/apiClient'
-
-const readSavedMessage = () => {
-  try {
-    const value = JSON.parse(
-      window.sessionStorage.getItem('dc_prime_availability_state') || '{}'
-    )
-    return String(value?.message || '')
-  } catch {
-    return ''
-  }
-}
+import { Link, useLocation } from 'react-router-dom'
+import useSystemRecovery, { readSystemAvailabilityNotice } from '../../utils/useSystemRecovery'
 
 const Maintenance = () => {
   const location = useLocation()
-  const navigate = useNavigate()
-  const [message, setMessage] = useState(
-    location.state?.message
-      || readSavedMessage()
-      || 'The internal system is temporarily under maintenance.'
-  )
-  const [isChecking, setIsChecking] = useState(false)
-  const [notice, setNotice] = useState('')
-
-  const checkStatus = async () => {
-    setIsChecking(true)
-    setNotice('')
-
-    try {
-      const result = await requestApi('/system-status', {
-        redirectOnUnavailable: false,
-        timeoutMs: 75_000,
-      })
-
-      if (result?.status === 'active') {
-        navigate('/portal', { replace: true })
-        return
-      }
-
-      setMessage(
-        result?.maintenanceMessage
-          || 'The internal system is temporarily under maintenance.'
-      )
-      setNotice('Maintenance is still in progress.')
-    } catch {
-      navigate('/server-down', { replace: true })
-    } finally {
-      setIsChecking(false)
-    }
-  }
-
-  useEffect(() => {
-    const timer = window.setInterval(checkStatus, 30_000)
-    return () => window.clearInterval(timer)
-  }, [])
+  const recovery = useSystemRecovery('maintenance')
+  const { isChecking } = recovery
+  const message = recovery.message || location.state?.message || readSystemAvailabilityNotice().message
+    || 'The internal system is temporarily under maintenance.'
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-slate-100 px-4 py-10 text-slate-900">
@@ -74,19 +26,15 @@ const Maintenance = () => {
           {message}
         </p>
 
-        {notice ? (
-          <p className="mt-4 text-sm font-semibold text-amber-700">{notice}</p>
-        ) : null}
-
         <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:justify-center">
           <button
             type="button"
-            onClick={checkStatus}
-            disabled={isChecking}
+            onClick={recovery.check}
+            disabled={isChecking || recovery.isWaiting}
             className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-blue-600 px-6 text-sm font-black text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-blue-300"
           >
             <FiRefreshCw className={isChecking ? 'animate-spin' : ''} />
-            {isChecking ? 'Checking...' : 'Check again'}
+            {isChecking ? 'Checking...' : recovery.isWaiting ? 'Waiting to check availability...' : 'Check again'}
           </button>
 
           <Link

@@ -1,3 +1,5 @@
+import { useAvailablePoll } from '../../../../shared/useApiAvailability.js'
+import { systemAvailability } from '../../utils/apiClient.js'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Navigate, useNavigate } from 'react-router-dom'
@@ -18,14 +20,14 @@ const DataIntegrityAccess = () => {
   const canAttemptAccess = isFullAccessAdministrator(user)
   const portalHome = `/portal/${user?.role || 'super_admin'}`
 
+  const interval = useAvailablePoll(systemAvailability, 30_000)
   const accessQuery = useQuery({
     queryKey: ['data-integrity-access-session'],
     queryFn: () => useFetch('/data-integrity/access-session', { redirectOnUnavailable: true }),
     enabled: Boolean(user && canAttemptAccess),
     retry: false,
     staleTime: 0,
-    refetchInterval: 30_000,
-    refetchOnWindowFocus: 'always',
+    refetchInterval: interval,
   })
 
   const unlockMutation = useMutation({

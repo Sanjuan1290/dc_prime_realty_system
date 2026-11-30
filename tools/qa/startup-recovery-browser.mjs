@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import {proxy} from '../../CLIENT/shared/proxy.js';
 const root=fileURLToPath(new URL('../../',import.meta.url));
-const dist=resolve(root,'CLIENT/dist'),out=resolve(root,'QA_REPORTS/evidence/startup-recovery');mkdirSync(out,{recursive:true});
+const dist=resolve(root,'CLIENT/dist'),out=resolve(root,process.env.QA_RECOVERY_OUTPUT||'QA_REPORTS/evidence/startup-recovery');mkdirSync(out,{recursive:true});
 const originalFetch=globalThis.fetch;
 const password='Startup-QA-only-2026!';
 const checks=[],exceptions=[];

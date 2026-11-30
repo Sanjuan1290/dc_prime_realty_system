@@ -1,10 +1,6 @@
-const buckets = new Map();
+import { getTrustedClientIp } from '../utils/requestControl.js';
 
-const getClientKey = (req) =>
-  String(req.headers['x-forwarded-for'] || req.ip || 'unknown')
-    .split(',')[0]
-    .trim()
-    .slice(0, 80);
+const buckets = new Map();
 
 const pruneExpiredBuckets = (now) => {
   if (buckets.size < 1000) return;
@@ -20,7 +16,7 @@ export const createPublicBuyerFormRateLimit = ({
   const now = Date.now();
   pruneExpiredBuckets(now);
 
-  const key = `${getClientKey(req)}:${req.method}:${req.baseUrl}${req.route?.path || req.path}`;
+  const key = `${getTrustedClientIp(req)}:${req.method}:${req.baseUrl}${req.route?.path || req.path}`;
   const current = buckets.get(key);
   const bucket = !current || current.resetAt <= now
     ? { count: 0, resetAt: now + windowMs }

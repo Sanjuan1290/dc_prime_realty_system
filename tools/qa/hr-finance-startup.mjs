@@ -5,7 +5,7 @@ import {mkdirSync,writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
-const root=fileURLToPath(new URL('../../',import.meta.url)),runtime=resolve(root,'QA_REPORTS/.runtime/hr-finance-startup'),out=resolve(root,'QA_REPORTS/evidence');mkdirSync(runtime,{recursive:true});mkdirSync(out,{recursive:true});
+const root=fileURLToPath(new URL('../../',import.meta.url)),runtime=resolve(root,'QA_REPORTS/.runtime/hr-finance-startup'),out=resolve(root,process.env.QA_RECOVERY_OUTPUT||'QA_REPORTS/evidence');mkdirSync(runtime,{recursive:true});mkdirSync(out,{recursive:true});
 const baseEnv=Object.fromEntries(Object.entries(process.env).filter(([key])=>/^(PATH|SystemRoot|WINDIR|TEMP|TMP|COMSPEC|PATHEXT|LOCALAPPDATA|APPDATA|USERPROFILE)$/i.test(key)));
 const apps=[{app:'HR',entry:'SERVER/HR/server.js',module:'SERVER/HR/db/connect.js',importPool:'import {db} from',listen:'HR API running on',ready:'HR database connected',database:'dc_prime_hr_db'},{app:'FINANCE',entry:'SERVER/FINANCE/src/server.js',module:'SERVER/FINANCE/src/db.js',importPool:'import {getPool} from',listen:'Finance API listening on',ready:'Finance database connected',database:'dc_prime_finance_db'}];
 async function listen(server){await new Promise((done,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',done)});return server.address().port}
@@ -24,9 +24,38 @@ for(const app of apps){
       preload=resolve(runtime,`${app.app}-${kind}.mjs`);
       const poolImport=`${app.importPool} ${JSON.stringify(pathToFileURL(resolve(root,app.module)).href)};${app.app==='FINANCE'?'const db=getPool();':''}`;
       writeFileSync(preload,poolImport+(['healthy','production-healthy'].includes(kind)?`
-const startupHrQuery=sql=>{const clean=String(sql).split('\\n').filter(line=>!line.trim().startsWith('--')).join('\\n').trim();return clean.startsWith('INSERT IGNORE INTO hr_')||clean.startsWith('CREATE TABLE IF NOT EXISTS hr_payroll_undo_challenges (')||clean.startsWith('CREATE TABLE IF NOT EXISTS hr_payroll_undo_history (')};
+const startupHrQuery=sql=>{
+  const clean=String(sql).split('\\n').filter(line=>!line.trim().startsWith('--')).join('\\n').trim();
+  return clean.startsWith('INSERT IGNORE INTO hr_')||/^CREATE TABLE IF NOT EXISTS (?:hr_payroll_undo_|employee_)/.test(clean);
+};
 const ready=new Promise(done=>process.once('message',done));
-db.getConnection=async()=>{await ready;return {query:async options=>{if(options.sql!=='SELECT 1'&&!startupHrQuery(options))throw new Error('Unexpected SQL');return [[{ok:1}]]},execute:async sql=>{if(sql.startsWith('SELECT COLUMN_NAME'))return [[{COLUMN_NAME:'must_change_password'},{COLUMN_NAME:'temporary_password_expires_at'},{COLUMN_NAME:'invitation_sent_at'}]];if(sql.startsWith('SELECT TABLE_NAME'))return [[{TABLE_NAME:'finance_import_batches',COLUMN_NAME:'file_format',COLUMN_TYPE:"enum('zip','xlsx','csv')"},{TABLE_NAME:'finance_import_batches',COLUMN_NAME:'status',COLUMN_TYPE:"enum('preview','committed','undone')"},...['undone_by','undone_at','undo_reason','undo_result_json'].map(COLUMN_NAME=>({TABLE_NAME:'finance_import_batches',COLUMN_NAME})),{TABLE_NAME:'finance_import_items',COLUMN_NAME:'decision',COLUMN_TYPE:"enum('new','restore','imported')"},{TABLE_NAME:'finance_categories',COLUMN_NAME:'name',CHARACTER_MAXIMUM_LENGTH:200}]];if(sql.startsWith('CREATE TABLE IF NOT EXISTS finance_import_mutex')||sql.startsWith('INSERT IGNORE INTO finance_import_mutex'))return [{affectedRows:0}];throw new Error('Unexpected schema query')},release(){},destroy(){}}};
+db.getConnection=async()=>{
+  await ready;
+  return {
+    query:async options=>{
+      const sql=typeof options==='string'?options:options.sql;
+      if(sql==='SELECT 1')return [[{ok:1}]];
+      if(sql.startsWith('SHOW COLUMNS FROM employee_payroll_settings'))return [[{Field:'attendance_deduction_rules_json'}]];
+      if(startupHrQuery(sql))return [{affectedRows:0}];
+      throw new Error('Unexpected startup query');
+    },
+    execute:async sql=>{
+      if(sql.startsWith('SELECT COLUMN_NAME'))return [[{COLUMN_NAME:'must_change_password'},{COLUMN_NAME:'temporary_password_expires_at'},{COLUMN_NAME:'invitation_sent_at'}]];
+      if(sql.includes('FROM information_schema.TABLES'))return [[{TABLE_NAME:'finance_password_resets'}]];
+      if(sql.startsWith('SELECT TABLE_NAME'))return [
+        [{TABLE_NAME:'finance_import_batches',COLUMN_NAME:'file_format',COLUMN_TYPE:"enum('zip','xlsx','csv')"},
+        {TABLE_NAME:'finance_import_batches',COLUMN_NAME:'status',COLUMN_TYPE:"enum('preview','committed','undone')"},
+        ...['undone_by','undone_at','undo_reason','undo_result_json'].map(COLUMN_NAME=>({TABLE_NAME:'finance_import_batches',COLUMN_NAME})),
+        {TABLE_NAME:'finance_import_items',COLUMN_NAME:'decision',COLUMN_TYPE:"enum('new','restore','imported')"},
+        {TABLE_NAME:'finance_categories',COLUMN_NAME:'name',CHARACTER_MAXIMUM_LENGTH:200}]
+      ];
+      if(sql.startsWith('CREATE TABLE IF NOT EXISTS finance_import_')||sql.startsWith('INSERT IGNORE INTO finance_import_mutex'))return [{affectedRows:0}];
+      throw new Error('Unexpected startup schema statement');
+    },
+    release(){},
+    destroy(){},
+  };
+};
 `:`
 db.getConnection=async()=>({query:()=>new Promise(()=>{}),release(){},destroy(){}});
 `)+`db.query=async sql=>{if(typeof startupHrQuery==='undefined'||!startupHrQuery(sql))throw new Error('Unexpected business query in startup test');return [{affectedRows:0}]};db.execute=async sql=>{if(!sql.startsWith('SELECT COLUMN_NAME'))throw new Error('Unexpected Finance startup query');return [[{COLUMN_NAME:'must_change_password'},{COLUMN_NAME:'temporary_password_expires_at'},{COLUMN_NAME:'invitation_sent_at'}]]};`);

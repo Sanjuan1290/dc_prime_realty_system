@@ -1,4 +1,5 @@
 import './config/environment.js';
+import {requestControl,requestControlHeaderNames} from './middleware/requestControl.js';
 import express from 'express';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
@@ -16,11 +17,11 @@ import {PERMISSIONS} from './config/permissions.js';
 import kiosk from './routers/attendanceKiosk.router.js';
 import { startAttendanceAutoTimeoutScheduler } from './jobs/attendanceAutoTimeout.job.js';
 import { startSalaryOutboxWorker } from './jobs/salaryOutbox.job.js';
-const app=express();app.disable('x-powered-by');app.use(helmet());app.use(express.json({limit:'1mb'}));app.use(cookieParser());
+const app=express();app.disable('x-powered-by');app.use(requestControl.observe);app.use(helmet());app.use(express.json({limit:'1mb'}));app.use(cookieParser());
 let databaseReady=false;
 const startupTimeoutMs=readStartupTimeout(process.env.HR_DB_STARTUP_TIMEOUT_MS,30000,'HR_DB_STARTUP_TIMEOUT_MS');
 const allowedOrigins=new Set(String(process.env.HR_CORS_ORIGIN || '').split(',').map(x=>x.trim()).filter(Boolean));
-app.use(cors({origin(origin,cb){cb(origin && !allowedOrigins.has(origin) ? Object.assign(new Error('HR origin forbidden'),{statusCode:403}) : null,true)},credentials:true}));
+app.use(cors({origin(origin,cb){cb(origin && !allowedOrigins.has(origin) ? Object.assign(new Error('HR origin forbidden'),{statusCode:403}) : null,true)},credentials:true,exposedHeaders:requestControlHeaderNames}));
 app.get('/api/v1/live',(_req,res)=>res.set('Cache-Control','no-store').json({status:'alive',service:'hr'}));
 app.get('/api/v1/health',(_req,res)=>{
   res.set('Cache-Control','no-store');
@@ -37,7 +38,12 @@ app.use('/api/v1/attendance',guard,attendance);
 app.use('/api/v1/employee-payroll',guard,payroll);
 app.use('/api/v1/attendance-kiosk',guard,kiosk);
 app.use((_req,res)=>res.status(404).json({code:'HR_ROUTE_NOT_FOUND'}));
-app.use((err,_req,res,_next)=>{console.error('[HR]',err.code || err.message);const status=Number(err?.statusCode || 0),publicError=(status>=400&&status<500)||status===503;res.status(publicError?status:500).json({code:publicError?(err.code||'HR_REQUEST_ERROR'):'HR_INTERNAL_ERROR',message:publicError?err.message:'HR request could not be completed.'})});
+app.use((err,_req,res,_next)=>{
+  const status=Number(err?.statusCode || err?.status || 0);
+  if(status===429&&!res.getHeader('Retry-After'))res.set('Retry-After',String(err.retryAfterSeconds||60));
+  const publicError=(status>=400&&status<500)||status===503;
+  res.status(publicError?status:500).json({code:publicError?(err.code||'HR_REQUEST_ERROR'):'HR_INTERNAL_ERROR',message:publicError?err.message:'HR request could not be completed.'});
+});
 if (!process.env.HR_JWT_SECRET || process.env.HR_JWT_SECRET.length < 32) throw new Error('HR_JWT_SECRET must be at least 32 characters.');
 
 const port = Number(

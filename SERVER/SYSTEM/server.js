@@ -1,5 +1,6 @@
-import { carryForwardOpenAuditCases } from './services/auditCaseWorkflow.service.js'
 import 'dotenv/config'
+import { requestControl, requestControlHeaderNames } from './utils/requestControl.js'
+import { carryForwardOpenAuditCases } from './services/auditCaseWorkflow.service.js'
 import express from 'express'
 import cors from 'cors'
 import cookieParser from 'cookie-parser'
@@ -9,6 +10,7 @@ import 'express-async-errors'
 import { db } from './db/connect.js'
 import { ensureAuditLogTable } from './controllers/System/auditLogs.controller.js'
 import { checkStartupDatabase, readStartupTimeout } from './services/serverStartup.service.js'
+import { getSystemAvailability } from './services/systemAvailability.service.js'
 import { startDailyPenaltyScheduler } from './jobs/dailyPenalty.job.js'
 import { parseTrustProxySetting } from './utils/requestIp.js'
 import { maintenanceGuard } from './middleware/maintenance.middleware.js'
@@ -56,6 +58,7 @@ const allowedOrigins = new Set([
     : []),
 ])
 
+app.use(requestControl.observe)
 app.use(helmet())
 app.use(express.json({
   limit: '10mb',
@@ -80,7 +83,8 @@ app.use(
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-DC-Recovery-Probe'],
+    exposedHeaders: requestControlHeaderNames,
   })
 )
 
@@ -88,14 +92,20 @@ app.get('/', (_req, res) => {
   res.json({ message: 'Server is running' })
 })
 
-app.get('/api/v1/health', (_req, res) => {
+app.get('/api/v1/health', async (req, res) => {
   res.set('Cache-Control', 'no-store')
   if (!databaseReady) return res.status(503).set('Retry-After', '5').json({
     status: 'starting',
     code: 'SERVER_UNAVAILABLE',
     message: 'The server is connecting to its database. Please try again shortly.',
   })
-  res.json({ status: 'success', message: 'API is healthy' })
+  if (req.query.availability !== '1') return res.json({ status: 'success', message: 'API is healthy' })
+  try {
+    const availability = await getSystemAvailability()
+    return res.json({ status: 'success', availability })
+  } catch {
+    return res.status(503).json({ code: 'SERVER_UNAVAILABLE', message: 'System availability could not be checked.' })
+  }
 })
 
 // Liveness is independent of database readiness; keep Render's deployment
@@ -114,7 +124,7 @@ app.use('/api/v1', (_req, res, next) => {
 })
 
 // Public status must remain available during planned maintenance.
-app.use('/api/v1/system-status', publicSystemStatusRouter)
+app.use('/api/v1/system-status', requestControl.forPublic, publicSystemStatusRouter)
 
 // Cloudinary malware callbacks are public machine-to-machine requests. The
 // signature is verified inside the webhook controller and must work during maintenance.
@@ -128,7 +138,7 @@ const legacyHrMode = parseLegacyHrMode(process.env.HR_LEGACY_MODE)
 app.use('/api/v1', makeLegacyHrFreeze(legacyHrMode))
 
 // API Routers
-app.use('/api/v1/public/buyer-forms', publicBuyerFormsRouter)
+app.use('/api/v1/public/buyer-forms', requestControl.forPublic, publicBuyerFormsRouter)
 app.use('/api/v1/user', userRouter)
 app.use('/api/v1/documents', documentsRouter)
 app.use('/api/v1/seller-groups', sellerGroupRouter)
@@ -143,16 +153,15 @@ app.use('/api/v1/internal/finance', hrSalaryEventsRouter)
 app.use('/api/v1/workflow', workflowRouter)
 
 app.use((err, _req, res, _next) => {
-  console.error(err)
-
   const isDatabaseError =
     String(err?.code || '').startsWith('ER_')
     || err?.sqlMessage
     || err?.sql
 
-  const statusCode = Number(err?.statusCode || 0)
+  const statusCode = Number(err?.statusCode || err?.status || 0)
     || (isDatabaseError ? 503 : 500)
 
+  if (statusCode === 429 && !res.getHeader('Retry-After')) res.set('Retry-After', String(err.retryAfterSeconds || 60))
   res.status(statusCode).json({
     code: err?.code || (isDatabaseError ? 'SERVER_UNAVAILABLE' : 'INTERNAL_ERROR'),
     message: isDatabaseError

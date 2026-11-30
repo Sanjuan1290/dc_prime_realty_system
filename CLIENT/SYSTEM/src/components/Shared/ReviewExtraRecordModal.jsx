@@ -1,3 +1,5 @@
+import { useAvailablePoll } from '../../../../shared/useApiAvailability.js'
+import { systemAvailability } from '../../utils/apiClient.js'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { FiAlertTriangle, FiArrowLeft, FiEye, FiFileText, FiLock } from 'react-icons/fi'
@@ -37,6 +39,7 @@ const Fields = ({ fields = {} }) => <dl className="grid gap-3 sm:grid-cols-2">
 </dl>
 
 export default function ReviewExtraRecordModal({ reviewId, onClose }) {
+  const scanInterval = useAvailablePoll(systemAvailability, 5_000)
   const [page,setPage] = useState(1)
   const dialogRef = useRef(null)
   useEffect(() => {
@@ -48,7 +51,7 @@ export default function ReviewExtraRecordModal({ reviewId, onClose }) {
     queryKey:['review-extra-record',reviewId,page],
     queryFn:()=>useFetch(`/workflow/reviews/${encodeURIComponent(reviewId)}/record-preview?page=${page}`),
     retry:false,
-    refetchInterval: result => result.state.data?.data?.proofs?.some(file => file.malwareScanStatus === 'pending') ? 5000 : false,
+    refetchInterval: result => result.state.data?.data?.proofs?.some(file => file.malwareScanStatus === 'pending') ? scanInterval : false,
   })
   const item=query.data?.data
   return <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Review Record" className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/60 p-3 sm:p-6" onKeyDown={event => {

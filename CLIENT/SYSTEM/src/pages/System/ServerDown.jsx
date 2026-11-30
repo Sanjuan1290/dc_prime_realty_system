@@ -1,58 +1,14 @@
-import { useEffect, useState } from 'react'
 import { FiCloudOff, FiRefreshCw } from 'react-icons/fi'
-import { useLocation, useNavigate } from 'react-router-dom'
-import { requestApi } from '../../utils/apiClient'
+import { useLocation } from 'react-router-dom'
 import { safeAvailabilityMessage } from '../../utils/availabilityMessage'
-
-const readSavedMessage = () => {
-  try {
-    const value = JSON.parse(
-      window.sessionStorage.getItem('dc_prime_availability_state') || '{}'
-    )
-    return safeAvailabilityMessage(value?.message)
-  } catch {
-    return ''
-  }
-}
+import useSystemRecovery, { readSystemAvailabilityNotice } from '../../utils/useSystemRecovery'
 
 const ServerDown = () => {
   const location = useLocation()
-  const navigate = useNavigate()
-  const [isChecking, setIsChecking] = useState(false)
-  const [message, setMessage] = useState(
-    safeAvailabilityMessage(location.state?.message || readSavedMessage())
-      || 'The server cannot be reached right now.'
-  )
-
-  const checkServer = async () => {
-    setIsChecking(true)
-
-    try {
-      const result = await requestApi('/system-status', {
-        redirectOnUnavailable: false,
-        timeoutMs: 75_000,
-      })
-
-      if (result?.status === 'maintenance') {
-        navigate('/maintenance', {
-          replace: true,
-          state: { message: result.maintenanceMessage },
-        })
-        return
-      }
-
-      navigate('/portal', { replace: true })
-    } catch (error) {
-      setMessage(safeAvailabilityMessage(error?.message || 'The server is still unavailable. Please try again shortly.'))
-    } finally {
-      setIsChecking(false)
-    }
-  }
-
-  useEffect(() => {
-    const timer = window.setInterval(checkServer, 30_000)
-    return () => window.clearInterval(timer)
-  }, [])
+  const recovery = useSystemRecovery('outage')
+  const { isChecking } = recovery
+  const message = recovery.message || safeAvailabilityMessage(location.state?.message || readSystemAvailabilityNotice().message)
+    || 'The server cannot be reached right now.'
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-slate-950 px-4 py-10 text-white">
@@ -76,12 +32,12 @@ const ServerDown = () => {
 
         <button
           type="button"
-          onClick={checkServer}
-          disabled={isChecking}
+          onClick={recovery.check}
+          disabled={isChecking || recovery.isWaiting}
           className="mt-8 inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-blue-600 px-7 text-sm font-black text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-blue-400/50"
         >
           <FiRefreshCw className={isChecking ? 'animate-spin' : ''} />
-          {isChecking ? 'Connecting...' : 'Try again'}
+          {isChecking ? 'Connecting...' : recovery.isWaiting ? 'Waiting to check availability...' : 'Try again'}
         </button>
       </section>
     </main>

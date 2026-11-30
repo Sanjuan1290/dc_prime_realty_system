@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import {proxy} from '../../CLIENT/shared/proxy.js';
 const root=fileURLToPath(new URL('../../',import.meta.url));
-const dist=resolve(root,'CLIENT/dist'),out=resolve(root,'QA_REPORTS/evidence/hr-finance-recovery');mkdirSync(out,{recursive:true});
+const dist=resolve(root,'CLIENT/dist'),out=resolve(root,process.env.QA_RECOVERY_OUTPUT||'QA_REPORTS/evidence/hr-finance-recovery');mkdirSync(out,{recursive:true});
 const originalFetch=globalThis.fetch;
 const password='Startup-QA-only-2026!';
 const checks=[],exceptions=[];
@@ -22,9 +22,12 @@ globalThis.fetch=async(input,options={})=>{
   if(url.pathname==='/api/v1/health'){
     const count=scenario.requests.filter(request=>request.path==='/api/v1/health').length;
     if(scenario.kind==='cold-health'&&count<=5)return json({code:'SERVER_UNAVAILABLE',message:'Connecting to database',retryAfterSeconds:1},503);
-    return json({ok:true});
+    return json(currentApp.key==='hr'?{success:true,service:'hr',status:'ok'}:{ok:true,service:'finance'});
   }
-  if(url.pathname==='/api/v1/auth/me')return scenario.kind==='initial-startup'?sleep():scenario.kind==='session-unavailable'?json({code:'SERVER_UNAVAILABLE',message:'The server is temporarily unavailable.',retryAfterSeconds:2},503):json({message:'Not signed in.'},401);
+  if(url.pathname==='/api/v1/auth/me'){
+    const firstSession=scenario.requests.filter(request=>request.path==='/api/v1/auth/me').length===1;
+    return scenario.kind==='initial-startup'?sleep():scenario.kind==='session-unavailable'||(scenario.kind==='cold-health'&&firstSession)?json({code:'SERVER_UNAVAILABLE',message:'The server is temporarily unavailable.',retryAfterSeconds:2},503):json({message:'Not signed in.'},401);
+  }
   if(url.pathname==='/api/v1/system-status')return scenario.kind==='initial-startup'?sleep():json({status:'active'});
   if(url.pathname==='/api/v1/auth/login'){
     const body=JSON.parse(await new Response(options.body).text());assert.equal(body.password,password);
@@ -64,12 +67,20 @@ try{
     scenario={kind,requests:[]};const context=await browser.newContext({viewport:{width:1440,height:1000}});const page=await context.newPage();page.setDefaultTimeout(8000);page.on('pageerror',e=>exceptions.push(e.message));
     await page.route('**/*',route=>route.request().url().startsWith(base)?route.continue():route.abort());
     try{
+      if(kind==='cold-health')await page.clock.install();
       await page.goto(base+app.path);await page.locator('input[type=email]').fill('startup-qa@example.invalid');await page.locator('input[type=password]').fill(password);
       if(!['cold-health','initial-startup','session-unavailable'].includes(kind))await page.locator('button[type=submit]').click();
       if(kind==='cold-health'){
+        await page.getByRole('alert').filter({hasText:/unavailable/}).waitFor();
+        for(const delay of [18_000,18_000,35_000,70_000,139_000,301_000]){
+          const probe=page.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/health'));
+          await page.clock.fastForward(delay);
+          await probe;
+          await page.waitForTimeout(60);
+        }
         await page.waitForFunction(()=>document.querySelector('button[type=submit]')?.disabled===false,{},{timeout:12000});
         assert.equal(scenario.requests.filter(r=>r.path==='/api/v1/health').length,6,'Cold health must recover beyond four attempts');
-        assert.equal(scenario.requests.filter(r=>r.path==='/api/v1/auth/me').length,1,'Session is checked only after health is ready');
+        assert.equal(scenario.requests.filter(r=>r.path==='/api/v1/auth/me').length,2,'Failed initial session is refreshed once after health is ready');
         assert.equal(scenario.requests.filter(r=>r.method==='POST').length,0,'Startup polling never submits credentials');
         await page.locator('button[type=submit]').click();
         await page.getByRole('alert').filter({hasText:/Incorrect email or password|Invalid HR credentials/}).waitFor();

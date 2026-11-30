@@ -49,7 +49,6 @@ const InHouseMemberProfile = () => {
     queryKey: ['in-house-member-profile', Number(groupId)],
     queryFn: () => fetchJson(`/accredited/groups/${groupId}/member-directory`),
     enabled: Number.isSafeInteger(Number(groupId)) && Number(groupId) > 0,
-    retry: 1,
     staleTime: 15000,
   })
   const group = groupQuery.data?.data?.group || null

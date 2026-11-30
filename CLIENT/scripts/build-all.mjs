@@ -55,5 +55,6 @@ for (const { name, output, api } of apps) {
 }
 // Avoid root-level 404.html: Pages' default SPA behavior serves the website
 // on its own client-side routes. Subapps use their own Pages Functions.
+cpSync(join(client, '_routes.json'), join(dist, '_routes.json'))
 console.log('Combined Pages output ready:', dist)
 

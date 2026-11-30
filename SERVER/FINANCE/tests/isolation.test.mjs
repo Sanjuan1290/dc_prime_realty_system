@@ -21,5 +21,6 @@ test('Finance transaction pagination uses validated integer literals without raw
  assert.match(ledger,/Number\.isSafeInteger\(page\)/)
  assert.match(ledger,/Number\.isSafeInteger\(pageSize\)/)
  assert.match(ledger,/LIMIT \$\{pageSize\} OFFSET \$\{\(page-1\)\*pageSize\}/)
- assert.match(read('src/server.js'),/sqlState:err\.sqlState/)
+ assert.match(read('src/server.js'),/requestControl\.observe/)
+ assert.doesNotMatch(read('src/server.js'),/path:req\.path/)
 })

@@ -1,3 +1,5 @@
+import { useApiAvailability } from '../../../../shared/useApiAvailability.js'
+import { hrAvailability } from '../../utils/apiClient'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { FiCamera, FiLock, FiLogIn, FiLogOut, FiShield } from 'react-icons/fi'
@@ -82,17 +84,17 @@ const AttendanceKiosk = () => {
     }, duration)
   }
 
+  const availability = useApiAvailability(hrAvailability)
+  const [sessionInvalid, setSessionInvalid] = useState(false)
   const sessionQuery = useQuery({
     queryKey: ['attendance-kiosk-session'],
     queryFn: () => useFetch('/attendance-kiosk/session', { redirectOnUnavailable: true }),
     retry: false,
     staleTime: 30_000,
-    refetchInterval: 1000,
-    refetchIntervalInBackground: true,
-    refetchOnWindowFocus: 'always',
+    refetchOnWindowFocus: availability.mode === 'closed',
   })
 
-  const unlocked = Boolean(sessionQuery.data?.unlocked)
+  const unlocked = !sessionInvalid && Boolean(sessionQuery.data?.unlocked) && Number(sessionQuery.data?.expiresAt) > now.getTime()
   useEffect(()=>{if(!unlocked){setBarcode('');setShowScanner(false);clearScanResult()}},[unlocked])
 
   useEffect(() => {
@@ -108,6 +110,7 @@ const AttendanceKiosk = () => {
     mutationFn: () => useFetchPost('/attendance-kiosk/unlock', { pin }, { confirmationHandled: 'technical' }),
     onMutate: () => setNotice({ type: 'loading', message: 'Unlocking attendance station...' }),
     onSuccess: (result) => {
+      setSessionInvalid(false)
       setPin('')
       setNotice({ type: 'success', message: result?.message || 'Attendance station unlocked.' })
       sessionQuery.refetch()
@@ -123,6 +126,7 @@ const AttendanceKiosk = () => {
   const lockMutation = useMutation({
     mutationFn: () => useFetchPost('/attendance-kiosk/lock', {}, { confirmationHandled: 'technical' }),
     onSuccess: () => {
+      setSessionInvalid(true)
       setBarcode('')
       clearScanResult()
       setNotice(null)
@@ -156,7 +160,8 @@ const AttendanceKiosk = () => {
     onError: (error) => {
       setNotice(null)
       setBarcode('')
-      if (error?.code === 'ATTENDANCE_PIN_REQUIRED' || Number(error?.status) === 401 && error?.code === 'ATTENDANCE_PIN_REQUIRED') {
+      if (error?.code === 'ATTENDANCE_PIN_REQUIRED') {
+        setSessionInvalid(true)
         clearScanResult()
         sessionQuery.refetch()
         return
@@ -206,6 +211,7 @@ const AttendanceKiosk = () => {
           ) : null}
         </header>
 
+        {availability.mode!=='closed'&&<StatusAlert type="error" message="HR is temporarily unavailable. Recovery checks run automatically."/>}
         {sessionQuery.data?.passwordExpired&&<StatusAlert type="error" message="The kiosk password expired. Ask an HR administrator to regenerate it."/>}
         {sessionQuery.data?.expiringSoon&&<StatusAlert type="warning" message={`Kiosk password expires on ${new Date(sessionQuery.data.passwordExpiresAt).toLocaleString('en-PH',{timeZone:'Asia/Manila'})}. Ask an administrator to regenerate it.`}/>}
         {!unlocked ? (

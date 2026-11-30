@@ -1,3 +1,4 @@
+import { requestControl } from '../../utils/requestControl.js';
 import { isOwnerAdministrator } from '../../config/permissions.js';
 import { db } from '../../db/connect.js';
 import { assertSellerIdentityAvailable } from '../../services/sellerIdentity.service.js';
@@ -1192,6 +1193,8 @@ export const getMe = async (req, res) => {
       return res.status(401).json({ code: 'INVALID_SESSION', message: 'Your session is no longer valid. Please sign in again.' });
     }
 
+    req.authUser = user;
+    if (!requestControl.allowUser(req, res)) return;
     user = await hydrateUserPermissions(user);
     [user] = await hydrateAdminProjectAccess([user]);
 

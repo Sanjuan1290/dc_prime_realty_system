@@ -1,3 +1,4 @@
+import {getTrustedClientIp} from './requestControl.js';
 import crypto from 'node:crypto';
 import {db} from '../db/connect.js';
 import {loadKioskCredential,kioskSessionMatchesCredential} from '../services/attendanceKioskCredential.service.js';
@@ -102,7 +103,7 @@ export const verifyAttendanceKioskToken = (token) => {
   }
 };
 
-const getClientKey = (req) => clean(req.ip || req.socket?.remoteAddress || 'unknown');
+const getClientKey = (req) => clean(getTrustedClientIp(req));
 
 export const getAttendancePinAttemptState = (req) => {
   const key = getClientKey(req);

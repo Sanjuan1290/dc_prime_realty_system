@@ -46,7 +46,7 @@ test('frozen malware status is hidden from payment proof snapshot comparison', (
   assert.match(page,/reviewActionKey === 'payment_proof\.verify' && \[[^\]]*'malwareScanStatus'/)
 })
 test('Review Center polling only runs for pending payment proofs', () => {
-  assert.match(page,/refetchInterval: \(result\) => result\.state\.data\?\.data\?\.proofFiles\?\.some\(\(file\) => file\.malwareScanStatus === 'pending'\) \? 5000 : false/)
+  assert.match(page,/refetchInterval: \(result\) => result\.state\.data\?\.data\?\.proofFiles\?\.some\(\(file\) => file\.malwareScanStatus === 'pending'\) \? scanInterval : false/)
 })
 test('image previews are fetched from authenticated review-scoped content only', () => {
   assert.match(proofComponent,/fetchProtectedObjectUrl\(contentPath\)/)

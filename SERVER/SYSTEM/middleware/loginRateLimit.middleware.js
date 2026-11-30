@@ -1,4 +1,4 @@
-import { getRequestIpAddress } from '../utils/requestIp.js';
+import { getTrustedClientIp } from '../utils/requestControl.js';
 
 const buckets = new Map();
 
@@ -17,7 +17,7 @@ export const loginRateLimit = (req, res, next) => {
   const now = Date.now();
   pruneExpiredBuckets(now);
 
-  const clientIp = getRequestIpAddress(req) || 'unknown';
+  const clientIp = getTrustedClientIp(req);
   const key = `login:${clientIp}`;
   const current = buckets.get(key);
   const bucket = !current || current.resetAt <= now

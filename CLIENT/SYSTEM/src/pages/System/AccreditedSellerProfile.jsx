@@ -23,7 +23,6 @@ const AccreditedSellerProfile = () => {
     queryKey: ['accredited-seller-read-only', Number(sellerId)],
     queryFn: () => useFetch(`/accredited/sellers/${sellerId}/profile`),
     enabled: Number.isSafeInteger(Number(sellerId)) && Number(sellerId) > 0,
-    retry: 1,
   })
   const seller = query.data?.data
   return <main className="mx-auto grid w-full max-w-5xl gap-5 p-4 pb-12 sm:p-6">
