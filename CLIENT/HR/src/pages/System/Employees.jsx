@@ -1,11 +1,12 @@
 import { HR_FEATURE_FLAGS } from '../../config/featureFlags'
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { FiClock, FiDollarSign, FiDownload, FiEdit2, FiPlus, FiSearch, FiUsers, FiMoreHorizontal, FiBookOpen, FiAward } from 'react-icons/fi'
+import { FiDollarSign, FiDownload, FiEdit2, FiPlus, FiSearch, FiUsers, FiMoreHorizontal, FiBookOpen, FiAward } from 'react-icons/fi'
 import PageHeader from '../../components/Shared/PageHeader'
 import ActionPanelModal, { ActionPanelButton } from '../../components/Shared/ActionPanelModal'
 import StatusAlert from '../../components/Shared/StatusAlert'
 import ConfirmActionModal from '../../components/Shared/ConfirmActionModal'
+import EmployeeAvatar from '../../components/System/employeeComponents/EmployeeAvatar'
 import EmployeeModal from '../../components/System/employeeComponents/EmployeeModal'
 import EmployeeProfileModal from '../../components/System/employeeComponents/EmployeeProfileModal'
 import EmploymentChangeModal from '../../components/System/employeeComponents/EmploymentChangeModal'
@@ -15,11 +16,6 @@ import { downloadAttendanceBarcodePng } from '../../components/System/employeeCo
 import useCurrentUser from '../../utils/useCurrentUser'
 import { useFetch, useFetchPatch } from '../../utils/useFetch'
 import { PERMISSIONS, hasPermission } from '../../config/permissions'
-
-const typeLabel = (value) => value === 'part_time' ? 'Part Time' : value === 'probationary' ? 'Probationary' : value === 'contractual' ? 'Contractual' : value === 'intern' ? 'Intern' : 'Full Time'
-const restDayLabel = (days = []) => Array.isArray(days) && days.length
-  ? days.map((day) => String(day).slice(0, 3).replace(/^./, (letter) => letter.toUpperCase())).join(', ')
-  : 'Not set'
 
 const statusTone = { active: 'bg-emerald-50 text-emerald-700 ring-emerald-200', inactive: 'bg-slate-100 text-slate-600 ring-slate-200' }
 
@@ -117,40 +113,44 @@ const Employees = () => {
 
       <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
         <div className="grid gap-3 border-b border-slate-200 p-4 md:grid-cols-4">
-          <label className="relative md:col-span-1"><FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input value={search} onChange={(e) => { setSearch(e.target.value); setPage(1) }} placeholder="Search name, employee code, or attendance barcode..." className="h-10 w-full rounded-xl border border-slate-300 pl-10 pr-3 text-sm font-semibold" /></label>
-          <select value={department} onChange={(e) => { setDepartment(e.target.value); setPage(1) }} className="h-10 rounded-xl border border-slate-300 px-3 text-sm font-semibold"><option value="all">All Departments</option>{departments.map((item) => <option key={item} value={item}>{item}</option>)}</select>
-          <select value={employmentType} onChange={(e) => { setEmploymentType(e.target.value); setPage(1) }} className="h-10 rounded-xl border border-slate-300 px-3 text-sm font-semibold"><option value="all">All Employment Types</option><option value="regular">Full Time</option><option value="probationary">Probationary</option><option value="part_time">Part Time</option></select>
-          <select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1) }} className="h-10 rounded-xl border border-slate-300 px-3 text-sm font-semibold"><option value="all">All Statuses</option><option value="active">Active</option><option value="inactive">Inactive</option></select>
+          <label className="relative md:col-span-1"><FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input aria-label="Search employees" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1) }} placeholder="Search name, employee code, or attendance barcode..." className="h-10 w-full rounded-xl border border-slate-300 pl-10 pr-3 text-sm font-semibold" /></label>
+          <select aria-label="Department" value={department} onChange={(e) => { setDepartment(e.target.value); setPage(1) }} className="h-10 rounded-xl border border-slate-300 px-3 text-sm font-semibold"><option value="all">All Departments</option>{departments.map((item) => <option key={item} value={item}>{item}</option>)}</select>
+          <select aria-label="Employment Type" value={employmentType} onChange={(e) => { setEmploymentType(e.target.value); setPage(1) }} className="h-10 rounded-xl border border-slate-300 px-3 text-sm font-semibold"><option value="all">All Employment Types</option><option value="regular">Full Time</option><option value="probationary">Probationary</option><option value="part_time">Part Time</option></select>
+          <select aria-label="Employment Status" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1) }} className="h-10 rounded-xl border border-slate-300 px-3 text-sm font-semibold"><option value="all">All Statuses</option><option value="active">Active</option><option value="inactive">Inactive</option></select>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="min-w-[1150px] w-full text-sm">
-            <thead className="border-b border-slate-200 bg-slate-50"><tr>{['Employee', 'Employee Code', 'Attendance Barcode', 'Position', 'Department', 'Employment Type', 'Rest Days', 'Status', 'Actions'].map((head) => <th key={head} className="px-4 py-3 text-left text-xs font-black uppercase tracking-wide text-slate-500">{head}</th>)}</tr></thead>
-            <tbody className="divide-y divide-slate-100">
-              {employeesQuery.isLoading ? <tr><td colSpan={9} className="px-6 py-16 text-center font-semibold text-slate-500">Loading employees...</td></tr> : null}
-              {!employeesQuery.isLoading && rows.length === 0 ? <tr><td colSpan={9} className="px-6 py-16 text-center"><p className="font-black text-slate-800">No employees yet</p><p className="mt-1 text-sm font-semibold text-slate-500">Add the first employee. The system generates a department-based Employee Code and a separate secure 10-digit Attendance Barcode.</p></td></tr> : null}
-              {rows.map((employee) => <tr key={employee.employee_id} className="hover:bg-slate-50">
-                <td className="px-4 py-4"><button type="button" className="text-left font-black text-blue-700 hover:underline" onClick={() => setProfileEmployee(employee)}>{employee.full_name}</button></td>
-                <td className="px-4 py-4 font-mono font-black text-blue-700">{employee.employee_code}</td>
-                <td className="px-4 py-4"><span className="rounded-lg bg-slate-950 px-2.5 py-1.5 font-mono text-xs font-black tracking-[0.12em] text-white">{employee.barcode_code || 'Not generated'}</span></td>
-                <td className="px-4 py-4 font-semibold text-slate-800">{employee.position || '—'}</td>
-                <td className="px-4 py-4 font-semibold text-slate-700">{employee.department}</td>
-                <td className="px-4 py-4 text-slate-600">{typeLabel(employee.employment_type)}</td>
-                <td className="px-4 py-4"><span className={`inline-flex rounded-full px-3 py-1 text-xs font-black ring-1 ${employee.rest_days?.length ? 'bg-blue-50 text-blue-700 ring-blue-200' : 'bg-amber-50 text-amber-700 ring-amber-200'}`}>{restDayLabel(employee.rest_days)}</span></td>
-                <td className="px-4 py-4"><span className={`inline-flex rounded-full px-3 py-1 text-xs font-black capitalize ring-1 ${statusTone[employee.employee_status] || statusTone.inactive}`}>{employee.employee_status}</span></td>
-                <td className="px-4 py-4">
-                  <div className="flex min-w-[250px] flex-wrap items-center gap-2">
-                    {otherActions(employee).length > 0 ? <button type="button" onClick={() => setActionsEmployee(employee)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-blue-300 hover:bg-blue-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 transition-colors motion-reduce:transition-none"><FiMoreHorizontal />Other Actions</button> : null}
-                    {canManage ? <>
-                      <button type="button" onClick={() => openEdit(employee)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-700 hover:bg-blue-100"><FiEdit2 />Edit</button>
-                      <button type="button" onClick={() => { setConfirmEmployee(employee); setStatusNotice(null) }} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">{employee.employee_status === 'active' ? 'Deactivate' : 'Activate'}</button>
-                    </> : null}
-                  </div>
-                </td>
-              </tr>)}
-            </tbody>
-          </table>
-        </div>
+        {employeesQuery.isLoading && <p className="px-6 py-16 text-center text-sm font-semibold text-slate-500">Loading employees...</p>}
+        {!employeesQuery.isLoading && !employeesQuery.isError && rows.length === 0 && (
+          <p className="px-6 py-16 text-center text-sm font-semibold text-slate-500">{summary.total ? 'No employees match these filters.' : 'No employees yet.'}</p>
+        )}
+        {rows.length > 0 && <ul aria-label="Employees" className="grid grid-cols-1 gap-4 bg-slate-50 p-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+          {rows.map((employee) => {
+            const hasOtherActions = otherActions(employee).length > 0
+            return <li key={employee.employee_id} className="relative flex min-w-0 flex-col rounded-2xl border border-slate-200 bg-white shadow-sm transition-colors hover:border-blue-300">
+              <button type="button" aria-label={employee.full_name} aria-haspopup="dialog" onClick={() => setProfileEmployee(employee)} className="flex flex-1 flex-col justify-between gap-4 p-4 text-left after:absolute after:inset-0 after:rounded-2xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-blue-600">
+                <span className="flex min-w-0 items-start gap-3">
+                  <EmployeeAvatar employee={employee} className="h-20 w-20 rounded-full text-2xl" />
+                  <span className="min-w-0 break-words">
+                    <span className="block text-base font-black leading-tight text-slate-950">{employee.full_name}</span>
+                    <span className="mt-1 block text-sm font-semibold text-slate-700">{employee.position || 'Position not set'}</span>
+                    <span className="mt-0.5 block text-xs font-medium text-slate-500">{employee.department || 'Department not set'}</span>
+                  </span>
+                </span>
+                <span className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-xs font-bold text-slate-600">{employee.employee_code}</span>
+                  <span className={`rounded-full px-2 py-0.5 text-xs font-bold capitalize ring-1 ring-inset ${statusTone[employee.employee_status] || statusTone.inactive}`}>{employee.employee_status}</span>
+                </span>
+              </button>
+              {(hasOtherActions || canManage) && <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 px-4 py-3">
+                {hasOtherActions && <button type="button" onClick={() => setActionsEmployee(employee)} className="relative z-10 inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"><FiMoreHorizontal />Other Actions</button>}
+                {canManage && <>
+                  <button type="button" onClick={() => openEdit(employee)} className="relative z-10 inline-flex h-8 items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 text-xs font-semibold text-blue-700 hover:bg-blue-100"><FiEdit2 />Edit</button>
+                  <button type="button" onClick={() => { setConfirmEmployee(employee); setStatusNotice(null) }} className="relative z-10 h-8 rounded-lg border border-slate-200 px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">{employee.employee_status === 'active' ? 'Deactivate' : 'Activate'}</button>
+                </>}
+              </div>}
+            </li>
+          })}
+        </ul>}
 
         <div className="flex flex-col gap-3 border-t border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-sm font-semibold text-slate-500">Page {pagination.page} of {pagination.totalPages} · {pagination.total} employees</p>

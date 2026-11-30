@@ -4,6 +4,7 @@ import {
   createEmployeeEmploymentChange,
   getEmployee,
   getEmployeeEmploymentHistoryDetails,
+  getEmployeeProfilePhoto,
   getEmployees,
   previewEmployeeBarcode,
   regenerateEmployeeAttendanceBarcode,
@@ -53,6 +54,7 @@ router.post('/employee-code-preview', requirePermission(PERMISSIONS.EMPLOYEES_MA
 router.post('/barcode-preview', requirePermission(PERMISSIONS.EMPLOYEES_MANAGE), previewEmployeeBarcode); // Backward-compatible alias
 router.get('/:employeeId/employment-history', requirePermission(PERMISSIONS.EMPLOYMENT_HISTORY_VIEW), getEmployeeEmploymentHistoryDetails);
 router.post('/:employeeId/employment-changes', requirePermission(PERMISSIONS.EMPLOYEE_COMPENSATION_MANAGE), requirePermission(PERMISSIONS.EMPLOYMENT_CHANGE_CREATE), createEmployeeEmploymentChange);
+router.get('/:employeeId/photo', requirePermission(PERMISSIONS.EMPLOYEES_VIEW), getEmployeeProfilePhoto);
 router.get('/:employeeId', requirePermission(PERMISSIONS.EMPLOYEES_VIEW), getEmployee);
 router.post('/', requirePermission(PERMISSIONS.EMPLOYEES_MANAGE), createEmployee);
 router.put('/:employeeId', requirePermission(PERMISSIONS.EMPLOYEES_MANAGE), updateEmployee);

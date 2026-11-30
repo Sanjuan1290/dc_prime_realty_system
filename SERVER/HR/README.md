@@ -26,13 +26,16 @@ Run npm test and npm run check. [Release evidence](../../QA_REPORTS/2026-11-16-p
 
 ## Philippine payroll upgrade
 
-The standalone HR app uses the existing Employees, Attendance, Employee Salary, Payroll Settings, and Finance export screens. Select an employee name to open the profile. Government IDs & Documents is also available in Edit Employee and in the saved step of Add Employee. Choose the ID type and upload a JPG, PNG, or PDF. Payroll rules that specifically require an agency number use the separately stored statutory identifier. The Compensation & Salary History tab opens the existing compensation timeline and provides recurring earnings and authorized installment plans.
+The standalone HR app uses the existing Employees, Attendance, Employee Salary, Payroll Settings, and Finance export screens. Select an employee card to open the profile. Government IDs & Documents is also available in Edit Employee and in the saved step of Add Employee. Choose the ID type and upload a JPG, PNG, or PDF. Payroll rules that specifically require an agency number use the separately stored statutory identifier. The Compensation & Salary History tab opens the existing compensation timeline and provides recurring earnings and authorized installment plans.
+
+The employee directory cards show the profile photo, full name, position, department, employee code, and status. Add Employee and Edit Employee accept an optional JPG, PNG, or WebP profile photo. HR serves the resized image through the authenticated employee route. Initials come from the first and last names when there is no photo.
 
 ### Migrations and access
 
 - [Government IDs and document versions](migrations/20261129_government_ids.sql) adds ID records, file history, and scoped HR permissions. The initial grants are confined to `hr_admin`. The four permissions cover masked record and document access, management, full-number disclosure, and review.
 - [Philippine payroll calculations](migrations/20261129_payroll_calculation.sql) adds effective-dated rules, calculation details, recurring earnings, one-time adjustments, assessments, installment authorizations and ledger links, separation dates, and actual payment details. It reuses the existing employee, attendance, employment history, payroll, cash advance, HR audit, undo, and Finance outbox records.
-- HR startup applies both additive migrations. Use the schema of the independent HR database for rollout. Finalized and released records retain their original data and receipts. Recalculate older drafts under the approved rules before finalization.
+- [Employee profile photos](migrations/20261130_employee_profile_photos.sql) stores one resized image per employee in the HR database. Viewing requires `employees.view` and uploads and removal require `employees.manage`.
+- HR startup applies the additive migrations. Use the schema of the independent HR database for rollout. Finalized and released records retain their original data and receipts. Recalculate older drafts under the approved rules before finalization.
 
 ### Rules and calculation
 
@@ -74,6 +77,7 @@ Paths below are relative to `/api/v1`.
 | Method and route | Purpose |
 | --- | --- |
 | `GET /employees/:employeeId` | Profile contact, separation and work schedule details |
+| `GET /employees/:employeeId/photo` | Authenticated profile photo preview |
 | `GET /attendance?employeeId=...` | Employee-specific attendance history |
 | `GET /employees/:employeeId/government-ids` | Masked details and document history |
 | `PUT /employees/:employeeId/government-ids/types/:type` | Save ID metadata and optional number |

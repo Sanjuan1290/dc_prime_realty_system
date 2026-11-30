@@ -4,6 +4,7 @@ import { buildEmployeeNameSql, cleanText, dateOnly, nullableText } from './emplo
 import { correctEmployeeHireDate, normalizeHireDate } from '../../../services/employeeHireDateCorrection.service.js';
 import { ensureAttendanceLiteSchema, getAttendanceRuntimeSettings, getManilaDateTime } from './attendanceLite.shared.js';
 import { generateUniqueAttendanceBarcode } from './attendanceBarcode.shared.js';
+import { prepareEmployeeProfilePhoto, saveEmployeeProfilePhoto } from '../../../services/employeeProfilePhoto.service.js';
 import {
   createInitialEmployeeRestDays,
   formatRestDays,
@@ -249,8 +250,9 @@ export const getEmployees = async (req, res) => {
     const [rows] = await connection.query(`
       SELECT e.employee_id, e.employee_code, e.barcode_code, e.first_name, e.middle_name, e.last_name,
              e.department, e.position, e.employment_type, e.hire_date, e.employee_status, e.created_at, e.updated_at,
+             photo.photo_version,
              ${buildEmployeeNameSql('e')} AS full_name
-      FROM employees e
+      FROM employees e LEFT JOIN employee_profile_photos photo ON photo.employee_id = e.employee_id
       WHERE ${where.join(' AND ')}
       ORDER BY e.employee_status = 'active' DESC, e.last_name, e.first_name
       LIMIT ? OFFSET ?
@@ -300,9 +302,10 @@ export const getEmployee = async (req, res) => {
     const [rows] = await connection.query(`
       SELECT e.employee_id, e.employee_code, e.barcode_code, e.first_name, e.middle_name, e.last_name,
              e.department, e.position, e.employment_type, e.hire_date, e.employee_status, e.created_at, e.updated_at,
-             e.email, e.contact_number, e.address, sep.separated_on,
+             e.email, e.contact_number, e.address, sep.separated_on, photo.photo_version,
              ${buildEmployeeNameSql('e')} AS full_name
       FROM employees e LEFT JOIN employee_employment_separations sep ON sep.employee_id=e.employee_id
+      LEFT JOIN employee_profile_photos photo ON photo.employee_id = e.employee_id
       WHERE e.employee_id = ? LIMIT 1
     `, [employeeId]);
     if (!rows[0]) return res.status(404).json({ message: 'Employee not found.' });
@@ -315,6 +318,21 @@ export const getEmployee = async (req, res) => {
   } catch (error) {
     return res.status(error.statusCode || 500).json({ message: getErrorMessage(error) });
   } finally { connection.release(); }
+};
+
+export const getEmployeeProfilePhoto = async (req, res, next) => {
+  const employeeId = Number(req.params.employeeId);
+  if (!Number.isInteger(employeeId) || employeeId < 1 || employeeId > 4294967295) {
+    return res.status(400).json({ message: 'Select a valid employee.' });
+  }
+  try {
+    const [[photo]] = await db.query('SELECT photo_bytes FROM employee_profile_photos WHERE employee_id = ?', [employeeId]);
+    res.set('Cache-Control', 'private, no-store');
+    if (!photo) return res.status(404).json({ message: 'Employee profile photo not found.' });
+    return res.type('image/webp').send(photo.photo_bytes);
+  } catch (error) {
+    next(error);
+  }
 };
 
 export const previewEmployeeBarcode = async (req, res) => {
@@ -351,6 +369,7 @@ export const createEmployee = async (req, res) => {
     if (!hireDate || hireDate > today) {
       throw Object.assign(new Error('Enter a valid hire date that is not in the future.'), { statusCode: 400 });
     }
+    const photo = await prepareEmployeeProfilePhoto(req.body.profile_photo);
 
     await connection.beginTransaction();
     const employeeCode = await allocateEmployeeBarcode(connection, payload.department);
@@ -369,6 +388,7 @@ export const createEmployee = async (req, res) => {
       payload.position, payload.employmentType, hireDate, payload.monthlyBasicSalary,
       payload.riceAllowance, payload.transportationAllowance, payload.attendanceBonus, payload.status, actorId, actorId,
     ]);
+    const photoVersion = photo ? await saveEmployeeProfilePhoto(connection, result.insertId, photo) : null;
 
     await createInitialEmployeeRestDays(connection, {
       employeeId: result.insertId,
@@ -414,6 +434,7 @@ export const createEmployee = async (req, res) => {
         restDaysLabel: formatRestDays(payload.restDays),
         restDaysEffectiveFrom: hireDate,
         hireDate,
+        ...(photoVersion ? { profilePhoto: 'added' } : {}),
       },
     });
     await connection.commit();
@@ -425,6 +446,7 @@ export const createEmployee = async (req, res) => {
         employee_id: result.insertId,
         employee_code: employeeCode.employeeCode,
         barcode_code: attendanceBarcode,
+        photo_version: photoVersion,
         department: employeeCode.department,
         position: payload.position,
         employment_type: payload.employmentType,
@@ -447,6 +469,7 @@ export const updateEmployee = async (req, res) => {
     const employeeId = Number(req.params.employeeId);
     const payload = normalizePayload(req.body);
     validatePayload(payload);
+    const photo = await prepareEmployeeProfilePhoto(req.body.profile_photo);
     const actorId = req.authUser?.id || null;
     const today = getManilaDateTime().date;
 
@@ -486,6 +509,7 @@ export const updateEmployee = async (req, res) => {
       payload.email === undefined ? rows[0].email : payload.email,
       payload.contactNumber === undefined ? rows[0].contact_number : payload.contactNumber,
       payload.address === undefined ? rows[0].address : payload.address, actorId, employeeId]);
+    const photoVersion = await saveEmployeeProfilePhoto(connection, employeeId, photo);
 
     await writeAuditLog(connection, req, {
       actor: req.authUser,
@@ -509,6 +533,7 @@ export const updateEmployee = async (req, res) => {
         restDays: restDayChange.current,
         restDaysEffectiveFrom: restDayChange.effectiveFrom,
         restDaysChanged: restDayChange.changed,
+        ...(photoVersion === undefined ? {} : { profilePhoto: photoVersion ? 'saved' : 'removed' }),
       },
     });
     await connection.commit();
@@ -524,6 +549,7 @@ export const updateEmployee = async (req, res) => {
       data: {
         employee_code: rows[0].employee_code,
         barcode_code: rows[0].barcode_code,
+        photo_version: photoVersion,
         hire_date: hireDateChange.current,
         rest_days: restDayChange.current,
         rest_days_effective_from: restDayChange.effectiveFrom,

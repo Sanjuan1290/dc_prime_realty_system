@@ -181,7 +181,7 @@ const SOAPrintPage = () => {
                 <p>Acknowledged by:</p>
                 <div className="border-b border-black">&nbsp;</div>
               </div>
-              <p className="mt-3 text-center">Client Name and Signature</p>
+              <p className="mt-3 text-center">Client/ Representative&apos;s Name and Signature</p>
             </div>
           </div>
         </div>

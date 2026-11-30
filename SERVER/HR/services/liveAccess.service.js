@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs';
 // Add only HR-owned schema and grants. No business rows are rewritten at startup.
 export async function ensureLiveAccess(db){
-  for (const migration of ['20261118_payroll_undo.sql', '20261129_government_ids.sql', '20261129_payroll_calculation.sql']) {
+  for (const migration of ['20261118_payroll_undo.sql', '20261129_government_ids.sql', '20261129_payroll_calculation.sql', '20261130_employee_profile_photos.sql']) {
     for (const sql of readFileSync(new URL(`../migrations/${migration}`, import.meta.url), 'utf8').split(';').map(s => s.trim()).filter(Boolean)) {
       await db.query(sql);
     }

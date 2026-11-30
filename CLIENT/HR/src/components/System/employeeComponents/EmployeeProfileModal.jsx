@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { FiX } from 'react-icons/fi'
 import { requestApi } from '../../../utils/apiClient'
 import GovernmentIds from './GovernmentIds'
+import EmployeeAvatar from './EmployeeAvatar'
 import EmployeeInstallmentPlans from './EmployeeInstallmentPlans'
 import EmployeeRecurringEarnings from './EmployeeRecurringEarnings'
 import StatusAlert from '../../Shared/StatusAlert'
@@ -46,8 +47,14 @@ export default function EmployeeProfileModal({
   const current = history.data?.current
   return <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-sm sm:p-6">
     <section role="dialog" aria-modal="true" aria-label="Employee Profile" className="flex max-h-[94vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-      <header className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
-        <div><h2 className="text-xl font-bold text-slate-950">Employee Profile</h2><p className="mt-1 text-sm text-slate-600">{data.full_name} · {data.employee_code}</p></div>
+      <header className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
+        <div className="flex min-w-0 items-center gap-4">
+          <EmployeeAvatar employee={data} className="h-24 w-24 rounded-full text-2xl" />
+          <div className="min-w-0 break-words">
+            <h2 className="text-xl font-bold text-slate-950">Employee Profile</h2>
+            <p className="mt-1 text-sm text-slate-600">{data.full_name} · {data.employee_code}</p>
+          </div>
+        </div>
         <button type="button" onClick={onClose} className="rounded-xl p-2 text-slate-500 hover:bg-slate-100" aria-label="Close Employee Profile"><FiX /></button>
       </header>
       <nav aria-label="Employee profile sections" className="flex shrink-0 flex-wrap gap-2 border-b border-slate-200 px-5 py-2">
@@ -57,8 +64,8 @@ export default function EmployeeProfileModal({
         {profile.isError && <StatusAlert type="error" message={profile.error.message} />}
         {tab === 'personal' && fields([['Full Name', data.full_name], ['Email', data.email], ['Contact Number', data.contact_number], ['Address', data.address]])}
         {tab === 'employment' && fields([
-          ['Employee Code', data.employee_code], ['Position', data.position], ['Department', data.department],
-          ['Employment Type', data.employment_type?.replaceAll('_', ' ')], ['Employment Status', data.employee_status],
+          ['Employee Code', data.employee_code], ['Attendance Barcode', data.barcode_code], ['Position', data.position], ['Department', data.department],
+          ['Employment Type', data.employment_label || data.employment_type?.replaceAll('_', ' ')], ['Employment Status', data.employee_status],
           ['Date Hired', data.hire_date], ['Date Separated', data.separated_on], ['Rest Days', dates], ['Payroll Frequency', 'Semi-monthly'],
           ['Work Schedule', data.work_schedule ? `${data.work_schedule.start}–${data.work_schedule.end}` : null],
           ['Unpaid Break', data.work_schedule ? `${data.work_schedule.break_minutes} minutes from ${data.work_schedule.break_start}` : null],

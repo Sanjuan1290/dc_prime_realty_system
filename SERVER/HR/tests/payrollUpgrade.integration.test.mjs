@@ -40,6 +40,40 @@ async function verifyBrowser(cookie, png) {
     const page = await context.newPage();
     page.setDefaultTimeout(10000);
     await page.goto(base + '/employees');
+    const cards = page.getByRole('list', { name: 'Employees', exact: true });
+    await cards.getByRole('button', { name: 'Fixture Synthetic', exact: true }).locator('img[src^="blob:"]').waitFor();
+    await cards.getByRole('button', { name: 'Unrelated Synthetic', exact: true }).getByText('US', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Add Employee', exact: true }).click();
+    const addEmployee = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Add Employee', exact: true }) });
+    await addEmployee.getByLabel('First Name', { exact: false }).fill('Rowan Lee');
+    await addEmployee.getByLabel('Middle Name', { exact: true }).fill('Sample');
+    await addEmployee.getByLabel('Last Name', { exact: false }).fill('Santos Cruz');
+    await addEmployee.getByText('RS', { exact: true }).waitFor();
+    await addEmployee.getByLabel('Profile Photo', { exact: false }).setInputFiles({ name: 'portrait.png', mimeType: 'image/png', buffer: png });
+    await addEmployee.locator('img[src^="data:image/jpeg"]').waitFor();
+    await addEmployee.getByLabel('Position', { exact: false }).fill('HR QA Assistant');
+    await addEmployee.getByLabel('Monthly Basic Salary', { exact: false }).fill('10000');
+    await addEmployee.getByRole('checkbox', { name: 'Sunday', exact: true }).check();
+    page.once('dialog', dialog => dialog.accept());
+    await addEmployee.getByRole('button', { name: 'Next: Generate Employee Code' }).click();
+    await page.getByText('Employee Code Preview', { exact: true }).waitFor();
+    page.once('dialog', dialog => dialog.accept());
+    await page.getByRole('button', { name: 'Save Employee', exact: true }).click();
+    await page.getByRole('heading', { name: 'Attendance Barcode Ready', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
+    const newCard = cards.getByRole('button', { name: 'Rowan Lee Sample Santos Cruz', exact: true });
+    await newCard.locator('img[src^="blob:"]').waitFor();
+    await newCard.locator('img').evaluate(image => image.decode());
+    const desktop = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok(await cards.evaluate(list => list.scrollWidth <= list.clientWidth));
+    await page.setViewportSize(desktop);
+    await newCard.press('Enter');
+    const profile = page.getByRole('dialog', { name: 'Employee Profile' });
+    await profile.locator('img[src^="blob:"]').waitFor();
+    await profile.getByRole('button', { name: 'Employment Information', exact: true }).click();
+    await profile.getByText('Attendance Barcode', { exact: true }).waitFor();
+    await profile.getByRole('button', { name: 'Close Employee Profile' }).click();
     await page.getByRole('button', { name: 'Fixture Synthetic', exact: true }).click();
     await page.getByRole('button', { name: 'Government IDs & Documents', exact: true }).click();
     await page.getByRole('heading', { name: 'SSS', exact: true }).waitFor();
@@ -170,15 +204,42 @@ suite('isolated MySQL lifecycle for private IDs, payroll approval, release, and 
     assert.equal(response.status, status, JSON.stringify({ method, path, response: json ? data : response.status, logs }));
     return data;
   };
-  const createEmployee = name => api('/employees', { method: 'POST', status: 201, body: {
+  const employeePayload = name => ({
     first_name: name, last_name: 'Synthetic', department: 'Administration', position: 'Tester', employment_type: 'regular',
     employee_status: 'active', hire_date: '2025-10-01', monthly_basic_salary: '30000.00', rice_allowance: '0.00',
     transportation_allowance: '0.00', attendance_bonus: '0.00', rest_days: ['saturday', 'sunday'],
     email: `${name.toLowerCase()}@example.invalid`, address: 'Synthetic address',
-  } });
-  const employee = (await createEmployee('Fixture')).data;
+  });
+  const photo = await sharp({ create: { width: 900, height: 720, channels: 3, background: 'steelblue' } }).png().toBuffer();
+  const photoData = `data:image/png;base64,${photo.toString('base64')}`;
+  const createEmployee = (name, profilePhoto, status = 201) => api('/employees', {
+    method: 'POST', status, body: { ...employeePayload(name), profile_photo: profilePhoto },
+  });
+  const employee = (await createEmployee('Fixture', photoData)).data;
   const other = (await createEmployee('Unrelated')).data;
-  assert.equal((await api(`/employees/${employee.employee_id}`)).data.address, 'Synthetic address');
+  const employeePath = `/employees/${employee.employee_id}`;
+  const employeeProfile = (await api(employeePath)).data;
+  assert.equal(employeeProfile.address, 'Synthetic address');
+  assert.equal(employeeProfile.photo_version, employee.photo_version);
+  assert.match(employee.photo_version, /^[a-f0-9-]{36}$/);
+  const { format: photoFormat, width: photoWidth } = await sharp(await api(`${employeePath}/photo`, { cookie: viewer.cookie })).metadata();
+  assert.deepEqual([photoFormat, photoWidth], ['webp', 640]);
+  await api(`${employeePath}/photo`, { cookie: null, status: 401 });
+  await api(`/employees/${other.employee_id}/photo`, { status: 404 });
+  await createEmployee('Invalidphoto', photoData.replace('image/png', 'image/jpeg'), 400);
+  const directory = (await api('/employees')).data;
+  assert.equal(directory.length, 2);
+  const card = directory.find(row => row.employee_id === employee.employee_id);
+  assert.equal(card.photo_version, employee.photo_version);
+  assert.equal(Object.hasOwn(card, 'photo_bytes'), false);
+  const editEmployee = (body, options) => api(`/employees/${other.employee_id}`, { method: 'PUT', body, ...options });
+  await editEmployee({ ...employeePayload('Unrelated'), profile_photo: photoData }, { cookie: viewer.cookie, status: 403 });
+  const edited = await editEmployee({ ...employeePayload('Unrelated'), profile_photo: photoData });
+  assert.ok(edited.data.photo_version);
+  await editEmployee(employeePayload('Unrelated'));
+  assert.equal((await api(`/employees/${other.employee_id}`)).data.photo_version, edited.data.photo_version);
+  await editEmployee({ ...employeePayload('Unrelated'), profile_photo: null });
+  await api(`/employees/${other.employee_id}/photo`, { status: 404 });
   const earningsPath = `/employees/${employee.employee_id}/recurring-earnings`;
   const earning = await api(earningsPath, { method: 'POST', body: {
     amount: '250.00', category: 'other_allowance', description: 'Synthetic allowance reference',

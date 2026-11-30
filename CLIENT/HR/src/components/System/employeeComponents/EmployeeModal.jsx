@@ -4,7 +4,9 @@ import { FiArrowLeft, FiArrowRight, FiCheckCircle, FiRefreshCw, FiSave, FiX } fr
 import StatusAlert from '../../Shared/StatusAlert'
 import Code128Barcode from './Code128Barcode'
 import GovernmentIds from './GovernmentIds'
+import EmployeeAvatar from './EmployeeAvatar'
 import { useFetch, useFetchPost, useFetchPut } from '../../../utils/useFetch'
+import { EMPLOYEE_PHOTO_TYPES, prepareEmployeePhoto } from '../../../utils/employeePhoto'
 
 const WEEKDAYS = [
   ['monday', 'Monday'], ['tuesday', 'Tuesday'], ['wednesday', 'Wednesday'], ['thursday', 'Thursday'],
@@ -55,6 +57,8 @@ const EmployeeModal = ({ employee, departmentConfigs = [], departments = [], gov
   const [preview, setPreview] = useState(null)
   const [savedEmployee, setSavedEmployee] = useState(null)
   const [savedMessage, setSavedMessage] = useState('')
+  const [photo, setPhoto] = useState(undefined)
+  const [photoPending, setPhotoPending] = useState(false)
   const [form, setForm] = useState(() => ({
     ...blank,
     ...(employee ? {
@@ -78,6 +82,23 @@ const EmployeeModal = ({ employee, departmentConfigs = [], departments = [], gov
   const fullName = [form.first_name, form.middle_name, form.last_name].filter(Boolean).join(' ')
   const originalHireDate = String(employee?.hire_date || getManilaDate()).slice(0, 10)
   const isHireDateChanged = isEdit && form.hire_date !== originalHireDate
+  const avatarEmployee = { ...employee, ...profile.data?.data, ...form }
+  const hasPhoto = photo === undefined ? Boolean(avatarEmployee.photo_version) : Boolean(photo)
+
+  const selectPhoto = async (event) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    setNotice(null)
+    setPhotoPending(true)
+    try {
+      setPhoto(await prepareEmployeePhoto(file))
+    } catch (error) {
+      setNotice({ type: 'error', message: error.message })
+    } finally {
+      setPhotoPending(false)
+    }
+  }
 
   const setValue = (field, value) => {
     setNotice(null)
@@ -142,9 +163,12 @@ const EmployeeModal = ({ employee, departmentConfigs = [], departments = [], gov
   })
 
   const saveMutation = useMutation({
-    mutationFn: () => isEdit
-      ? useFetchPut(`/employees/${employee.employee_id}`, form, { confirmationHandled: 'compact' })
-      : useFetchPost('/employees', form, { confirmationHandled: 'compact' }),
+    mutationFn: () => {
+      const payload = { ...form, profile_photo: photo }
+      return isEdit
+        ? useFetchPut(`/employees/${employee.employee_id}`, payload, { confirmationHandled: 'compact' })
+        : useFetchPost('/employees', payload, { confirmationHandled: 'compact' })
+    },
     onMutate: () => setNotice({ type: 'loading', message: isEdit ? 'Saving employee...' : 'Saving employee and creating the secure Attendance Barcode...' }),
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ['employees'] })
@@ -180,7 +204,7 @@ const EmployeeModal = ({ employee, departmentConfigs = [], departments = [], gov
   })
 
   const generateEmployeeCode = () => {
-    if (!validateDetails()) return
+    if (photoPending || !validateDetails()) return
     if (!selectedDepartmentConfig) {
       setNotice({ type: 'warning', message: 'This department does not have an Employee Code prefix. Configure it in Attendance Settings first.' })
       return
@@ -190,7 +214,7 @@ const EmployeeModal = ({ employee, departmentConfigs = [], departments = [], gov
 
   const saveEmployee = (event) => {
     event?.preventDefault?.()
-    if (step === 'saved' || showGovernmentIds) return
+    if (step === 'saved' || showGovernmentIds || photoPending) return
     if (!validateDetails()) return
     if (!isEdit && !preview?.employee_code) {
       setNotice({ type: 'warning', message: 'Generate the Employee Code before saving.' })
@@ -239,6 +263,19 @@ const EmployeeModal = ({ employee, departmentConfigs = [], departments = [], gov
             <>
               <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
                 <h3 className="mb-4 text-sm font-bold text-slate-900">Personal Details</h3>
+                <div className="mb-4 flex flex-wrap items-center gap-4 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <EmployeeAvatar employee={avatarEmployee} preview={photo} className="h-16 w-16 rounded-full text-xl" />
+                  <div className="min-w-0 flex-1 basis-48">
+                    <p className="text-sm font-bold text-slate-800">Profile Photo <span className="font-normal text-slate-500">(optional)</span></p>
+                    <label className="mt-1 inline-flex cursor-pointer rounded-lg bg-blue-100 px-3 py-2 text-xs font-bold text-blue-800 focus-within:ring-2 focus-within:ring-blue-600 has-[:disabled]:cursor-default has-[:disabled]:opacity-50">
+                      {hasPhoto ? 'Change Photo' : 'Choose Photo'}
+                      <input type="file" accept={EMPLOYEE_PHOTO_TYPES.join(',')} onChange={selectPhoto} disabled={photoPending || saveMutation.isPending} aria-label="Profile Photo" aria-describedby="employee-photo-help" className="sr-only" />
+                    </label>
+                    <p id="employee-photo-help" className="mt-1 text-xs text-slate-500">JPG, PNG, or WebP up to 12 MB.</p>
+                    {photoPending && <p role="status" className="mt-1 text-xs text-slate-600">Preparing photo…</p>}
+                  </div>
+                  {hasPhoto && <button type="button" disabled={photoPending || saveMutation.isPending} onClick={() => { setNotice(null); setPhoto(null) }} className="rounded-lg px-2 py-1 text-xs font-bold text-slate-700 hover:bg-slate-200 disabled:opacity-50">Remove Photo</button>}
+                </div>
                 <div className="grid gap-3 sm:grid-cols-3">
                   <label className="grid gap-1.5"><span className="text-xs font-semibold text-slate-600">First Name *</span><input autoFocus={!isEdit} className={inputClass} value={form.first_name} onChange={(e) => setValue('first_name', e.target.value)} placeholder="First name" /></label>
                   <label className="grid gap-1.5"><span className="text-xs font-semibold text-slate-600">Middle Name</span><input className={inputClass} value={form.middle_name} onChange={(e) => setValue('middle_name', e.target.value)} placeholder="Optional" /></label>
@@ -338,7 +375,10 @@ const EmployeeModal = ({ employee, departmentConfigs = [], departments = [], gov
             <section className="grid gap-5 lg:grid-cols-[.95fr_1.05fr] lg:items-center">
               <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5">
                 <p className="text-xs font-black uppercase tracking-[0.16em] text-slate-400">Employee Code Preview</p>
-                <h3 className="mt-2 text-xl font-black text-slate-950">{fullName}</h3>
+                <div className="mt-3 flex items-center gap-3">
+                  <EmployeeAvatar employee={avatarEmployee} preview={photo} className="h-12 w-12 rounded-full text-base" />
+                  <h3 className="text-xl font-black text-slate-950">{fullName}</h3>
+                </div>
                 <div className="mt-4 grid gap-3 text-sm">
                   <div className="flex items-center justify-between gap-4"><span className="font-semibold text-slate-500">Department</span><span className="font-black text-slate-900">{form.department}</span></div>
                   <div className="flex items-center justify-between gap-4"><span className="font-semibold text-slate-500">Position</span><span className="font-black text-slate-900">{form.position}</span></div>
@@ -381,9 +421,9 @@ const EmployeeModal = ({ employee, departmentConfigs = [], departments = [], gov
           {isEdit && showGovernmentIds ? (
             <button type="button" onClick={closeModal} className="h-11 rounded-xl border border-slate-300 px-5 text-sm font-bold text-slate-700">Done</button>
           ) : isEdit ? (
-            <><button type="button" onClick={closeModal} disabled={saveMutation.isPending} className="h-11 rounded-xl border border-slate-300 bg-white px-5 text-sm font-black text-slate-700">Cancel</button><button type="submit" disabled={saveMutation.isPending} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-black text-white disabled:opacity-60"><FiSave />{saveMutation.isPending ? 'Saving...' : 'Save Employee'}</button></>
+            <><button type="button" onClick={closeModal} disabled={saveMutation.isPending} className="h-11 rounded-xl border border-slate-300 bg-white px-5 text-sm font-black text-slate-700">Cancel</button><button type="submit" disabled={saveMutation.isPending || photoPending} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-black text-white disabled:opacity-60"><FiSave />{saveMutation.isPending ? 'Saving...' : 'Save Employee'}</button></>
           ) : step === 'details' ? (
-            <><button type="button" onClick={closeModal} disabled={previewMutation.isPending} className="h-11 rounded-xl border border-slate-300 bg-white px-5 text-sm font-black text-slate-700">Cancel</button><button type="button" onClick={generateEmployeeCode} disabled={previewMutation.isPending} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-black text-white disabled:opacity-60">{previewMutation.isPending ? 'Generating...' : 'Next: Generate Employee Code'}<FiArrowRight /></button></>
+            <><button type="button" onClick={closeModal} disabled={previewMutation.isPending} className="h-11 rounded-xl border border-slate-300 bg-white px-5 text-sm font-black text-slate-700">Cancel</button><button type="button" onClick={generateEmployeeCode} disabled={previewMutation.isPending || photoPending} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-black text-white disabled:opacity-60">{previewMutation.isPending ? 'Generating...' : 'Next: Generate Employee Code'}<FiArrowRight /></button></>
           ) : step === 'barcode' ? (
             <><button type="button" onClick={() => { setNotice(null); setStep('details') }} disabled={saveMutation.isPending} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 text-sm font-black text-slate-700"><FiArrowLeft />Back</button><button type="submit" disabled={saveMutation.isPending} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-black text-white disabled:opacity-60"><FiSave />{saveMutation.isPending ? 'Saving...' : 'Save Employee'}</button></>
           ) : <button type="button" onClick={closeModal} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-6 text-sm font-black text-white"><FiCheckCircle />Done</button>}
