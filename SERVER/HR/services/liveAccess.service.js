@@ -6,6 +6,12 @@ export async function ensureLiveAccess(db){
       await db.query(sql);
     }
   }
+  const [deductionColumns] = await db.query("SHOW COLUMNS FROM employee_payroll_settings LIKE 'attendance_deduction_rules_json'");
+  if (!deductionColumns.length) {
+    const migration = readFileSync(new URL('../migrations/20261130_payroll_attendance_deductions.sql', import.meta.url), 'utf8');
+    try { await db.query(migration); }
+    catch (error) { if (error.code !== 'ER_DUP_FIELDNAME') throw error; }
+  }
   const permissions=[['audit.view','View HR and payroll audit history'],['employee_salary.receipt.print','Print finalized payroll receipts'],['employee_salary.receipt.export','Export finalized payroll receipts']];
   await db.query('INSERT IGNORE INTO hr_permissions(permission_code,description) VALUES (?,?),(?,?),(?,?)',permissions.flat());
   await db.query(`INSERT IGNORE INTO hr_role_permissions(role_code,permission_code)

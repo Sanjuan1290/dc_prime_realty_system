@@ -6,6 +6,7 @@ export const earningKeys = [
 ];
 export const taxFrequencies = ['daily', 'weekly', 'semi_monthly', 'monthly', 'annual'];
 export const payrollRuleTypes = ['company', 'sss', 'philhealth', 'pagibig', 'bir'];
+export const ATTENDANCE_DEDUCTION_TYPES = ['late', 'undertime', 'absence'];
 const failure = message => Object.assign(new Error(message), { statusCode: 400, code: 'INVALID_PAYROLL_RULE' });
 export const toCents = (value, field = 'Amount') => {
   const match = /^(\d{1,12})(?:\.(\d{1,2}))?$/.exec(String(value ?? ''));
@@ -141,6 +142,20 @@ export const splitAttendanceDeductions = (total, minuteWeights) => {
     return amount;
   });
 };
+
+export function calculatePayrollAttendanceDeductions({ missedPay, basicPay, attendance, rules }) {
+  const minutes = ATTENDANCE_DEDUCTION_TYPES.map(type => Number(attendance[`${type}Minutes`] || 0));
+  const baseline = splitAttendanceDeductions(missedPay, minutes);
+  const deductions = ATTENDANCE_DEDUCTION_TYPES.map((type, index) => {
+    if (!minutes[index]) return 0;
+    const rule = rules?.[type];
+    if (!rule) return baseline[index];
+    const value = toCents(rule.value);
+    return rule.mode === 'fixed_amount' ? value : rate(baseline[index], value);
+  });
+  const total = add(deductions);
+  return total > basicPay ? splitAttendanceDeductions(basicPay, deductions) : deductions;
+}
 
 function contributions({ versions, month, firstHalf, monthlyBasic, sssBasis, pagibigBasis, blocked }) {
   const result = {};

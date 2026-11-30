@@ -30,12 +30,11 @@ const PayrollRateExplanation = ({ payroll }) => {
         {details.workHours > details.hourlyBasisHours ? <p className="mt-1 text-[11px] font-semibold text-blue-800">Attendance shift: {formatNumber(details.workHours)} hours/day (compressed schedule). The hourly pay divisor remains {formatNumber(details.hourlyBasisHours)} hours.</p> : null}
       </div>
       <div className="rounded-xl border border-blue-100 bg-white p-3">
-        <p className="text-xs font-black text-slate-700">Late / Absent Deduction</p>
-        <p className="mt-1 text-xs leading-5 text-slate-600">{formatNumber(details.missedMinutes)} minutes ÷ 60 × {money(details.hourly)}</p>
-        <p className="mt-2 text-sm font-black text-slate-950">= {money(details.recordedDeduction)}</p>
+        <p className="text-xs font-black text-slate-700">Attendance Deductions</p>
+        <p className="mt-1 text-xs leading-5 text-slate-600">Pay for {formatNumber(details.missedMinutes)} missed minutes at {money(details.hourly)} per hour is {money(details.deductionFromSavedRate)}.</p>
+        <p className="mt-2 text-sm font-black text-slate-950">Applied deduction {money(details.recordedDeduction)}</p>
       </div>
     </div>
-    {!details.matchesRecordedDeduction ? <p role="note" className="mt-3 text-xs font-semibold leading-5 text-amber-900">The saved deduction differs from this simple estimate ({money(details.deductionFromSavedRate)}). Refer to this payroll's approved deduction details.</p> : null}
   </section>
 }
 

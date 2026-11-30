@@ -75,7 +75,7 @@ export const updateEmployeePayrollSettings = async (req, res) => {
       entityId: '1',
       entityLabel: 'Employee Payroll Settings',
       title: 'Payroll Settings Changed',
-      description: 'Employee payroll premium rules, salary schedule, and first-hire proration policy were updated.',
+      description: 'Employee payroll settings were updated, including attendance deduction rules.',
       metadata: {
         before: result.before,
         after: result.after,

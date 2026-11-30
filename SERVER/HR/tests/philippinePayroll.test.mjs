@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { calculateAnnualTaxAdjustment, calculateCumulativeWithholding, calculatePhilippinePayroll, calculateWithholdingTax,
-  normalizeStatutoryRule, splitAttendanceDeductions } from '../services/payrollStatutoryCalculation.service.js';
+  calculatePayrollAttendanceDeductions, normalizeStatutoryRule, splitAttendanceDeductions } from '../services/payrollStatutoryCalculation.service.js';
+import { normalizePayrollSettingsSnapshot, payrollSettingsEqual, validatePayrollSettingsPayload } from '../services/payrollSettings.service.js';
 import { calculateAttendancePayrollRow, summarizeAttendancePayrollRows } from '../services/payrollAttendance.service.js';
 import { seal, unseal, validateIdentificationDocument } from '../services/governmentIdStorage.service.js';
 import { payrollReportCsv } from '../services/payrollReporting.service.js';
@@ -13,6 +14,20 @@ import { ruleFixtures } from './payrollUpgradeFixtures.mjs';
 const versions = Object.fromEntries(Object.entries(ruleFixtures).map(([type, config], i) => [type, { ...config, id: i + 1,
   approved_by: 1, rules: normalizeStatutoryRule(type, config.rules) }]));
 const earnings = [{ category: 'basic_pay', amount: 1_500_000 }];
+
+test('attendance rules support percentage and fixed amounts and limit total deductions to basic pay', () => {
+  const policies = { late: { mode: 'percentage', value: 25.5 }, absence: { mode: 'fixed_amount', value: 50.25 } };
+  const { attendance_deduction_rules: rules } = validatePayrollSettingsPayload({ attendance_deduction_rules: policies });
+  assert.deepEqual(normalizePayrollSettingsSnapshot({ attendance_deduction_rules_json: JSON.stringify(rules) }).attendance_deduction_rules, rules);
+  assert.equal(payrollSettingsEqual({}, { attendance_deduction_rules: rules }), false);
+  const input = { missedPay: 10000, basicPay: 750000, attendance: { lateMinutes: 10, undertimeMinutes: 10, absenceMinutes: 80 }, rules };
+  assert.deepEqual(calculatePayrollAttendanceDeductions(input), [255, 1000, 5025]);
+  assert.deepEqual(calculatePayrollAttendanceDeductions({ ...input, attendance: { lateMinutes: 100 } }), [2550, 0, 0]);
+  assert.deepEqual(calculatePayrollAttendanceDeductions({ ...input, rules: undefined, attendance: { absenceMinutes: 5400 }, missedPay: 761552 }), [0, 0, 750000]);
+  for (const deduction of [{ mode: 'percentage', value: 101 }, { mode: 'fixed_amount', value: 'letters' }, { mode: 'fixed_amount', value: '0.001' }]) {
+    assert.throws(() => validatePayrollSettingsPayload({ attendance_deduction_rules: { late: deduction } }), { code: 'INVALID_ATTENDANCE_DEDUCTION_RULE' });
+  }
+});
 const base = { versions, earnings, deductions: [], month: '2025-10', taxDate: '2025-11-07', firstHalf: false, monthlyBasic: 3_000_000,
   prior: { id: 1, monthlyBasis: { sss: 1_500_000, pagibig: 1_500_000 } } };
 

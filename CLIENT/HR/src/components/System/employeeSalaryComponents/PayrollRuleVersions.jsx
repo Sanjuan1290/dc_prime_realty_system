@@ -19,8 +19,15 @@ const labelClass = 'grid gap-1 text-xs font-bold text-slate-700'
 const field = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal'
 const button = 'rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-bold text-blue-800 disabled:opacity-50'
 const path = '/employee-payroll/rule-versions'
+const percentToBasisPoints = (value) => {
+  const percentage = String(value ?? '').trim()
+  if (!/^\d{1,3}(?:\.\d{1,2})?$/.test(percentage) || Number(percentage) > 100) {
+    throw new Error('Enter a percentage from 0 to 100 with up to two decimal places.')
+  }
+  return Math.round(Number(percentage) * 100)
+}
 const rows = (value, rateColumns = []) => String(value || '').trim().split(/\r?\n/).map(line =>
-  line.split(',').map((cell, index) => rateColumns.includes(index) ? Number(cell.trim()) : cell.trim()))
+  line.split(',').map((cell, index) => rateColumns.includes(index) ? percentToBasisPoints(cell) : cell.trim()))
 
 export default function PayrollRuleVersions() {
   const queryClient = useQueryClient()
@@ -51,7 +58,7 @@ export default function PayrollRuleVersions() {
     if (type === 'pagibig') return { maximum: values.maximum, brackets: rows(values.brackets, [1, 2]) }
     if (type === 'philhealth') return {
       minimum: values.minimum, maximum: values.maximum,
-      employee_rate_bps: Number(values.employee), employer_rate_bps: Number(values.employer),
+      employee_rate_bps: percentToBasisPoints(values.employee), employer_rate_bps: percentToBasisPoints(values.employer),
     }
     return { ...Object.fromEntries(Object.keys(frequencies).map(key => [key, rows(values[key], [2])])), other_benefits_ceiling: values.benefits_ceiling }
   }
@@ -140,18 +147,17 @@ export default function PayrollRuleVersions() {
         {type === 'philhealth' && <div className="grid gap-3 sm:grid-cols-2">
           {fieldInput('minimum', 'Monthly Basic Salary Floor (PHP)', { inputMode: 'decimal' })}
           {fieldInput('maximum', 'Monthly Basic Salary Ceiling (PHP)', { inputMode: 'decimal' })}
-          {fieldInput('employee', 'Employee Rate (basis points)', { inputMode: 'numeric' })}
-          {fieldInput('employer', 'Employer Rate (basis points)', { inputMode: 'numeric' })}
+          {fieldInput('employee', 'Employee Rate (%)', { inputMode: 'decimal' })}
+          {fieldInput('employer', 'Employer Rate (%)', { inputMode: 'decimal' })}
         </div>}
         {type === 'pagibig' && <>
           {fieldInput('maximum', 'Maximum Fund Salary (PHP)', { inputMode: 'decimal' })}
-          {brackets('brackets', 'Fund Salary Brackets', 'One row per bracket. Enter lower bound, employee rate in basis points, employer rate in basis points. Start the first row at 0.')}
+          {brackets('brackets', 'Fund Salary Brackets', 'One row per bracket. Enter lower bound (PHP), employee rate (%), employer rate (%). Start the first row at 0.')}
         </>}
         {type === 'bir' && Object.entries(frequencies).map(([key, label]) => <div key={key}>
-          {brackets(key, `${label} Tax Table`, 'One row per bracket. Enter lower bound, fixed tax, marginal rate in basis points. Start the first row at 0.')}
+          {brackets(key, `${label} Tax Table`, 'One row per bracket. Enter lower bound (PHP), fixed tax (PHP), marginal rate (%). Start the first row at 0.')}
         </div>)}
         {type === 'bir' && fieldInput('benefits_ceiling', 'Annual 13th Month and Other Benefits Ceiling (PHP)', { inputMode: 'decimal' })}
-        {['philhealth', 'pagibig', 'bir'].includes(type) && <p className="text-xs text-slate-600">One percent equals 100 basis points.</p>}
         <button type="button" className={button} disabled={!from || !reference.trim()} onClick={() => save(null)}>Save for Verification</button>
       </fieldset>
     </div>

@@ -53,3 +53,27 @@ test('proxy forwards application headers and identifies its own request without 
     for(const name of ['cf-connecting-ip','x-forwarded-for','sec-fetch-site'])assert.equal(sent.headers.get(name),null);
   }finally{globalThis.fetch=original}
 });
+
+test('HR Pages preserves the filename, replacement metadata and body for government ID uploads', async () => {
+  const { proxy } = await import('../../../CLIENT/shared/proxy.js');
+  const original = globalThis.fetch;
+  const bytes = new Uint8Array([255, 216, 255, 217]);
+  const headers = { 'Content-Type': 'image/jpeg', 'X-Document-Name': 'sample%20ID.jpg', 'X-Replaces-Document': '5', 'X-Replacement-Reason': 'New%20copy' };
+  try {
+    globalThis.fetch = async (url, options) => {
+      assert.equal(url.origin, 'https://hr.example');
+      assert.deepEqual(new Uint8Array(await new Response(options.body).arrayBuffer()), bytes);
+      assert.equal(options.headers.get('content-type'), headers['Content-Type']);
+      const isIdUpload = url.pathname.includes('/government-ids/');
+      for (const name of ['X-Document-Name', 'X-Replaces-Document', 'X-Replacement-Reason']) {
+        assert.equal(options.headers.get(name), isIdUpload ? headers[name] : null);
+      }
+      return new Response('{}', { status: 201 });
+    };
+    for (const route of ['/government-ids/types/drivers_license/documents', '/government-ids/10/documents', '/profile-photo']) {
+      const request = new Request('https://app.example/hr-api/api/v1/employees/1' + route, { method: 'POST', headers, body: bytes });
+      const result = await proxy({ request, env: { HR_API_ORIGIN: 'https://hr.example' } }, { originVar: 'HR_API_ORIGIN', prefix: '/hr-api', system: 'hr' });
+      assert.equal(result.status, 201);
+    }
+  } finally { globalThis.fetch = original; }
+});

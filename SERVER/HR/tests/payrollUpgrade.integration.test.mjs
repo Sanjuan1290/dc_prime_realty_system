@@ -17,7 +17,7 @@ import { readSignedFinanceCsv } from '../services/financeTransferCsv.js';
 const port = Number(process.env.HR_QA_MYSQL_PORT || 0);
 const suite = port === 33376 ? test : test.skip;
 
-async function verifyBrowser(cookie, png) {
+async function verifyBrowser(cookie, png, { draftOnly = false } = {}) {
   const executablePath = process.env.HR_QA_CHROME;
   if (!executablePath) return;
   const { chromium } = await import('../../../tools/qa/node_modules/playwright-core/index.mjs');
@@ -39,6 +39,22 @@ async function verifyBrowser(cookie, png) {
     await context.addCookies([{ name, value, url: base + '/api/v1' }]);
     const page = await context.newPage();
     page.setDefaultTimeout(10000);
+    const openSecondCutoff = async () => {
+      await page.goto(base + '/payroll');
+      await page.getByLabel('Month', { exact: true }).fill('2025-10');
+      await page.getByRole('combobox', { name: /Payroll Period/ }).selectOption('second_half');
+      await page.getByRole('button', { name: 'View Salary', exact: true }).click();
+    };
+    if (draftOnly) {
+      await openSecondCutoff();
+      await page.getByText('Payroll Adjustments', { exact: true }).click();
+      const amount = page.getByLabel('Amount (PHP)', { exact: true });
+      await amount.pressSequentially('fdse');
+      assert.equal(await amount.inputValue(), '');
+      await amount.pressSequentially('150.253');
+      assert.equal(await amount.inputValue(), '150.25');
+      return;
+    }
     await page.goto(base + '/employees');
     const cards = page.getByRole('list', { name: 'Employees', exact: true });
     await cards.getByRole('button', { name: 'Fixture Synthetic', exact: true }).locator('img[src^="blob:"]').waitFor();
@@ -46,6 +62,7 @@ async function verifyBrowser(cookie, png) {
     await page.getByRole('button', { name: 'Add Employee', exact: true }).click();
     const addEmployee = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Add Employee', exact: true }) });
     await addEmployee.getByLabel('First Name', { exact: false }).fill('Rowan Lee');
+    assert.equal(await addEmployee.getByLabel('Date Separated', { exact: true }).count(), 0);
     await addEmployee.getByLabel('Middle Name', { exact: true }).fill('Sample');
     await addEmployee.getByLabel('Last Name', { exact: false }).fill('Santos Cruz');
     await addEmployee.getByText('RS', { exact: true }).waitFor();
@@ -73,7 +90,13 @@ async function verifyBrowser(cookie, png) {
     await profile.locator('img[src^="blob:"]').waitFor();
     await profile.getByRole('button', { name: 'Employment Information', exact: true }).click();
     await profile.getByText('Attendance Barcode', { exact: true }).waitFor();
+    assert.equal(await profile.getByText('Date Separated', { exact: true }).count(), 0);
     await profile.getByRole('button', { name: 'Close Employee Profile' }).click();
+    await newCard.locator('..').getByRole('button', { name: 'Edit', exact: true }).click();
+    const editEmployee = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Edit Employee', exact: true }) });
+    await editEmployee.getByLabel('Address', { exact: true }).waitFor();
+    assert.equal(await editEmployee.getByLabel('Date Separated', { exact: true }).count(), 0);
+    await editEmployee.getByRole('button', { name: 'Cancel', exact: true }).click();
     await page.getByRole('button', { name: 'Fixture Synthetic', exact: true }).click();
     await page.getByRole('button', { name: 'Government IDs & Documents', exact: true }).click();
     await page.getByRole('heading', { name: 'SSS', exact: true }).waitFor();
@@ -96,9 +119,14 @@ async function verifyBrowser(cookie, png) {
     await preview('browser-synthetic.png').waitFor();
     assert.equal(await page.getByText('•••• 2345', { exact: true }).count(), 0);
     await page.goto(base + '/payroll');
-    await page.getByLabel('Month', { exact: true }).fill('2025-10');
-    await page.getByRole('combobox', { name: /Payroll Period/ }).selectOption('second_half');
-    await page.getByRole('button', { name: 'View Salary', exact: true }).click();
+    await page.getByRole('button', { name: 'Payroll Settings', exact: true }).click();
+    const method = page.getByLabel('Absence deduction method', { exact: true });
+    assert.equal(await method.inputValue(), 'percentage');
+    await method.selectOption('fixed_amount');
+    await page.getByLabel('Absence deduction value', { exact: true }).fill('25.50');
+    assert.equal(await page.getByRole('button', { name: 'Save Changes', exact: true }).isEnabled(), true);
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await openSecondCutoff();
     await page.getByRole('button', { name: 'Tax and Contributions', exact: true }).click();
     await page.getByText('SSS Monthly Salary Credit', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Acknowledgement Receipt', exact: true }).click();
@@ -402,4 +430,27 @@ suite('isolated MySQL lifecycle for private IDs, payroll approval, release, and 
   await api(draft(second) + '/recalculate', { method: 'POST', body: {} });
   assert.equal((await api(draft(second))).data.statutory_calculation.tax.date, '2025-11-08');
   assert.equal((await api(draft(second) + '/final-review')).data.can_finalize, true);
+  await verifyBrowser(hr.cookie, png, { draftOnly: true });
+
+  const settingsPath = '/employee-payroll/settings';
+  const existingSettings = (await api(settingsPath)).data;
+  const rules = { late: { mode: 'fixed_amount', value: 25.50 }, undertime: { mode: 'percentage', value: 50 }, absence: { mode: 'percentage', value: 100 } };
+  const setRules = (attendance_deduction_rules, status = 200) => api(settingsPath, { method: 'PUT', status,
+    body: { ...existingSettings, attendance_deduction_rules },
+  });
+  await setRules({ ...rules, late: { mode: 'percentage', value: 101 } }, 400);
+  await setRules(rules);
+  assert.deepEqual((await api(settingsPath)).data.attendance_deduction_rules, rules);
+  assert.equal((await api(draft(second) + '/final-review')).data.can_finalize, false);
+  const [secondCutoffPunch] = (await api(`/attendance?employeeId=${id}&dateFrom=2025-10-16&dateTo=2025-10-16`)).data;
+  await api(`/attendance/${secondCutoffPunch.employee_attendance_id}/correction`, { method: 'PUT',
+    body: { actual_time_in: '09:12:00', actual_time_out: '17:45:00', reason: 'Verify configured attendance deductions' },
+  });
+  await api(draft(second) + '/recalculate', { method: 'POST', body: {} });
+  const recalculated = (await api(draft(second))).data;
+  const attendanceLines = Object.fromEntries(recalculated.statutory_calculation.deductions.filter(line => line.attendance).map(line => [line.category, line.amount]));
+  assert.deepEqual(attendanceLines, { late: 2550, undertime: 2164, absence: 0 });
+  assert.equal(Number(recalculated.attendance_deduction), 47.14);
+  assert.equal((await api(draft(second) + '/final-review')).data.can_finalize, true);
+  assert.equal((await api(draft(first))).data.statutory_calculation.net, 1431255);
 });

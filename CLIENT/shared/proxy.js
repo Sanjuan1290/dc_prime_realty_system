@@ -38,6 +38,12 @@ export async function proxy({ request, env }, { originVar, prefix, system }) {
   for(const name of ['accept','content-type','authorization','origin','x-requested-with','if-match','range']){
     const value=request.headers.get(name);if(value)headers.set(name,value)
   }
+  if (system === 'hr' && request.method === 'POST' && /^\/api\/v1\/employees\/\d+\/government-ids\/(?:types\/[a-z_]+|\d+)\/documents\/?$/.test(path)) {
+    for (const name of ['x-document-name', 'x-replaces-document', 'x-replacement-reason']) {
+      const value = request.headers.get(name)
+      if (value) headers.set(name, value)
+    }
+  }
   headers.set('user-agent','dc-prime-pages-api/1.0')
   const cookies = filteredCookie(request.headers.get('cookie'), system)
   if (cookies) headers.set('cookie', cookies)

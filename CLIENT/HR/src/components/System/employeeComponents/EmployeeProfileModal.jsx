@@ -66,7 +66,7 @@ export default function EmployeeProfileModal({
         {tab === 'employment' && fields([
           ['Employee Code', data.employee_code], ['Attendance Barcode', data.barcode_code], ['Position', data.position], ['Department', data.department],
           ['Employment Type', data.employment_label || data.employment_type?.replaceAll('_', ' ')], ['Employment Status', data.employee_status],
-          ['Date Hired', data.hire_date], ['Date Separated', data.separated_on], ['Rest Days', dates], ['Payroll Frequency', 'Semi-monthly'],
+          ['Date Hired', data.hire_date], ['Rest Days', dates], ['Payroll Frequency', 'Semi-monthly'],
           ['Work Schedule', data.work_schedule ? `${data.work_schedule.start}–${data.work_schedule.end}` : null],
           ['Unpaid Break', data.work_schedule ? `${data.work_schedule.break_minutes} minutes from ${data.work_schedule.break_start}` : null],
         ])}

@@ -1,0 +1,1 @@
+ALTER TABLE employee_payroll_settings ADD COLUMN attendance_deduction_rules_json JSON NULL;

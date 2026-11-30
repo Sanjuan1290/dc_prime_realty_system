@@ -18,6 +18,8 @@ const numericFields = [
 
 const cleanInput = (value) => value === null || value === undefined ? '' : String(value)
 const payloadValue = (value) => String(value ?? '').trim() === '' ? null : Number(value)
+const attendanceDeductions = { late: 'Late', undertime: 'Undertime', absence: 'Absence' }
+const deductionKinds = Object.keys(attendanceDeductions)
 
 // Maps the simple On/Off controls to the existing approved payroll policies.
 const PayrollToggle = ({ id, title, description, checked, highlighted = false, onChange }) => (
@@ -68,6 +70,10 @@ const PayrollSettingsModal = ({ onClose, onSaved, initialSection = null }) => {
       second_half_payday: cleanInput(data.second_half_payday ?? 7),
       new_hire_proration_rule: data.new_hire_proration_rule || 'scheduled_workdays',
       attendance_bonus_rule: data.attendance_bonus_rule || 'perfect_attendance_per_period',
+      attendance_deduction_rules: Object.fromEntries(deductionKinds.map((type) => {
+        const rule = data.attendance_deduction_rules?.[type]
+        return [type, { mode: rule?.mode || 'percentage', value: cleanInput(rule?.value ?? 100) }]
+      })),
     })
   }, [settingsQuery.data])
 
@@ -80,6 +86,7 @@ const PayrollSettingsModal = ({ onClose, onSaved, initialSection = null }) => {
       second_half_payday: Number(form?.second_half_payday),
       new_hire_proration_rule: form?.new_hire_proration_rule || 'scheduled_workdays',
       attendance_bonus_rule: form?.attendance_bonus_rule || 'perfect_attendance_per_period',
+      attendance_deduction_rules: form.attendance_deduction_rules,
     }, { confirmationHandled: 'compact' }),
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ['employee-salary'] })
@@ -89,6 +96,11 @@ const PayrollSettingsModal = ({ onClose, onSaved, initialSection = null }) => {
   })
 
   const set = (key, value) => setForm((current) => ({ ...(current || {}), [key]: value }))
+  const setDeduction = (type, rule) => setForm(current => ({
+    ...current, attendance_deduction_rules: { ...current.attendance_deduction_rules, [type]: rule },
+  }))
+  const validDeductions = form && Object.values(form.attendance_deduction_rules).every(({ mode, value }) =>
+    /^\d{1,12}(?:\.\d{1,2})?$/.test(value) && (mode !== 'percentage' || Number(value) <= 100))
 
   const fieldClass = 'mt-2 h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100'
   const fieldCardClass = 'rounded-xl border border-slate-200 bg-white p-4'
@@ -161,6 +173,35 @@ const PayrollSettingsModal = ({ onClose, onSaved, initialSection = null }) => {
               </div>
             </section>
 
+            <section>
+              <h3 className="text-base font-bold text-slate-900">Attendance Deductions</h3>
+              <p className="mt-1 text-sm text-slate-600">Percentage uses the pay for missed time. A fixed amount applies once per pay period when that type of missed time is recorded.</p>
+              <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                {deductionKinds.map(type => {
+                  const { mode, value } = form.attendance_deduction_rules[type]
+                  const label = attendanceDeductions[type]
+                  return <fieldset key={type} className={fieldCardClass}>
+                    <legend className="px-1 text-sm font-bold text-slate-800">{label}</legend>
+                    <label className="block text-xs font-semibold text-slate-700">Method
+                      <select aria-label={`${label} deduction method`} className={fieldClass} value={mode} onChange={event => {
+                        const next = event.target.value
+                        setDeduction(type, { mode: next, value: next === 'percentage' ? '100' : '' })
+                      }}>
+                        <option value="percentage">Percentage</option>
+                        <option value="fixed_amount">Fixed amount (PHP)</option>
+                      </select>
+                    </label>
+                    <label className="mt-3 block text-xs font-semibold text-slate-700">{mode === 'percentage' ? 'Rate (%)' : 'Amount (PHP)'}
+                      <input aria-label={`${label} deduction value`} className={fieldClass} inputMode="decimal" maxLength={15} value={value} onChange={event => {
+                        if (/^\d{0,12}(?:\.\d{0,2})?$/.test(event.target.value)) setDeduction(type, { mode, value: event.target.value })
+                      }} />
+                    </label>
+                  </fieldset>
+                })}
+              </div>
+              {!validDeductions && <p className="mt-2 text-xs font-semibold text-red-700">Enter a rate from 0 to 100% or a non-negative PHP amount.</p>}
+            </section>
+
             <details className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
               <summary className="cursor-pointer font-bold text-slate-700">Settings history</summary>
               <div className="mt-2 space-y-1">
@@ -175,7 +216,7 @@ const PayrollSettingsModal = ({ onClose, onSaved, initialSection = null }) => {
 
         <footer className="flex flex-col-reverse gap-2 border-t border-slate-200 bg-slate-50 px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
           <button type="button" onClick={onClose} className="h-11 rounded-xl border border-slate-300 bg-white px-5 text-sm font-bold text-slate-700">Cancel</button>
-          <button type="button" onClick={() => saveMutation.mutate()} disabled={!form || saveMutation.isPending} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50"><FiSave />{saveMutation.isPending ? 'Saving...' : 'Save Changes'}</button>
+          <button type="button" onClick={() => saveMutation.mutate()} disabled={!validDeductions || saveMutation.isPending} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50"><FiSave />{saveMutation.isPending ? 'Saving...' : 'Save Changes'}</button>
         </footer>
       </div>
     </div>

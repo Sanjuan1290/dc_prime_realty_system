@@ -1,5 +1,6 @@
 import { writeAuditLog } from '../controllers/System/auditLogs.controller.js';
-import { calculatePhilippinePayroll, decimal, normalizeStatutoryRule, payrollRuleTypes, splitAttendanceDeductions, toCents } from './payrollStatutoryCalculation.service.js';
+import { ATTENDANCE_DEDUCTION_TYPES, calculatePayrollAttendanceDeductions, calculatePhilippinePayroll, decimal, normalizeStatutoryRule, payrollRuleTypes, toCents } from './payrollStatutoryCalculation.service.js';
+import { calculateAttendanceDeduction } from './payrollCalculation.service.js';
 import { getManilaDateTime } from '../controllers/System/Employees/attendanceLite.shared.js';
 import { installmentDeductions } from './payrollInstallment.service.js';
 
@@ -193,15 +194,18 @@ export async function calculateStatutoryDetail(connection, {
     ...recurringLines,
     ...lines.filter(row => !excludedDeduction(row.category)).map(row => ({ ...row, recurrence: 'one_time' })),
   ];
-  const attendanceTotal = cents(money.attendanceDeduction ?? money.attendance_deduction);
-  const [late, undertime, absence] = splitAttendanceDeductions(attendanceTotal, [
-    Number(attendance.lateMinutes || 0), Number(attendance.undertimeMinutes || 0), Number(attendance.absenceMinutes || 0),
-  ]);
+  const attendanceAmounts = calculatePayrollAttendanceDeductions({
+    attendance,
+    basicPay: cents(money.halfMonthBasic ?? money.half_month_basic),
+    missedPay: cents(calculateAttendanceDeduction({
+      tardinessAbsenceMinutes: attendance.tardinessAbsenceMinutes,
+      hourlyRate: money.hourlyRate ?? money.hourly_rate_snapshot,
+    })),
+    rules: payrollSettings.attendance_deduction_rules,
+  });
   const installment = await installmentDeductions(connection, { employeeId, payrollId, periodEnd, lock });
   const deductions = [
-    { category: 'late', amount: late, attendance: true },
-    { category: 'undertime', amount: undertime, attendance: true },
-    { category: 'absence', amount: absence, attendance: true },
+    ...ATTENDANCE_DEDUCTION_TYPES.map((category, index) => ({ category, amount: attendanceAmounts[index], attendance: true })),
     ...lines.filter(row => excludedDeduction(row.category)),
     ...installment.deductions,
   ];

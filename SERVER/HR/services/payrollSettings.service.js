@@ -1,3 +1,5 @@
+import { ATTENDANCE_DEDUCTION_TYPES } from './payrollStatutoryCalculation.service.js';
+
 const SETTINGS_ID = 1;
 export const SUPPORTED_MID_PERIOD_CHANGE_RULE = 'period_boundary_only';
 export const NEW_HIRE_PRORATION_RULES = Object.freeze(['disabled', 'scheduled_workdays']);
@@ -31,12 +33,34 @@ const nullablePercentage = (value, field) => {
   return number;
 };
 
+const attendanceDeductionRules = (rules = {}) => {
+  if (!rules || typeof rules !== 'object' || Array.isArray(rules)
+    || Object.keys(rules).some(type => !ATTENDANCE_DEDUCTION_TYPES.includes(type))) {
+    throw payrollError('Enter valid attendance deduction rules.', 'INVALID_ATTENDANCE_DEDUCTION_RULE');
+  }
+  return Object.fromEntries(ATTENDANCE_DEDUCTION_TYPES.map(type => {
+    if (!Object.hasOwn(rules, type)) return [type, { mode: 'percentage', value: 100 }];
+    const { mode, value } = rules[type] || {};
+    const validAmount = ['string', 'number'].includes(typeof value) && /^\d{1,12}(?:\.\d{1,2})?$/.test(String(value));
+    if (!validAmount || !['percentage', 'fixed_amount'].includes(mode) || (mode === 'percentage' && Number(value) > 100)) {
+      throw payrollError(`Enter a ${type} deduction from 0 to 100 percent or a non-negative PHP amount with up to two decimal places.`, 'INVALID_ATTENDANCE_DEDUCTION_RULE');
+    }
+    return [type, { mode, value: Number(value) }];
+  }));
+};
+
+const readAttendanceDeductionRules = row => {
+  const value = row.attendance_deduction_rules ?? row.attendance_deduction_rules_json;
+  return attendanceDeductionRules(typeof value === 'string' ? JSON.parse(value) : value ?? {});
+};
+
 export const normalizePayrollSettingsSnapshot = (row = {}) => ({
   settings_revision: Number(row.settings_revision || 1),
   first_half_payday: Number(row.first_half_payday ?? 22),
   second_half_payday: Number(row.second_half_payday ?? 7),
   new_hire_proration_rule: String(row.new_hire_proration_rule || 'scheduled_workdays'),
   attendance_bonus_rule: String(row.attendance_bonus_rule || 'perfect_attendance_per_period'),
+  attendance_deduction_rules: readAttendanceDeductionRules(row),
   regular_ot_multiplier: row.regular_ot_multiplier === null || row.regular_ot_multiplier === undefined ? null : Number(row.regular_ot_multiplier),
   rest_day_ot_multiplier: row.rest_day_ot_multiplier === null || row.rest_day_ot_multiplier === undefined ? null : Number(row.rest_day_ot_multiplier),
   regular_holiday_multiplier: row.regular_holiday_multiplier === null || row.regular_holiday_multiplier === undefined ? null : Number(row.regular_holiday_multiplier),
@@ -95,6 +119,7 @@ export const validatePayrollSettingsPayload = (body = {}) => {
   if (!ATTENDANCE_BONUS_RULES.includes(bonusRule)) throw payrollError('Select a supported Attendance Bonus rule.', 'INVALID_ATTENDANCE_BONUS_RULE');
   return {
     attendance_bonus_rule: bonusRule,
+    attendance_deduction_rules: Object.hasOwn(body, 'attendance_deduction_rules') ? attendanceDeductionRules(body.attendance_deduction_rules) : undefined,
     first_half_payday: validPayday(body.first_half_payday ?? 22, 'First-Half Payday', { firstHalf: true }),
     second_half_payday: validPayday(body.second_half_payday ?? 7, 'Second-Half Payday'),
     new_hire_proration_rule: hireRule,
@@ -126,6 +151,7 @@ export const updatePayrollSettings = async (connection, { body, updatedByUserId 
         second_half_payday = ?,
         new_hire_proration_rule = ?,
         attendance_bonus_rule = ?,
+        attendance_deduction_rules_json = ?,
         settings_revision = settings_revision + 1,
         updated_by_user_id = ?,
         updated_at = CURRENT_TIMESTAMP
@@ -143,16 +169,10 @@ export const updatePayrollSettings = async (connection, { body, updatedByUserId 
     next.second_half_payday,
     next.new_hire_proration_rule,
     next.attendance_bonus_rule,
+    JSON.stringify(next.attendance_deduction_rules ?? before.attendance_deduction_rules),
     Number(updatedByUserId || 0) || null,
     SETTINGS_ID,
   ]);
   const after = await getPayrollSettings(connection);
   return { before, after };
 };
-
-
-
-
-
-
-

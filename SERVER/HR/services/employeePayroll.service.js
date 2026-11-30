@@ -169,8 +169,6 @@ const upsertDraftPayroll = async (connection, payload) => {
     throw payrollError('This employee payroll is no longer Draft and cannot be recalculated.', 'EMPLOYEE_PAYROLL_NOT_DRAFT', 409);
   }
 
-  const legacyLateDeduction = roundMoney(payload.lateMinutes * payload.minuteRate);
-  const legacyAbsenceDeduction = roundMoney(payload.absenceMinutes * payload.minuteRate);
   const grossPay = roundMoney(
     payload.halfMonthBasic
       + payload.overtimePay
@@ -230,13 +228,15 @@ const upsertDraftPayroll = async (connection, payload) => {
     payload.regularHolidayMinutes * 60,
     payload.specialHolidayMinutes * 60,
     payload.lateMinutes * 60,
-    legacyLateDeduction,
+    payload.attendanceAmounts.late,
     payload.absenceDays,
-    legacyAbsenceDeduction,
+    payload.attendanceAmounts.absence,
     payload.overtimeMinutes * 60,
     payload.nightDifferentialMinutes * 60,
     grossPay,
     payload.netFundRelease,
+    payload.undertimeMinutes * 60,
+    payload.attendanceAmounts.undertime,
   ];
 
   if (existing) {
@@ -252,7 +252,7 @@ const upsertDraftPayroll = async (connection, payload) => {
         payroll_settings_snapshot_json = ?, calculation_version = ?, calculation_warnings_json = ?, attendance_breakdown_json = ?,
         scheduled_regular_seconds = ?, regular_attended_seconds = ?, paid_time_off_seconds = ?, regular_holiday_seconds = ?, special_holiday_seconds = ?,
         late_seconds = ?, late_deduction = ?, absent_days = ?, absence_deduction = ?, overtime_seconds = ?,
-        night_differential_seconds = ?, gross_pay = ?, net_pay = ?, undertime_seconds = 0, undertime_deduction = 0,
+        night_differential_seconds = ?, gross_pay = ?, net_pay = ?, undertime_seconds = ?, undertime_deduction = ?,
         cash_advance_deduction = 0, other_adjustments = 0, attendance_bonus_eligible = ?,
         attendance_bonus_note = ?, payroll_status = 'draft'
       WHERE employee_payroll_id = ?
@@ -289,7 +289,7 @@ const upsertDraftPayroll = async (connection, payload) => {
       ?, ?, ?, ?, ?,
       ?, ?, ?, ?, ?,
       ?, ?, ?,
-      0, 0, 0, 0,
+      ?, ?, 0, 0,
       ?, ?, 'draft'
     )
   `, [payload.periodId, payload.employeeId, ...commonValues, payload.attendanceBonusEligible ? 1 : 0, payload.attendanceBonusNote]);
@@ -412,6 +412,8 @@ export const calculateAndStoreDraftPayroll = async (connection, {
     periodStart: normalizedPeriod.periodStart, periodEnd: normalizedPeriod.periodEnd, taxDate, hireDate, separationDate,
     monthlyBasic: compensation.monthly_basic_salary, money, attendance: attendance.summary, payrollSettings, assessment,
   });
+  const attendanceLines = statutory.deductions.filter(line => line.attendance);
+  const attendanceAmounts = Object.fromEntries(attendanceLines.map(line => [line.category, Number(decimal(line.amount))]));
   const warnings = warningList({
     period: normalizedPeriod,
     expectedAttendanceEnd: separationDate && separationDate < normalizedPeriod.periodEnd ? separationDate : normalizedPeriod.periodEnd,
@@ -442,7 +444,8 @@ export const calculateAndStoreDraftPayroll = async (connection, {
     regularWorkingMinutes: Number(attendance.schedule.regularWorkingMinutes || 0),
     attendanceCalculatedThrough: attendanceThrough,
     ...attendance.summary,
-    attendanceDeduction: money.attendanceDeduction,
+    attendanceDeduction: Number(decimal(attendanceLines.reduce((total, line) => total + line.amount, 0))),
+    attendanceAmounts,
     overtimePay: money.overtimePay,
     restDayOvertimePay: money.restDayOvertimePay,
     regularHolidayPay: money.regularHolidayPay,
