@@ -113,7 +113,7 @@ export const CommissionReceiptPrint = ({ seller = {}, receipt = {} }) => {
 
   return (
     <section
-      className="print-page mx-auto min-h-[297mm] w-[210mm] bg-white px-[30mm] py-[18mm] text-[#4b5563] shadow-lg print:shadow-none"
+      className="commission-receipt-page print-page mx-auto min-h-[297mm] w-[210mm] bg-white px-[30mm] py-[18mm] text-[#4b5563] shadow-lg print:shadow-none"
       style={{ fontFamily: 'Arial, Helvetica, sans-serif' }}
     >
       <div className="mx-auto w-full text-[12px] leading-[1.25]">

@@ -25,6 +25,7 @@ const BulkEditListings = () => {
     onSaved={async (result) => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['lot-listings', projectSlug] }),
+        queryClient.invalidateQueries({ queryKey: ['lot-listing-profile', projectSlug] }),
         queryClient.invalidateQueries({ queryKey: ['lot-dashboard', projectSlug] }),
         queryClient.invalidateQueries({ queryKey: ['listing-bulk-history', projectSlug] }),
       ])

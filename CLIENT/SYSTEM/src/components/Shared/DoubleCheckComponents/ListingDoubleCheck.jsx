@@ -29,6 +29,7 @@ const ListingDoubleCheck = ({ request, onConfirm, onCancel }) => {
     { label: 'Project', value: pick(data, 'projectName', 'project_name') || request.meta?.projectName, wide: true },
     { label: 'Unit', value: pick(data, 'unitCode', 'unit_id', 'unitNumber') || request.meta?.unit },
     { label: 'Lot Type', value: pick(data, 'lotType', 'lot_type'), formatter: titleCase },
+    ...(Object.hasOwn(data, 'classification') ? [{ label: 'Classification', value: data.classification }] : []),
     { label: 'Lot Area (SQM)', value: pick(data, 'lotAreaSqm', 'areaSqm', 'lot_project_listing_area_sqm') },
     { label: 'Old Unit IDs', value: pick(data, 'oldUnitIds', 'old_unit_ids') },
     { label: 'Status', value: pick(data, 'status', 'listing_status'), formatter: statusLabel },

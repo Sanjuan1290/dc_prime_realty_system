@@ -111,6 +111,7 @@ const SNAPSHOT_LABELS = Object.freeze({
   listingIds: 'Units',
   unitCode: 'Unit Code',
   lotType: 'Lot Type',
+  classification: 'Classification',
   lotAreaSqm: 'Lot Area (sqm)',
   installmentPricePerSqm: 'Installment Price / sqm',
   cashPricePerSqm: 'Cash Price / sqm',

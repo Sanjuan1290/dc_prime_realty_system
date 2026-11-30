@@ -1,3 +1,5 @@
+import { normalizeListingClassification } from '../_shared/listingClassification.js';
+
 // Shared server-side workbook contract. Never trust editable spreadsheet IDs/statuses.
 export const BULK_STATUS_OPTIONS = Object.freeze([
   ['available', 'Available Only'], ['all', 'All Statuses'], ['hold', 'Hold'],
@@ -5,18 +7,18 @@ export const BULK_STATUS_OPTIONS = Object.freeze([
   ['pending_for_cancellation', 'Pending Cancellation'], ['cancelled', 'Cancelled'],
 ]);
 export const BULK_FIELDS = Object.freeze([
-  'unitCode', 'oldUnitIds', 'cadastralLots', 'lotType', 'lotAreaSqm',
+  'unitCode', 'oldUnitIds', 'cadastralLots', 'lotType', 'classification', 'lotAreaSqm',
   'installmentPricePerSqm', 'cashPricePerSqm', 'reservationFee',
   'legalMiscRate', 'annualInterestRate',
 ]);
 // Contracted units keep their signed financial terms, but their identity may
 // need administrative correction after cadastral changes or a re-survey.
 export const PROTECTED_IDENTITY_FIELDS = Object.freeze([
-  'unitCode', 'oldUnitIds', 'cadastralLots', 'lotType',
+  'unitCode', 'oldUnitIds', 'cadastralLots', 'lotType', 'classification',
 ]);
 export const BULK_FIELD_LABELS = Object.freeze({
   unitCode: 'Unit ID', oldUnitIds: 'Old Unit IDs', cadastralLots: 'Cadastral Lot Numbers',
-  lotType: 'Lot Type', lotAreaSqm: 'Lot Area (SQM)',
+  lotType: 'Lot Type', classification: 'Classification', lotAreaSqm: 'Lot Area (SQM)',
   installmentPricePerSqm: 'Installment Price / SQM', cashPricePerSqm: 'Cash Price / SQM',
   reservationFee: 'Reservation Fee', legalMiscRate: 'Legal / Misc Rate',
   annualInterestRate: 'Annual Interest Rate',
@@ -39,6 +41,7 @@ export const normalizedListing = (listing) => ({
   oldUnitIds: normalizeCodes(listing.lot_project_listing_old_unit_ids ?? listing.oldUnitIds).join(', '),
   cadastralLots: normalizeCodes(listing.cadastral_lots ?? listing.cadastralLots).sort().join(', '),
   lotType: String(listing.lot_project_listing_unit_type ?? listing.lotType ?? '').trim(),
+  classification: listing.lot_project_listing_classification ?? listing.classification ?? '',
   lotAreaSqm: Number(listing.lot_project_listing_area_sqm ?? listing.lotAreaSqm ?? 0),
   installmentPricePerSqm: Number(listing.lot_project_listing_installment_price_per_sqm ?? listing.installmentPricePerSqm ?? listing.lot_project_listing_price_per_sqm ?? 0),
   cashPricePerSqm: Number(listing.lot_project_listing_cash_price_per_sqm ?? listing.cashPricePerSqm ?? listing.lot_project_listing_price_per_sqm ?? 0),
@@ -50,6 +53,10 @@ export const normalizeBulkInput = (raw, original = {}) => {
   const normalized = {};
   for (const field of BULK_FIELDS) {
     const value = raw?.[field];
+    if (field === 'classification') {
+      normalized.classification = normalizeListingClassification(value === undefined ? original.classification : value);
+      continue;
+    }
     if (value === undefined) throw new Error(`${BULK_FIELD_LABELS[field] || field} is missing from the workbook. Download a new editable template.`);
     if (value == null && !['oldUnitIds', 'cadastralLots'].includes(field)) throw new Error(`${BULK_FIELD_LABELS[field] || field} is blank. Enter a value or restore the original.`);
     normalized[field] = NUMERIC_FIELDS.includes(field) ? Number(value) : String(value ?? '').trim();
@@ -68,7 +75,10 @@ export const listingChanges = (before, after) => Object.fromEntries(
 // Compare what the user actually edited against the workbook's Original Values.
 // Unedited rows are not stale conflicts and must not overwrite newer database data.
 export const prepareBulkListingRow = (before, workbookOriginal, workbookValues) => {
-  const original = normalizeBulkInput(workbookOriginal, {});
+  if ((workbookOriginal.classification === undefined) !== (workbookValues.classification === undefined)) {
+    throw new Error('Classification is missing from the workbook. Download a new editable template.');
+  }
+  const original = normalizeBulkInput(workbookOriginal, { classification: before.classification });
   const edited = normalizeBulkInput(workbookValues, original);
   const intendedEdits = Object.keys(listingChanges(original, edited)).length > 0;
   return {

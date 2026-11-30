@@ -6,6 +6,10 @@ These files are historical schema/data migrations for existing D&C Prime Realty 
 
 Apply unapplied migrations in filename/date order. Always back up the database first and read each migration header before running it.
 
+## Lot listing classification (2026-11-30)
+
+Apply `20261130_lot_listing_classification.sql` before deploying lot classification. It adds a nullable classification column for manual listings, Excel imports, bulk edits, and Offer to Buy printouts. Existing lots start with a blank classification.
+
 ## Full Payment settlements (2026-11-18)
 
 Apply `20261118_full_payment_settlements.sql` before deploying the Full Payment changes. The migration adds one nullable JSON column to payments and can be rerun safely. It does not change existing receipts or their allocations.

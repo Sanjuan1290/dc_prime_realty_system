@@ -260,6 +260,7 @@ export const mapListingRow = (row = {}) => {
     unitCode: row.lot_project_listing_unit_id,
     oldUnitIds: row.lot_project_listing_old_unit_ids || '-',
     lotType: lotTypeLabel(row.lot_project_listing_unit_type),
+    classification: row.lot_project_listing_classification ?? '',
     cadastralLots: row.cadastral_lots
       ? String(row.cadastral_lots).split(',').map((item) => item.trim()).filter(Boolean)
       : [],
@@ -754,6 +755,7 @@ export const mapProfileListing = (row = {}, project = {}, documents = []) => {
     cadastral_lot_no: row.cadastral_lots || '-',
     old_unit_ids: row.lot_project_listing_old_unit_ids || '-',
     lot_type: normalizeLotType(row.lot_project_listing_unit_type),
+    classification: row.lot_project_listing_classification ?? '',
     listing_status: listingStatus,
     heldForName: row.hold_client_name || '',
     holdNote: row.hold_note || '',

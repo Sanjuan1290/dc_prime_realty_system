@@ -5,8 +5,9 @@ import StatusAlert from '../../../Shared/StatusAlert'
 import EditListingDocumentsModal from '../EditListingDocumentsModal/EditListingDocumentsModal'
 import { calculateContractPricing } from '../../../../utils/listingPricing.js'
 import { resolveDocumentRequirement, resolveDocumentResponsibleParty } from '../../../../utils/documentRequirement.js'
+import { LISTING_CLASSIFICATIONS } from '../../../../utils/listingClassification.js'
 
-const Field = ({ label, value, onChange, placeholder, type = 'text', helper, required = false }) => (
+const Field = ({ label, value, onChange, placeholder, type = 'text', helper, maxLength, required = false }) => (
   <label className="flex flex-col gap-1.5">
     <span className="text-sm font-black text-slate-700">
       {label} {required ? <span className="text-red-500">*</span> : null}
@@ -17,6 +18,7 @@ const Field = ({ label, value, onChange, placeholder, type = 'text', helper, req
       value={value}
       onChange={(event) => onChange(event.target.value)}
       placeholder={placeholder}
+      maxLength={maxLength}
       className="h-11 rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-blue-400 focus:ring-4 focus:ring-blue-50"
     />
 
@@ -73,6 +75,7 @@ const AddListingModal = ({ project = {}, projectDefaultDocuments = [], libraryDo
     unitNumber: '',
     oldUnitIds: '',
     lotType: 'inner',
+    classification: '',
     reservationFee: '50000',
     installmentPricePerSqm: '0',
     cashPricePerSqm: '0',
@@ -82,6 +85,7 @@ const AddListingModal = ({ project = {}, projectDefaultDocuments = [], libraryDo
     status: 'available',
   })
 
+  const [customClassification, setCustomClassification] = useState('')
   const [documentRequirements, setDocumentRequirements] = useState(() => projectDefaultDocuments.map(normalizeDocument))
   const [showEditDocumentsModal, setShowEditDocumentsModal] = useState(false)
   const [alert, setAlert] = useState(null)
@@ -159,8 +163,15 @@ const AddListingModal = ({ project = {}, projectDefaultDocuments = [], libraryDo
       return
     }
 
+    const classification = form.classification === 'Other' ? customClassification.trim() : form.classification
+    if (form.classification === 'Other' && (!classification || classification.toLowerCase() === 'other')) {
+      setAlert({ type: 'error', message: 'Enter the custom classification name for Other.' })
+      return
+    }
+
     const payload = {
       ...form,
+      classification,
       pricePerSqm: Number(form.installmentPricePerSqm || 0),
       projectId: selectedProject.id,
       projectName: selectedProject.name,
@@ -252,6 +263,23 @@ const AddListingModal = ({ project = {}, projectDefaultDocuments = [], libraryDo
               <option value="corner">Corner</option>
               <option value="end">End</option>
             </SelectField>
+
+            {form.classification === 'Other' ? (
+              <div className="flex flex-col gap-1.5">
+                <Field label="Custom Classification" value={customClassification} onChange={(value) => {
+                  setCustomClassification(value)
+                  if (alert?.type === 'error') setAlert(null)
+                }} placeholder="Enter classification" maxLength={100} required />
+                <button type="button" onClick={() => updateField('classification', '')} className="self-start text-xs font-bold text-blue-700 hover:underline">
+                  Back to classification options
+                </button>
+              </div>
+            ) : (
+              <SelectField label="Classification" value={form.classification} onChange={(value) => updateField('classification', value)}>
+                <option value="">Select classification</option>
+                {LISTING_CLASSIFICATIONS.map((value) => <option key={value} value={value}>{value}</option>)}
+              </SelectField>
+            )}
 
             <Field label="Reservation Fee" type="number" value={form.reservationFee} onChange={(value) => updateField('reservationFee', value)} placeholder="50000" />
             <Field label="Price / SQM — Installment" type="number" value={form.installmentPricePerSqm} onChange={(value) => updateField('installmentPricePerSqm', value)} placeholder="0" helper="Used when the reservation mode is Installment." required />

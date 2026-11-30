@@ -10,6 +10,7 @@ const XLSX=require('xlsx-js-style');
 const source=readFileSync(new URL('../../../CLIENT/SYSTEM/src/utils/listingBulkExcel.js',import.meta.url),'utf8')
   .replace("import * as XLSX from 'xlsx-js-style'",`import XLSX from '${pathToFileURL(require.resolve('xlsx-js-style')).href}'`);
 const {createListingWorkbook,parseBulkWorkbook,FIELD_HEADERS,NEW_FIELD_HEADERS,FIELDS,INVENTORY_RATE_BASELINE_HEADER}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+const legacyFields = FIELDS.filter(field => field !== 'classification');
 const listing={id:1,unitCode:'LA-0403',oldUnitIds:'LA-0100',cadastralLots:['1306'],lotType:'Inner',lotAreaSqm:300,installmentPricePerSqm:2200,cashPricePerSqm:1900,reservationFee:50000,legalMiscRate:10,annualInterestRate:0,soaAnnualInterestRate:11.5,soaInterestRateSource:'custom',rawStatus:'sold',status:'Sold / Active'};
 const workbook=(item=listing)=>createListingWorkbook({listings:[item],project:{id:7,name:'QA'},editable:true});
 const headers=book=>XLSX.utils.sheet_to_json(book.Sheets.Listings,{header:1})[0];
@@ -25,7 +26,7 @@ test('editable XLSX shows one effective Annual Interest Rate column and a paired
   assert.equal(columns.includes('New Listing Default Annual Interest Rate (%)'),false);
   assert.equal(columns.includes('Interest Rate Source'),false);
   assert.equal(book.Workbook.Sheets[1].Hidden,1);
-  assert.equal(book.Custprops.ListingBulkTemplateVersion,3);
+  assert.equal(book.Custprops.ListingBulkTemplateVersion,4);
   const baseline=XLSX.utils.sheet_to_json(book.Sheets['Original Values'],{defval:null})[0];
   assert.equal(baseline['Annual Interest Rate (%)'],11.5);
   assert.equal(baseline[INVENTORY_RATE_BASELINE_HEADER],0);
@@ -64,15 +65,15 @@ test('editing a current/reference value or protected buyer interest rate is reje
   assert.match(protectedErrors.join(' '),/Annual Interest Rate cannot be changed/);
 });
 
-test('deleting some or all current New columns cannot silently turn a v3 template into a legacy template',async()=>{
+test('deleting some or all current New columns cannot silently turn a v4 template into a legacy template',async()=>{
   for(const removeAll of [false,true]){
     const book=workbook(),rows=XLSX.utils.sheet_to_json(book.Sheets.Listings,{defval:null});
-    const removed=removeAll?Object.values(NEW_FIELD_HEADERS):['New Unit ID'];for(const row of rows)for(const header of removed)delete row[header];
+    const removed=removeAll?Object.values(NEW_FIELD_HEADERS):['New Classification'];for(const row of rows)for(const header of removed)delete row[header];
     book.Sheets.Listings=XLSX.utils.json_to_sheet(rows);await assert.rejects(parse(book),/missing New value columns/);
   }
 });
 
-test('v3 templates still require every New column when Excel strips custom workbook properties',async()=>{
+test('v4 templates still require every New column when Excel strips custom workbook properties',async()=>{
   const book=workbook();delete book.Custprops;
   const rows=XLSX.utils.sheet_to_json(book.Sheets.Listings,{defval:null});
   for(const row of rows)for(const header of Object.values(NEW_FIELD_HEADERS))delete row[header];
@@ -84,10 +85,10 @@ test('older v2 editable workbooks still parse with their legacy listing-default 
   const oldHeaders={...FIELD_HEADERS,annualInterestRate:'Listing Default Annual Interest Rate (%)'};
   const oldNewHeaders={...NEW_FIELD_HEADERS,annualInterestRate:'New Listing Default Annual Interest Rate (%)'};
   const original={'Listing ID':1,'Project ID':7,'Status':'Sold / Active','Contract Protection':'Protected'};
-  for(const field of FIELDS){original[oldHeaders[field]]=field==='cadastralLots'?'1306':listing[field]}
+  for(const field of legacyFields){original[oldHeaders[field]]=field==='cadastralLots'?'1306':listing[field]}
   original['Annual Interest Rate (%)']=11.5;original['Interest Rate Source']='Buyer SOA';
   const current={...original};
-  for(const field of FIELDS)current[oldNewHeaders[field]]='';
+  for(const field of legacyFields)current[oldNewHeaders[field]]='';
   current['New Unit ID']='LA-0403A';
   const book=XLSX.utils.book_new();XLSX.utils.book_append_sheet(book,XLSX.utils.json_to_sheet([current]),'Listings');XLSX.utils.book_append_sheet(book,XLSX.utils.json_to_sheet([original]),'Original Values');book.Custprops={ListingBulkTemplateVersion:2};
   const [parsed]=await parse(book);assert.equal(parsed.values.unitCode,'LA-0403A');assert.equal(parsed.original.annualInterestRate,0);assert.equal(parsed.values.annualInterestRate,0);
@@ -95,9 +96,44 @@ test('older v2 editable workbooks still parse with their legacy listing-default 
 
 test('legacy direct-edit workbooks remain readable',async()=>{
   const row={'Listing ID':1,'Project ID':7,'Status':'Sold / Active','Contract Protection':'Protected'};
-  for(const field of FIELDS)row[field==='cadastralLots'?'Cadastral Lots (comma-separated)':FIELD_HEADERS[field]]=field==='cadastralLots'?'1306':listing[field];
+  for(const field of legacyFields)row[field==='cadastralLots'?'Cadastral Lots (comma-separated)':FIELD_HEADERS[field]]=field==='cadastralLots'?'1306':listing[field];
   const book=XLSX.utils.book_new();XLSX.utils.book_append_sheet(book,XLSX.utils.json_to_sheet([{...row,'Unit ID':'LA-0403A'}]),'Listings');XLSX.utils.book_append_sheet(book,XLSX.utils.json_to_sheet([row]),'Original Values');
   const [parsed]=await parse(book);assert.equal(parsed.values.unitCode,'LA-0403A');assert.equal(parsed.original.annualInterestRate,0);assert.equal(parsed.values.cadastralLots,'1306');
+});
+
+test('Classification round-trips with standard and custom edits, clearing, and stale detection', async () => {
+  const current = { ...listing, classification: 'Residential' };
+  const before = normalizedListing(current);
+  for (const [input, expected] of [['general purpose', 'General Purpose'], ['Mixed Use', 'Mixed Use'], ['-', ''], ['', 'Residential']]) {
+    const book = workbook(current);
+    set(book, 'New Classification', input);
+    const [parsed] = await parse(book);
+    assert.equal(parsed.original.classification, 'Residential');
+    const change = prepareBulkListingRow(before, parsed.original, parsed.values);
+    assert.equal(change.after.classification, expected);
+    assert.equal(change.intendedEdits, input !== '');
+    assert.equal(prepareBulkListingRow({ ...before, classification: 'Commercial' }, parsed.original, parsed.values).stale, input !== '');
+  }
+});
+
+test('a v3 workbook preserves a classification assigned after it was downloaded', async () => {
+  const book = workbook();
+  book.Custprops.ListingBulkTemplateVersion = 3;
+  set(book, 'New Unit ID', 'LA-0403A');
+  for (const name of ['Listings', 'Original Values']) {
+    const records = XLSX.utils.sheet_to_json(book.Sheets[name], { defval: null });
+    for (const row of records) {
+      delete row.Classification;
+      delete row['New Classification'];
+    }
+    book.Sheets[name] = XLSX.utils.json_to_sheet(records);
+  }
+  const [parsed] = await parse(book);
+  const before = normalizedListing({ ...listing, classification: 'Commercial' });
+  const change = prepareBulkListingRow(before, parsed.original, parsed.values);
+  assert.equal(change.stale, false);
+  assert.equal(change.after.classification, 'Commercial');
+  assert.equal(change.after.unitCode, 'LA-0403A');
 });
 
 test('listing mapper keeps the inventory default separate from a buyer-specific 11.5% or explicit 0% SOA rate',()=>{

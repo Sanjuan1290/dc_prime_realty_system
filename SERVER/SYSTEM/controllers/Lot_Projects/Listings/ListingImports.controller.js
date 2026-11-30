@@ -9,6 +9,7 @@ import {
   toNullable,
 } from '../_shared/lotProject.shared.js'
 import { calculateContractPricing } from '../_shared/listingPricing.js'
+import { normalizeListingClassification } from '../_shared/listingClassification.js'
 import { createListingStorageCode } from '../../../services/storageCodes.service.js'
 import { writeAuditLog } from '../../System/auditLogs.controller.js'
 import { replaceListingDocumentRequirements } from './Listings.controller.js'
@@ -75,6 +76,12 @@ const normalizeImportRow = (rawRow = {}, index, project, cadastralMap) => {
   const legalMiscRate = cleanNumber(rawRow.legalMiscRate ?? rawRow['Legal / Misc Rate (%)'])
   const annualInterestRate = cleanNumber(rawRow.annualInterestRate ?? rawRow['Annual Interest Rate (%)'])
   const oldUnitIds = clean(rawRow.oldUnitIds ?? rawRow['Old Unit IDs'])
+  let classification = null
+  try {
+    classification = normalizeListingClassification(rawRow.classification ?? rawRow.Classification) || null
+  } catch (error) {
+    errors.push(error.message)
+  }
 
   if (!projectCode) errors.push('This project does not have a location/project code. Set the project code before importing listings.')
   if (!unitNumber) errors.push('Unit ID is required.')
@@ -100,6 +107,7 @@ const normalizeImportRow = (rawRow = {}, index, project, cadastralMap) => {
       oldUnitIds,
       cadastralLots,
       lotType: normalizeLotType(lotTypeInput),
+      classification,
       reservationFee,
       installmentPricePerSqm,
       cashPricePerSqm,
@@ -201,6 +209,7 @@ const insertImportedListing = async (connection, project, batchId, row, defaultD
     `INSERT INTO lot_project_listings (
       lot_project_id,
       lot_project_listing_unit_type,
+      lot_project_listing_classification,
       lot_project_listing_unit_id,
       lot_project_listing_old_unit_ids,
       lot_project_listing_area_sqm,
@@ -216,10 +225,11 @@ const insertImportedListing = async (connection, project, batchId, row, defaultD
       lot_project_listing_status,
       lot_project_listing_sold_substatus,
       created_from_import_batch_id
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', NULL, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', NULL, ?)`,
     [
       project.lot_project_id,
       value.lotType,
+      value.classification,
       value.unitCode,
       toNullable(value.oldUnitIds),
       value.lotAreaSqm,
@@ -344,6 +354,7 @@ export const importLotProjectListings = async (req, res) => {
         listingId: inserted.listingId,
         unitCode: row.normalized.unitCode,
         lotType: row.normalized.lotType,
+        classification: row.normalized.classification,
         lotAreaSqm: row.normalized.lotAreaSqm,
         installmentPricePerSqm: row.normalized.installmentPricePerSqm,
         cashPricePerSqm: row.normalized.cashPricePerSqm,

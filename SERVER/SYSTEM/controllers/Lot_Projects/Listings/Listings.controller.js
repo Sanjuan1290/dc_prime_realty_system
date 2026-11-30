@@ -74,6 +74,7 @@ import {
 import { writeAuditLog } from '../../System/auditLogs.controller.js';
 import { LISTING_STATUS_ACTIONS, validateListingStatusTransition } from './listingStatusTransitions.js';
 import { calculateContractPricing } from '../_shared/listingPricing.js';
+import { normalizeListingClassification } from '../_shared/listingClassification.js';
 import {
   hasBuyerFormSchema,
   resetBuyerFormsForAvailable,
@@ -2682,6 +2683,7 @@ export const createLotProjectListing = async (req, res) => {
 
     const unitNumber = String(req.body.unitNumber || '').trim();
     const unitCode = String(req.body.unitCode || `${project.lot_project_location_code}-${unitNumber}`).trim().toUpperCase();
+    const classification = normalizeListingClassification(req.body.classification) || null;
     const legacyPricePerSqm = Number(req.body.pricePerSqm || 0);
     const installmentPricePerSqm = Number(
       req.body.installmentPricePerSqm ??
@@ -2740,6 +2742,7 @@ export const createLotProjectListing = async (req, res) => {
     const insertColumns = [
       'lot_project_id',
       'lot_project_listing_unit_type',
+      'lot_project_listing_classification',
       'lot_project_listing_unit_id',
       'lot_project_listing_old_unit_ids',
       'lot_project_listing_area_sqm',
@@ -2758,6 +2761,7 @@ export const createLotProjectListing = async (req, res) => {
     const insertValues = [
       project.lot_project_id,
       normalizeLotType(req.body.lotType || req.body.unitType),
+      classification,
       unitCode,
       toNullable(req.body.oldUnitIds),
       lotAreaSqm,
@@ -2868,6 +2872,7 @@ export const createLotProjectListing = async (req, res) => {
           storageCode,
           oldUnitIds: toNullable(req.body.oldUnitIds),
           lotType: normalizeLotType(req.body.lotType || req.body.unitType),
+          classification,
           lotAreaSqm,
           installmentPricePerSqm,
           cashPricePerSqm,
@@ -2907,6 +2912,7 @@ export const createLotProjectListing = async (req, res) => {
         status: listingStatus.status,
         soldSubstatus: listingStatus.soldSubstatus,
         lotType: normalizeLotType(req.body.lotType || req.body.unitType),
+        classification,
         lotAreaSqm,
         oldUnitIds: toNullable(req.body.oldUnitIds),
         ...listingReviewFinancialsAfterEdit({ installmentPricePerSqm, cashPricePerSqm, installmentPricing, legalMiscRate, reservationFee, annualInterestRate }),

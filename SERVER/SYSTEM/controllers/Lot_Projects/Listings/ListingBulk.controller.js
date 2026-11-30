@@ -220,7 +220,17 @@ export const applyBulkListingEdit = async (req, res) => {
     if (!plan.changed.length) { await connection.rollback(); return res.status(400).json({ message: 'No listing values were changed.' }); }
     // One protected approval covers the exact mixed batch; inventory remains
     // unchanged until the required Operations Head approval is consumed.
-    const payload={rows:plan.changed.map(item=>({listingId:Number(item.listing.lot_project_listing_id),before:item.before,after:item.after,changes:item.changes,contractProtected:item.contractProtected})).sort((a,b)=>a.listingId-b.listingId),reason};
+    const rows = plan.changed.map((item) => {
+      const before = { ...item.before };
+      const after = { ...item.after };
+      // Preserve exact approvals submitted before the classification column was added.
+      if (!item.changes.classification) {
+        delete before.classification;
+        delete after.classification;
+      }
+      return { listingId: Number(item.listing.lot_project_listing_id), before, after, changes: item.changes, contractProtected: item.contractProtected };
+    }).sort((a, b) => a.listingId - b.listingId);
+    const payload = { rows, reason };
     const suppliedKey=String(req.body?.submissionKey||'');
     if(suppliedKey&&!/^[a-zA-Z0-9_-]{8,64}$/.test(suppliedKey))throw fail('Invalid bulk submission reference.');
     const submissionKey=suppliedKey||createHash('sha256').update(JSON.stringify(payload)).digest('hex');
@@ -247,14 +257,20 @@ export const applyBulkListingEdit = async (req, res) => {
       if (after.unitCode !== before.unitCode) {
         await syncListingDocumentCloudinaryUnitFolder(connection, id, before.unitCode, after.unitCode, completedCloudinaryMoves);
       }
-      if (item.contractProtected) {
+      if (changes.classification && Object.keys(changes).length === 1) {
+        await connection.query(
+          `UPDATE lot_project_listings SET lot_project_listing_classification = ?
+           WHERE lot_project_listing_id = ? AND lot_project_id = ?`,
+          [after.classification || null, id, project.lot_project_id]
+        );
+      } else if (item.contractProtected) {
         // Identity-only: never update area, prices, LMF, interest, reservation
         // fee, or stored TCP on a unit with a signed/cancelled contract.
         await connection.query(
           `UPDATE lot_project_listings SET lot_project_listing_unit_id = ?,
-           lot_project_listing_old_unit_ids = ?, lot_project_listing_unit_type = ?
+           lot_project_listing_old_unit_ids = ?, lot_project_listing_unit_type = ?, lot_project_listing_classification = ?
            WHERE lot_project_listing_id = ? AND lot_project_id = ?`,
-          [after.unitCode, after.oldUnitIds || null, after.lotType, id, project.lot_project_id]
+          [after.unitCode, after.oldUnitIds || null, after.lotType, after.classification || null, id, project.lot_project_id]
         );
         if (after.unitCode !== before.unitCode && Number(listing.current_account_id || 0) > 0) {
           const [accounts] = await connection.query(
@@ -279,13 +295,13 @@ export const applyBulkListingEdit = async (req, res) => {
         const price = calculateContractPricing({ lotAreaSqm: after.lotAreaSqm, pricePerSqm: after.installmentPricePerSqm, legalMiscRate: after.legalMiscRate });
         await connection.query(
           `UPDATE lot_project_listings SET lot_project_listing_unit_id = ?, lot_project_listing_old_unit_ids = ?,
-            lot_project_listing_unit_type = ?, lot_project_listing_area_sqm = ?,
+            lot_project_listing_unit_type = ?, lot_project_listing_classification = ?, lot_project_listing_area_sqm = ?,
             lot_project_listing_price_per_sqm = ?, lot_project_listing_installment_price_per_sqm = ?,
             lot_project_listing_cash_price_per_sqm = ?, lot_project_listing_net_selling_price = ?,
             lot_project_listing_lmf_rate = ?, lot_project_listing_lmf_amount = ?, lot_project_listing_tcp = ?,
             lot_project_listing_reservation_fee = ?, annual_interest_rate = ?
            WHERE lot_project_listing_id = ? AND lot_project_id = ?`,
-          [after.unitCode, after.oldUnitIds || null, after.lotType, after.lotAreaSqm, after.installmentPricePerSqm,
+          [after.unitCode, after.oldUnitIds || null, after.lotType, after.classification || null, after.lotAreaSqm, after.installmentPricePerSqm,
             after.installmentPricePerSqm, after.cashPricePerSqm, price.netSellingPrice, after.legalMiscRate,
             price.lmfAmount, price.tcp, after.reservationFee, after.annualInterestRate, id, project.lot_project_id]
         );

@@ -4,6 +4,7 @@ import { FiDownload, FiFileText, FiUpload, FiX } from 'react-icons/fi'
 import StatusAlert from '../../../Shared/StatusAlert'
 import { useFetchPost } from '../../../../utils/useFetch'
 import { classifyListingWorkbook } from '../../../../utils/listingWorkbookType'
+import { LISTING_CLASSIFICATIONS } from '../../../../utils/listingClassification.js'
 
 const HEADERS = [
   'Cadastral Lot No.',
@@ -16,6 +17,7 @@ const HEADERS = [
   'Lot Area SQM *',
   'Legal / Misc Rate (%)',
   'Annual Interest Rate (%)',
+  'Classification',
 ]
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024
@@ -66,6 +68,7 @@ const normalizeSheetRow = (row = {}, index = 0) => ({
   lotAreaSqm: firstDefined(row['Lot Area SQM *'], row['Lot Area SQM']),
   legalMiscRate: row['Legal / Misc Rate (%)'],
   annualInterestRate: row['Annual Interest Rate (%)'],
+  classification: row.Classification,
 })
 
 const ListingImportModal = ({ project = {}, projectSlug, onClose, onImported, onOpenBulkEdit }) => {
@@ -94,6 +97,7 @@ const ListingImportModal = ({ project = {}, projectSlug, onClose, onImported, on
     listingSheet['!cols'] = [
       { wch: 20 }, { wch: 16 }, { wch: 24 }, { wch: 14 }, { wch: 18 },
       { wch: 24 }, { wch: 20 }, { wch: 16 }, { wch: 22 }, { wch: 24 },
+      { wch: 25 },
     ]
     listingSheet['!freeze'] = { xSplit: 0, ySplit: 1 }
     listingSheet['!autofilter'] = { ref: `A1:${XLSX.utils.encode_col(HEADERS.length - 1)}1` }
@@ -127,6 +131,7 @@ const ListingImportModal = ({ project = {}, projectSlug, onClose, onImported, on
       ['Cadastral Lot', 'Optional. Leave blank when the listing has no cadastral lot. If provided, use one cadastral lot number from the Project Reference sheet; only lots belonging to this project are accepted.'],
       ['Unit ID', `Required. Enter only the unit number after ${projectCode || 'PROJECT'}-. Do not type the project prefix. Leading zeroes are preserved (example: 0101).`],
       ['Lot Type', 'Required. Inner, Corner, or End'],
+      ['Classification', `Optional. Enter ${LISTING_CLASSIFICATIONS.filter(value => value !== 'Other').join(', ')}, or a custom classification name.`],
       ['Rates', 'Enter percentage values only. Example: 10 means 10%.'],
     ]
     const instructionSheet = XLSX.utils.aoa_to_sheet(instructions)
@@ -276,7 +281,7 @@ const ListingImportModal = ({ project = {}, projectSlug, onClose, onImported, on
               <div className="mt-5 overflow-hidden rounded-2xl border border-slate-200">
                 <div className="max-h-[360px] overflow-auto">
                   <table className="min-w-[1250px] w-full text-sm">
-                    <thead className="sticky top-0 bg-slate-100"><tr>{['Row','Cadastral','Final Unit ID','Old IDs','Lot Type','Reservation Fee','Installment / SQM','Cash / SQM','Area','LMF %','Interest %','Validation'].map((head) => <th key={head} className="px-3 py-3 text-left text-xs font-black uppercase text-slate-600">{head}</th>)}</tr></thead>
+                    <thead className="sticky top-0 bg-slate-100"><tr>{['Row','Cadastral','Final Unit ID','Old IDs','Lot Type','Classification','Reservation Fee','Installment / SQM','Cash / SQM','Area','LMF %','Interest %','Validation'].map((head) => <th key={head} className="px-3 py-3 text-left text-xs font-black uppercase text-slate-600">{head}</th>)}</tr></thead>
                     <tbody className="divide-y divide-slate-100">
                       {(validation.rows || []).map((row) => <tr key={`${row.excelRowNumber}-${row.unitCode}`} className={row.errors?.length ? 'bg-red-50/50' : ''}>
                         <td className="px-3 py-3 font-bold">{row.excelRowNumber}</td>
@@ -284,6 +289,7 @@ const ListingImportModal = ({ project = {}, projectSlug, onClose, onImported, on
                         <td className="px-3 py-3 font-black">{row.unitCode || '-'}</td>
                         <td className="px-3 py-3">{row.oldUnitIds || '-'}</td>
                         <td className="px-3 py-3">{row.lotType || '-'}</td>
+                        <td className="px-3 py-3">{row.classification || '-'}</td>
                         <td className="px-3 py-3">{row.reservationFee}</td>
                         <td className="px-3 py-3">{row.installmentPricePerSqm}</td>
                         <td className="px-3 py-3">{row.cashPricePerSqm}</td>

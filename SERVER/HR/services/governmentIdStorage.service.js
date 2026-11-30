@@ -41,13 +41,18 @@ const range = (path, parent) => {
   return delta === '' || (!isAbsolute(delta) && delta !== '..' && !delta.startsWith(`..${sep}`));
 };
 
+const throwStorageError = error => {
+  if (['EACCES', 'EPERM', 'EROFS', 'ENOTDIR', 'EEXIST'].includes(error.code)) throw unavailable();
+  throw error;
+};
+
 async function storagePath(key) {
   const root = process.env.HR_ID_PRIVATE_STORAGE_DIR;
   if (!root || !isAbsolute(root) || !/^[a-f0-9-]{36}$/.test(key)) throw unavailable();
   const sourceRoot = fileURLToPath(new URL('../../../', import.meta.url));
   if (range(root, sourceRoot)) throw unavailable();
-  await mkdir(root, { recursive: true, mode: 0o700 });
-  const resolved = await realpath(root);
+  await mkdir(root, { recursive: true, mode: 0o700 }).catch(throwStorageError);
+  const resolved = await realpath(root).catch(throwStorageError);
   if (range(resolved, sourceRoot)) throw unavailable();
   return join(resolved, key);
 }
@@ -57,14 +62,14 @@ export async function storeDocument(bytes) {
   const dataKey = randomBytes(32);
   const wrappedKey = seal(dataKey, `key:${storageKey}`);
   const path = await storagePath(storageKey);
-  const file = await open(path, 'wx', 0o600);
+  const file = await open(path, 'wx', 0o600).catch(throwStorageError);
   try {
     await file.writeFile(seal(bytes, `document:${storageKey}`, dataKey));
     await file.sync();
   } catch (error) {
     await file.close();
     await unlink(path).catch(() => {});
-    throw error;
+    throwStorageError(error);
   }
   await file.close();
   return { storageKey, wrappedKey };

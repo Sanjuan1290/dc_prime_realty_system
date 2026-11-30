@@ -4,7 +4,7 @@ import { PERMISSIONS } from '../../config/permissions.js';
 import { requirePermission } from '../../middleware/auth.middleware.js';
 import {
   deleteGovernmentIdDocument, deliverGovernmentIdDocument, listGovernmentIds, revealGovernmentId,
-  reviewGovernmentId, saveGovernmentId, saveGovernmentIdDocument,
+  reviewGovernmentId, saveGovernmentId, saveGovernmentIdDocument, saveGovernmentIdDocumentByType,
 } from '../../services/governmentIds.service.js';
 import { documentTypes, governmentIdError, uploadLimit, validateIdentificationDocument } from '../../services/governmentIdStorage.service.js';
 
@@ -57,6 +57,17 @@ const decode = value => {
     throw governmentIdError(400, 'HR_ID_INVALID_FILE_METADATA', 'The file name or replacement reason is invalid.');
   }
 };
+const readUpload = async (req, _res, next) => {
+  try {
+    const mimeType = req.get('content-type').split(';')[0].trim().toLowerCase();
+    const filename = await validateIdentificationDocument(req.body, mimeType, decode(req.get('X-Document-Name')));
+    req.governmentIdUpload = { bytes: req.body, mimeType, filename };
+    next();
+  } catch (error) {
+    next(error);
+  }
+};
+const uploadMiddleware = [requirePermission(PERMISSIONS.GOVERNMENT_IDS_MANAGE), rawUpload, readUpload];
 
 router.use(requirePermission(PERMISSIONS.EMPLOYEES_VIEW), requirePermission(PERMISSIONS.GOVERNMENT_IDS_VIEW));
 router.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
@@ -64,22 +75,23 @@ router.get('/', route((connection, _req, _res, employeeId) => listGovernmentIds(
 router.put('/types/:type', requirePermission(PERMISSIONS.GOVERNMENT_IDS_MANAGE), route(
   (connection, req, _res, employeeId) => saveGovernmentId(connection, req, employeeId, req.params.type, req.body), { write: true }
 ));
+router.post('/types/:type/documents', ...uploadMiddleware, route(
+  (connection, req, _res, employeeId, cleanup) => saveGovernmentIdDocumentByType(
+    connection, req, employeeId, req.params.type, req.governmentIdUpload, cleanup
+  ), { write: true, status: 201 }
+));
 router.get('/:recordId/number', requirePermission(PERMISSIONS.GOVERNMENT_IDS_REVEAL), route(
   (connection, req, _res, employeeId) => revealGovernmentId(connection, req, employeeId, integerId(req.params.recordId))
 ));
 router.patch('/:recordId/review', requirePermission(PERMISSIONS.GOVERNMENT_IDS_REVIEW), route(
   (connection, req, _res, employeeId) => reviewGovernmentId(connection, req, employeeId, integerId(req.params.recordId), req.body), { write: true }
 ));
-router.post('/:recordId/documents', requirePermission(PERMISSIONS.GOVERNMENT_IDS_MANAGE), rawUpload, route(
-  async (connection, req, _res, employeeId, cleanup) => {
-    const mimeType = req.get('content-type').split(';')[0].trim().toLowerCase();
-    const filename = await validateIdentificationDocument(req.body, mimeType, decode(req.get('X-Document-Name')));
-    return saveGovernmentIdDocument(connection, req, employeeId, integerId(req.params.recordId), {
-      bytes: req.body, mimeType, filename,
+router.post('/:recordId/documents', ...uploadMiddleware, route(
+  (connection, req, _res, employeeId, cleanup) => saveGovernmentIdDocument(connection, req, employeeId, integerId(req.params.recordId), {
+      ...req.governmentIdUpload,
       replacesId: req.get('X-Replaces-Document') ? integerId(req.get('X-Replaces-Document')) : null,
       reason: decode(req.get('X-Replacement-Reason')),
-    }, cleanup);
-  }, { write: true, status: 201 }
+    }, cleanup), { write: true, status: 201 }
 ));
 router.get('/:recordId/documents/:documentId', route(async (connection, req, res, employeeId) => {
   const download = req.query.download === '1';

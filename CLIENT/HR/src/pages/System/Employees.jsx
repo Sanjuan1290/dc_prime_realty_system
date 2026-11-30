@@ -36,7 +36,6 @@ const Employees = () => {
   const governmentIdAccess = {
     view: hasPermission(currentUserData?.user, PERMISSIONS.GOVERNMENT_IDS_VIEW),
     manage: HR_FEATURE_FLAGS.writesEnabled && hasPermission(currentUserData?.user, PERMISSIONS.GOVERNMENT_IDS_MANAGE),
-    reveal: hasPermission(currentUserData?.user, PERMISSIONS.GOVERNMENT_IDS_REVEAL),
     review: HR_FEATURE_FLAGS.writesEnabled && hasPermission(currentUserData?.user, PERMISSIONS.GOVERNMENT_IDS_REVIEW),
   }
   const queryClient = useQueryClient()

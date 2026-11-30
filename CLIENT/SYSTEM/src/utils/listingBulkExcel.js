@@ -11,7 +11,7 @@ export const LISTING_EXPORT_STATUS_OPTIONS = [
 // is the listing default; for contracted listings it is the current buyer SOA rate.
 export const FIELD_HEADERS = {
   unitCode: 'Unit ID', oldUnitIds: 'Old Unit IDs', cadastralLots: 'Cadastral Lots',
-  lotType: 'Lot Type', lotAreaSqm: 'Lot Area SQM',
+  lotType: 'Lot Type', classification: 'Classification', lotAreaSqm: 'Lot Area SQM',
   installmentPricePerSqm: 'Installment Price / SQM', cashPricePerSqm: 'Cash Price / SQM',
   reservationFee: 'Reservation Fee', legalMiscRate: 'Legal / Misc Rate (%)',
   annualInterestRate: 'Annual Interest Rate (%)',
@@ -30,7 +30,7 @@ const LEGACY_NEW_FIELD_HEADERS = {
 }
 const IDENTITY_HEADERS = ['Listing ID', 'Project ID', 'Status', 'Contract Protection']
 export const INVENTORY_RATE_BASELINE_HEADER = 'Inventory Annual Interest Rate Baseline (%)'
-export const PROTECTED_IDENTITY_FIELDS = ['unitCode', 'oldUnitIds', 'cadastralLots', 'lotType']
+export const PROTECTED_IDENTITY_FIELDS = ['unitCode', 'oldUnitIds', 'cadastralLots', 'lotType', 'classification']
 export const isProtectedListingRow = (item) => !['available', 'hold'].includes(String(item.rawStatus || '').toLowerCase())
 
 const formatValue = (field, value) => field === 'cadastralLots'
@@ -49,8 +49,8 @@ const newFieldHeader = (row, field, templateVersion) => {
   if (has(row, LEGACY_NEW_FIELD_HEADERS[field])) return LEGACY_NEW_FIELD_HEADERS[field]
   return NEW_FIELD_HEADERS[field]
 }
-const validHeaders = (row) => IDENTITY_HEADERS.every(name => has(row, name))
-  && FIELDS.every(field => has(row, fieldHeader(row, field)))
+const validHeaders = (row, fields) => IDENTITY_HEADERS.every(name => has(row, name))
+  && fields.every(field => has(row, fieldHeader(row, field)))
 const referenceValue = value => String(value ?? '').trim()
 
 export const createListingWorkbook = ({ listings, project, editable }) => {
@@ -128,7 +128,7 @@ export const createListingWorkbook = ({ listings, project, editable }) => {
     XLSX.utils.book_append_sheet(wb, baselineSheet, 'Original Values')
     wb.Workbook = wb.Workbook || { Sheets: [] }
     wb.Workbook.Sheets = [{ Hidden: 0 }, { Hidden: 1 }]
-    wb.Custprops = { ListingBulkTemplateVersion: 3 }
+    wb.Custprops = { ListingBulkTemplateVersion: 4 }
   }
 
   if (editable) {
@@ -140,10 +140,11 @@ export const createListingWorkbook = ({ listings, project, editable }) => {
       ['Unit ID is matched by permanent Listing ID. Previous Unit ID is automatically appended to Old Unit IDs.'],
       ['Old Unit IDs and Cadastral Lots are comma-separated. Cadastral lot numbers must exist in the selected project.'],
       ['To clear Cadastral Lots, enter - in New Cadastral Lots. Previous Unit IDs cannot be removed from history.'],
+      ['Enter a standard or custom classification in New Classification. Enter - to clear it.'],
       ['Annual Interest Rate (%) shows the effective rate: the buyer SOA rate for a contracted unit, otherwise the listing default rate.'],
       ['New Annual Interest Rate (%) changes only the listing default for Available/Hold inventory. It never changes an existing buyer SOA rate.'],
       ['Available/Hold: regular listing and price updates are allowed.'],
-      ['Sold/Active, Fully Paid, Pending Cancellation and Cancelled: Unit ID, Old Unit IDs, Cadastral Lots and Lot Type may be corrected with Operations Head approval.'],
+      ['Sold/Active, Fully Paid, Pending Cancellation and Cancelled: Unit ID, Old Unit IDs, Cadastral Lots, Lot Type and Classification may be corrected with Operations Head approval.'],
       ['Do not change grey cells for contracted units: prices, reservation fee, LMF, interest rate and lot area must stay unchanged. The server checks these fields even if you type in them.'],
       ['Changes to a protected unit need Operations Head approval before ANY rows in the batch are saved.'],
       ['If validation finds a contract-field change, the ENTIRE batch is rejected. Restore the original value and validate again.'],
@@ -175,27 +176,32 @@ export const parseBulkWorkbook = async (file, projectId) => {
   if (originalsById.size !== originalRows.length) throw new Error('Original Values contains duplicate Listing IDs. Download a fresh template.')
 
   const templateVersion = Number(workbook.Custprops?.ListingBulkTemplateVersion || 0)
-  const currentNewColumnCount = Object.values(NEW_FIELD_HEADERS).filter(header => has(records[0], header)).length
+  const includesClassification = templateVersion >= 4
+    || has(records[0], FIELD_HEADERS.classification)
+    || has(records[0], NEW_FIELD_HEADERS.classification)
+    || has(originalRows[0], FIELD_HEADERS.classification)
+  const fields = includesClassification ? FIELDS : FIELDS.filter(field => field !== 'classification')
+  const currentNewColumnCount = fields.filter(field => has(records[0], NEW_FIELD_HEADERS[field])).length
   const legacyNewColumnCount = templateVersion < 3
-    ? FIELDS.filter(field => has(records[0], newFieldHeader(records[0], field, templateVersion))).length
+    ? fields.filter(field => has(records[0], newFieldHeader(records[0], field, templateVersion))).length
     : 0
   const newColumnCount = templateVersion >= 3 ? currentNewColumnCount : Math.max(currentNewColumnCount, legacyNewColumnCount)
   const isCurrentTemplate = templateVersion >= 3
     || has(originalRows[0] || {}, INVENTORY_RATE_BASELINE_HEADER)
     || (has(records[0], NEW_FIELD_HEADERS.annualInterestRate) && !has(records[0], LEGACY_NEW_FIELD_HEADERS.annualInterestRate))
-  if ((templateVersion >= 2 || isCurrentTemplate || newColumnCount > 0) && newColumnCount !== FIELDS.length) {
+  if ((templateVersion >= 2 || isCurrentTemplate || newColumnCount > 0) && newColumnCount !== fields.length) {
     throw new Error('Workbook is missing New value columns. Download a fresh Editable Listings Template.')
   }
-  const pairedColumns = newColumnCount === FIELDS.length
+  const pairedColumns = newColumnCount === fields.length
   const ids = new Set()
 
   return records.map((row, index) => {
-    if (!validHeaders(row)) throw new Error(`Excel row ${index + 2}: This file is missing required listing columns. Download a new Editable Listings Template from Export Listings and copy your permitted edits into it.`)
+    if (!validHeaders(row, fields)) throw new Error(`Excel row ${index + 2}: This file is missing required listing columns. Download a new Editable Listings Template from Export Listings and copy your permitted edits into it.`)
     const listingId = Number(row['Listing ID'])
     if (!Number.isSafeInteger(listingId) || listingId <= 0 || ids.has(listingId)) throw new Error(`Excel row ${index + 2}: Duplicate or invalid Listing ID.`)
     if (Number(row['Project ID']) !== Number(projectId)) throw new Error(`Excel row ${index + 2}: This listing belongs to another project.`)
     const originalRow = originalsById.get(listingId)
-    if (!originalRow || !validHeaders(originalRow) || Number(originalRow['Project ID']) !== Number(projectId) || row.Status !== originalRow.Status) {
+    if (!originalRow || !validHeaders(originalRow, fields) || Number(originalRow['Project ID']) !== Number(projectId) || row.Status !== originalRow.Status) {
       throw new Error(`Excel row ${index + 2}: Original listing identity or status was altered.`)
     }
     if (isCurrentTemplate && !has(originalRow, INVENTORY_RATE_BASELINE_HEADER)) {
@@ -206,7 +212,7 @@ export const parseBulkWorkbook = async (file, projectId) => {
       throw new Error(`Excel row ${index + 2}: A current/reference value was changed. Restore it and enter the adjustment in its New column.`)
     }
 
-    const original = Object.fromEntries(FIELDS.map(field => {
+    const original = Object.fromEntries(fields.map(field => {
       const header = isCurrentTemplate && field === 'annualInterestRate'
         ? INVENTORY_RATE_BASELINE_HEADER
         : fieldHeader(originalRow, field)
@@ -218,11 +224,12 @@ export const parseBulkWorkbook = async (file, projectId) => {
       excelRowNumber: index + 2,
       expectedStatus: originalRow.Status,
       original,
-      values: Object.fromEntries(FIELDS.map(field => {
+      values: Object.fromEntries(fields.map(field => {
         const valueHeader = pairedColumns
           ? newFieldHeader(row, field, templateVersion)
           : fieldHeader(row, field)
         const value = row[valueHeader]
+        if (pairedColumns && field === 'classification' && referenceValue(value) === '-') return [field, '']
         return [field, pairedColumns && referenceValue(value) === '' ? original[field] : value]
       })),
     }

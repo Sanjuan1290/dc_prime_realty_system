@@ -62,11 +62,16 @@ async function findDocument(connection, recordId, documentId, lock = false) {
   return document;
 }
 
-export async function saveGovernmentId(connection, req, employeeId, idType, body = {}) {
+async function lockGovernmentIdType(connection, employeeId, idType) {
   if (!ID_TYPES.includes(idType)) throw error('Select a supported identification category.');
   const [[employee]] = await connection.query('SELECT employee_id FROM employees WHERE employee_id=? FOR UPDATE', [employeeId]);
   if (!employee) throw missing();
-  const [[previous]] = await connection.query('SELECT * FROM employee_government_ids WHERE employee_id=? AND id_type=? FOR UPDATE', [employeeId, idType]);
+  const [[record]] = await connection.query('SELECT * FROM employee_government_ids WHERE employee_id=? AND id_type=? FOR UPDATE', [employeeId, idType]);
+  return record;
+}
+
+export async function saveGovernmentId(connection, req, employeeId, idType, body = {}) {
+  const previous = await lockGovernmentIdType(connection, employeeId, idType);
   const registeredName = text(body.registered_name, 180);
   const issued = optionalDate(body.issued_on);
   const expires = optionalDate(body.expires_on);
@@ -97,6 +102,18 @@ export async function saveGovernmentId(connection, req, employeeId, idType, body
     idType, numberChanged: updateNumber, previousStatus: previous?.review_status || null, newStatus: status,
   });
   return { id };
+}
+
+export async function saveGovernmentIdDocumentByType(connection, req, employeeId, idType, upload, onRollback) {
+  const existing = await lockGovernmentIdType(connection, employeeId, idType);
+  let recordId = existing?.id;
+  if (!recordId) {
+    const [result] = await connection.query('INSERT INTO employee_government_ids (employee_id,id_type) VALUES (?,?)', [employeeId, idType]);
+    recordId = result.insertId;
+    await audit(connection, req, 'created', 'Government ID created for document upload', employeeId, recordId, null, { idType });
+  }
+  const document = await saveGovernmentIdDocument(connection, req, employeeId, recordId, upload, onRollback);
+  return { ...document, record_id: recordId };
 }
 
 export async function revealGovernmentId(connection, req, employeeId, id) {

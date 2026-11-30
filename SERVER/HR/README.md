@@ -26,7 +26,7 @@ Run npm test and npm run check. [Release evidence](../../QA_REPORTS/2026-11-16-p
 
 ## Philippine payroll upgrade
 
-The standalone HR app uses the existing Employees, Attendance, Employee Salary, Payroll Settings, and Finance export screens. Select an employee name to open the profile. Government IDs & Documents is also available in Edit Employee and in the saved step of Add Employee. The Compensation & Salary History tab opens the existing compensation timeline and provides recurring earnings and authorized installment plans.
+The standalone HR app uses the existing Employees, Attendance, Employee Salary, Payroll Settings, and Finance export screens. Select an employee name to open the profile. Government IDs & Documents is also available in Edit Employee and in the saved step of Add Employee. Choose the ID type and upload a JPG, PNG, or PDF. Payroll rules that specifically require an agency number use the separately stored statutory identifier. The Compensation & Salary History tab opens the existing compensation timeline and provides recurring earnings and authorized installment plans.
 
 ### Migrations and access
 
@@ -56,7 +56,7 @@ Actual release requires method, date, reference, and an amount matching approved
 
 ### Private storage and retention
 
-`HR_ID_PRIVATE_STORAGE_DIR` must point to a private persistent volume outside the application directory. Grant the HR service identity access to the volume and configure backup access with the same restrictions. Keep `HR_ID_ENCRYPTION_KEY`, a 32-byte key encoded as 64 hexadecimal characters, in the deployment secret store. The API uses authenticated encryption for complete ID numbers and a separate wrapped key per uploaded document. The standard list carries masked numbers. Authorized delivery uses authenticated requests and private browser previews. The audit trail records viewing, downloading, revealing full numbers and reviewing, replacing, retiring, or disposing of a document.
+`HR_ID_PRIVATE_STORAGE_DIR` must point to a writable private persistent volume outside the application directory. Set this variable and `HR_ID_ENCRYPTION_KEY`, a 32-byte key encoded as 64 hexadecimal characters, on the standalone HR API service. Grant the HR service identity access to the volume and configure backup access with the same restrictions. The API uses authenticated encryption for complete ID numbers and a separate wrapped key per uploaded document. Authorized delivery uses authenticated requests and private browser previews. The audit trail records viewing, downloading, revealing full numbers and reviewing, replacing, retiring, or disposing of a document. An upload that fails during private storage setup rolls back the new ID record.
 
 `HR_ID_UPLOAD_MAX_BYTES` defaults to 10 MiB. The server validates MIME, decodes single-frame JPEG and PNG, and checks PDF structure and passive content. PDF uploads are limited to 50 pages. The retention policy must cover active documents, retired versions, records under preservation, and backups. Configure the approved retired-file duration and policy reference with `HR_ID_DOCUMENT_RETENTION_DAYS` and `HR_ID_RETENTION_POLICY_REFERENCE`. The purge command defaults to an eligibility count. `--apply` destroys eligible document keys, deletes the ciphertext files and records completion. Scope it to a storage volume and database covered by the approved policy. Coordinate expiration of backup copies containing wrapped keys.
 
@@ -77,6 +77,7 @@ Paths below are relative to `/api/v1`.
 | `GET /attendance?employeeId=...` | Employee-specific attendance history |
 | `GET /employees/:employeeId/government-ids` | Masked details and document history |
 | `PUT /employees/:employeeId/government-ids/types/:type` | Save ID metadata and optional number |
+| `POST /employees/:employeeId/government-ids/types/:type/documents` | Upload a binary file and create the selected ID type during the same transaction, or add it to the existing type |
 | `GET /employees/:employeeId/government-ids/:recordId/number` | Authorized, audited full-number disclosure |
 | `PATCH /employees/:employeeId/government-ids/:recordId/review` | Record a review and reason |
 | `POST /employees/:employeeId/government-ids/:recordId/documents` | Upload binary file, with optional replacement reference |
@@ -102,7 +103,7 @@ Paths below are relative to `/api/v1`.
 
 ### Verification and changed areas
 
-Run the HR API tests with `npm test` and the HR frontend tests and production build from `CLIENT/HR`. The optional lifecycle test uses an empty loopback MySQL instance on port 33376 with a data directory named `HRPayrollQaLocal`. Set `HR_QA_MYSQL_PORT=33376` to enable it. With the repository QA dependencies installed, set `HR_QA_CHROME` to a local Chromium executable to test the employee modal, ID preview and reveal, tax tab, and paginated A4 receipt. It creates its own synthetic HR database and fixture files.
+Run the HR API tests with `npm test` and the HR frontend tests and production build from `CLIENT/HR`. The optional lifecycle test uses an empty loopback MySQL instance on port 33376 with a data directory named `HRPayrollQaLocal`. Set `HR_QA_MYSQL_PORT=33376` to enable it. With the repository QA dependencies installed, set `HR_QA_CHROME` to a local Chromium executable to test the employee modal, document upload and preview, tax tab, and paginated A4 receipt. It creates its own synthetic HR database and fixture files.
 
 The implementation passed 48 HR backend tests, including the isolated MySQL and Chrome lifecycle, 9 HR frontend tests, and 118 Finance backend tests. HR source isolation, the workspace layout check, and the production frontend build passed. The build reported the existing large Attendance chunk. The server dependency audit reported two moderate findings in the existing ExcelJS and UUID dependency chain.
 

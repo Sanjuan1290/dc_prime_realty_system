@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -17,7 +17,7 @@ import { readSignedFinanceCsv } from '../services/financeTransferCsv.js';
 const port = Number(process.env.HR_QA_MYSQL_PORT || 0);
 const suite = port === 33376 ? test : test.skip;
 
-async function verifyBrowser(cookie) {
+async function verifyBrowser(cookie, png) {
   const executablePath = process.env.HR_QA_CHROME;
   if (!executablePath) return;
   const { chromium } = await import('../../../tools/qa/node_modules/playwright-core/index.mjs');
@@ -42,7 +42,7 @@ async function verifyBrowser(cookie) {
     await page.goto(base + '/employees');
     await page.getByRole('button', { name: 'Fixture Synthetic', exact: true }).click();
     await page.getByRole('button', { name: 'Government IDs & Documents', exact: true }).click();
-    await page.getByText('•••• 2345', { exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'SSS', exact: true }).waitFor();
     const preview = filename => page.locator('li').filter({ hasText: filename }).getByRole('button', { name: 'Preview', exact: true });
     await preview('replacement.png').click();
     await page.getByRole('img', { name: 'replacement.png' }).waitFor();
@@ -50,10 +50,17 @@ async function verifyBrowser(cookie) {
     await preview('synthetic.pdf').click();
     await page.locator('iframe[title="synthetic.pdf"][src^="blob:"]').waitFor();
     await page.getByRole('button', { name: 'Close Preview' }).click();
-    await page.getByRole('button', { name: 'Show Number' }).click();
-    await page.getByText('QA-TEST-A12345', { exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Hide Number' }).click();
-    assert.equal(await page.getByText('QA-TEST-A12345', { exact: true }).count(), 0);
+    await page.getByRole('button', { name: 'Add Government ID', exact: true }).click();
+    const add = page.getByRole('group', { name: 'Add Government ID', exact: true });
+    for (const label of ['ID Number', 'Registered Name', 'Date Issued', 'Expiration Date', 'Remarks']) {
+      assert.equal(await add.getByLabel(label, { exact: true }).count(), 0);
+    }
+    await add.getByLabel('ID Type').selectOption('drivers_license');
+    await add.getByLabel('ID Document').setInputFiles({ name: 'browser-synthetic.png', mimeType: 'image/png', buffer: png });
+    page.once('dialog', dialog => dialog.accept());
+    await add.getByRole('button', { name: 'Upload ID', exact: true }).click();
+    await preview('browser-synthetic.png').waitFor();
+    assert.equal(await page.getByText('•••• 2345', { exact: true }).count(), 0);
     await page.goto(base + '/payroll');
     await page.getByLabel('Month', { exact: true }).fill('2025-10');
     await page.getByRole('combobox', { name: /Payroll Period/ }).selectOption('second_half');
@@ -182,6 +189,24 @@ suite('isolated MySQL lifecycle for private IDs, payroll approval, release, and 
   assert.equal((await api(earningsPath)).data[0].effective_until, '2025-11-15');
   const ids = `/employees/${employee.employee_id}/government-ids`;
   assert.deepEqual((await api(ids)).data, []);
+  const png = await sharp({ create: { width: 3, height: 3, channels: 3, background: 'white' } }).png().toBuffer();
+  const passportUpload = { method: 'POST', mime: 'image/png', body: png, file: { 'X-Document-Name': 'synthetic-passport.png' } };
+  await api(ids + '/types/passport/documents', { ...passportUpload, status: 403, cookie: viewer.cookie });
+  await rmdir(documentDir);
+  await writeFile(documentDir, 'Synthetic fixture occupying the private directory');
+  const storageFailure = await api(ids + '/types/passport/documents', { ...passportUpload, status: 503 });
+  assert.equal(storageFailure.code, 'HR_ID_STORAGE_NOT_CONFIGURED');
+  assert.deepEqual((await api(ids)).data, []);
+  await unlink(documentDir);
+  await mkdir(documentDir);
+  const passport = (await api(ids + '/types/passport/documents', { ...passportUpload, status: 201 })).data;
+  const passportAgain = (await api(ids + '/types/passport/documents', { ...passportUpload, status: 201 })).data;
+  assert.equal(passportAgain.record_id, passport.record_id);
+  const passportRecord = (await api(ids)).data.find(row => row.id === passport.record_id);
+  assert.equal(passportRecord.has_number, 0);
+  assert.equal(passportRecord.registered_name, null);
+  assert.equal(passportRecord.documents.length, 2);
+  assert.deepEqual(await api(ids + `/${passport.record_id}/documents/${passport.id}`), png);
   const number = 'QA-TEST-A12345';
   const record = await api(ids + '/types/sss', { method: 'PUT', body: { id_number: number, registered_name: 'Fixture Synthetic' } });
   const recordId = record.data.id;
@@ -190,7 +215,6 @@ suite('isolated MySQL lifecycle for private IDs, payroll approval, release, and 
   assert.equal(listing[0].number_masked, '•••• 2345');
   assert.ok(!JSON.stringify(listing).includes(number));
   assert.equal((await api(ids + `/${recordId}/number`)).data.id_number, number);
-  const png = await sharp({ create: { width: 3, height: 3, channels: 3, background: 'white' } }).png().toBuffer();
   const pdf = await PDFDocument.create();
   pdf.addPage().drawText('Synthetic attachment');
   const pdfBytes = Buffer.from(await pdf.save());
@@ -288,7 +312,7 @@ suite('isolated MySQL lifecycle for private IDs, payroll approval, release, and 
   const report = await api('/employee-payroll/reports?type=reconciliation&from=2025-11-07&to=2025-11-07');
   assert.equal(report.data.rows[0].employer_cost, '18980.00');
   assert.equal(report.data.rows[0].release_amount, '11880.05');
-  await verifyBrowser(hr.cookie);
+  await verifyBrowser(hr.cookie, png);
 
   Object.assign(process.env, {
     NODE_ENV: 'test', HR_JWT_SECRET: jwt, HR_DB_NAME: dbName, HR_DB_USER: local.user, HR_DB_HOST: local.host,

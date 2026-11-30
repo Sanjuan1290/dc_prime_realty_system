@@ -33,13 +33,13 @@ test('available and hold can change all existing bulk listing fields', () => {
 
 test('sold, fully paid, pending cancellation and cancelled inventory is contract protected', () => {
   for (const status of ['sold', 'pending_for_cancellation', 'cancelled']) assert.equal(isContractProtected(status), true);
-  assert.deepEqual(PROTECTED_IDENTITY_FIELDS, ['unitCode', 'oldUnitIds', 'cadastralLots', 'lotType']);
+  assert.deepEqual(PROTECTED_IDENTITY_FIELDS, ['unitCode', 'oldUnitIds', 'cadastralLots', 'lotType', 'classification']);
 });
 
-test('contract-protected units may correct Unit ID, old IDs, cadastral lots, and lot type', () => {
-  const reSurveyed = normalizeBulkInput({ ...original, unitCode: 'LA-0401A', cadastralLots: 'BLK-4', lotType: 'Corner' }, original);
+test('contract-protected units may correct Unit ID, old IDs, cadastral lots, lot type and classification', () => {
+  const reSurveyed = normalizeBulkInput({ ...original, unitCode: 'LA-0401A', cadastralLots: 'BLK-4', lotType: 'Corner', classification: 'Residential' }, original);
   const diff = listingChanges(original, reSurveyed);
-  assert.deepEqual(Object.keys(diff).sort(), ['cadastralLots', 'lotType', 'oldUnitIds', 'unitCode']);
+  assert.deepEqual(Object.keys(diff).sort(), ['cadastralLots', 'classification', 'lotType', 'oldUnitIds', 'unitCode']);
   for (const status of ['sold', 'pending_for_cancellation', 'cancelled']) assert.deepEqual(getProtectedFieldErrors(diff, status), []);
   assert.match(reSurveyed.oldUnitIds, /LA-0401/);
   assert.match(reSurveyed.oldUnitIds, /LA-0100/);

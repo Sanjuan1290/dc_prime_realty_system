@@ -10,6 +10,48 @@ html {
   font-family: 'Poppins', Arial, Helvetica, sans-serif;
 }
 
+@page commission-receipt {
+  size: A4 portrait;
+  margin: 0;
+}
+
+@media print {
+  html:has(> body > .commission-receipt-preview),
+  body:has(> .commission-receipt-preview) {
+    overflow: visible !important;
+  }
+
+  body:has(> .commission-receipt-preview) > :not(.commission-receipt-preview),
+  .commission-receipt-preview .print-hidden {
+    display: none !important;
+  }
+
+  .commission-receipt-preview {
+    position: static;
+    overflow: visible;
+    padding: 0;
+    background: #fff;
+  }
+
+  .commission-receipt-preview-sheet {
+    width: 100%;
+    max-width: none;
+    box-shadow: none;
+  }
+
+  .commission-receipt-page {
+    page: commission-receipt;
+    max-width: 100%;
+    min-height: 0;
+    overflow: visible;
+    break-after: page;
+  }
+
+  .commission-receipt-page:last-child {
+    break-after: auto;
+  }
+}
+
 
 
 

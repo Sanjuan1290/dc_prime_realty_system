@@ -8,6 +8,7 @@ export const BULK_PREVIEW_FIELD_LABELS = Object.freeze({
   oldUnitIds: 'Old Unit IDs',
   cadastralLots: 'Cadastral Lots',
   lotType: 'Lot Type',
+  classification: 'Classification',
   lotAreaSqm: 'Lot Area (SQM)',
   installmentPricePerSqm: 'Installment Price / SQM',
   cashPricePerSqm: 'Cash Price / SQM',

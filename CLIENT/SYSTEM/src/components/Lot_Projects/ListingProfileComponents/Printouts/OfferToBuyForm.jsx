@@ -291,7 +291,7 @@ const TEXT_RUNS = [
   [19.2, 168.77, 14.05, 'r', 'Location:', 56.42],
   [19.2, 186.65, 8.5, 'r', 'Property Type:', 54.18],
   [130.8, 186.65, 8.5, 'r', 'Lot Area (sqm):', 55.38],
-  [216.0, 186.65, 8.5, 'r', 'Classification:', 51.42],
+  [216.0, 184.6, 7, 'r', 'Classification:', 42.35],
   [296.88, 186.65, 8.5, 'r', 'Description/Improvements:', 100.97],
   [213.24, 202.97, 9.5, 'b', 'OFFER TERMS AND CONDITIONS', 130.69],
   [129.12, 213.89, 7.45, 'ib', 'I/We, hereby offer to purchase the property described above under the following terms and conditions:', 319.98],
@@ -634,8 +634,6 @@ const OfferToBuyForm = ({ listing = {}, client = {}, soaRows = [] }) => {
   const totalIncome = monthlyIncome + secondMonthlyIncome
   const interestRate = valueFrom(listing, ['interestRate', 'soaAnnualInterestRate'], '')
 
-  const unitCode = valueFrom(listing, ['unit_id', 'unitCode'], '')
-  const description = valueFrom(listing, ['description', 'improvements'], unitCode ? `Unit ${unitCode}` : '')
 
   const buyers = [getBuyerValues(client, buyerName), getBuyerValues(client, secondBuyerName, true)]
 
@@ -866,8 +864,7 @@ const OfferToBuyForm = ({ listing = {}, client = {}, soaRows = [] }) => {
         <Val x={80} y={168.77} w={490} size={10.5} minSize={7}>{valueFrom(listing, ['project_location', 'location'], '')}</Val>
         <Val x={76.5} y={186.65} w={50}>{valueFrom(listing, ['property_type', 'propertyType'], 'Lot')}</Val>
         <Val x={189} y={186.65} w={23.5}>{valueFrom(listing, ['lotAreaSqm', 'lot_area_sqm', 'area'], '')}</Val>
-        <Val x={270} y={186.65} w={23.5} size={7} minSize={6}>{valueFrom(listing, ['classification'], '')}</Val>
-        <Val x={400.5} y={186.65} w={172}>{description}</Val>
+        <Val x={216} y={191.9} w={77} size={8} minSize={6}>{valueFrom(listing, ['classification'], '')}</Val>
 
         {/* Offer terms and conditions */}
         {isCash ? <Tick cx={PAYMENT_BOXES.cash[0]} cy={PAYMENT_BOXES.cash[1]} size={9} /> : null}
