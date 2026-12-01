@@ -1,9 +1,11 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { FiEdit2, FiPlus, FiTag, FiAlertTriangle, FiTrash2, FiDownload, FiCalendar } from 'react-icons/fi'
+import { Link } from 'react-router-dom'
+import { FiEdit2, FiEye, FiTag, FiAlertTriangle, FiTrash2, FiDownload, FiCalendar, FiX } from 'react-icons/fi'
 import { useFetch, useFetchBlob, useFetchPost, useFetchPut } from '../../utils/useFetch'
+import { requestApi } from '../../utils/apiClient'
 import useCurrentUser from '../../utils/useCurrentUser'
-import { hasPermission, PERMISSIONS } from '../../config/permissions'
+import { hasPermission, hasProjectScope, PERMISSIONS } from '../../config/permissions'
 import StatusAlert from '../../components/Shared/StatusAlert'
 import { financeRangeOptions, getFinancePresetRange } from './companyFinanceDateRanges'
 
@@ -13,6 +15,80 @@ const field = 'w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 te
 const btn = 'inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-bold disabled:cursor-not-allowed disabled:opacity-50'
 const Card = ({children,className=''}) => <div className={`rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5 ${className}`}>{children}</div>
 const Label = ({children}) => <span className="mb-1 block text-sm font-semibold text-slate-700">{children}</span>
+
+const propertySources = new Set(['property', 'commission', 'commission_archive', 'network_payout', 'refund'])
+
+function TransactionDetails({ transaction, user, onClose }) {
+  const dialogRef = useRef(null)
+  const { source, reference } = transaction
+  const hasPropertySource = propertySources.has(source)
+  const recordId = reference.split(':')[1]
+  const unitQuery = useQuery({
+    queryKey: ['company-finance-transaction-unit', source, recordId],
+    queryFn: () => requestApi(`/company-finances/transactions/${source}/${encodeURIComponent(recordId)}/unit`, { redirectOnUnavailable: false }),
+    enabled: hasPropertySource,
+    retry: false,
+  })
+  const unit = unitQuery.data?.data
+  const canOpenUnit = unit?.listing_id && hasPermission(user, PERMISSIONS.LOT_PROJECT_VIEW)
+    && hasPermission(user, PERMISSIONS.LOT_LISTING_PROFILE_VIEW) && hasProjectScope(user, unit.project_slug)
+  const unitPath = canOpenUnit
+    ? `/portal/lot-projects/${encodeURIComponent(unit.project_slug)}/listings/${unit.listing_id}${unit.account_id ? `/accounts/${unit.account_id}` : ''}`
+    : null
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    const trigger = document.activeElement
+    dialog.showModal()
+    return () => {
+      dialog.close()
+      trigger?.focus()
+    }
+  }, [])
+
+  const fields = [
+    ['Amount', `${transaction.kind === 'income' ? '+' : '−'}${php(transaction.amount)}`],
+    ['Category', transaction.category],
+    ['Transaction date', transaction.txn_date],
+    ['Recorded at', transaction.recorded_at || 'Time not recorded'],
+    ['Reference', reference],
+  ]
+
+  return (
+    <dialog ref={dialogRef} aria-labelledby="finance-transaction-details-title" onCancel={event => { event.preventDefault(); onClose() }} className="m-auto max-h-[90dvh] w-[calc(100%_-_2rem)] max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-0 shadow-2xl backdrop:bg-slate-950/60">
+      <header className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4">
+        <div className="min-w-0">
+          <h2 id="finance-transaction-details-title" className="text-lg font-black text-slate-950">Transaction Details</h2>
+          <p className="mt-1 break-words text-sm text-slate-600">{transaction.title}</p>
+        </div>
+        <button type="button" aria-label="Close transaction details" onClick={onClose} className="shrink-0 rounded-lg p-2 text-slate-600 hover:bg-slate-100"><FiX aria-hidden="true" /></button>
+      </header>
+      <div className="space-y-5 p-5">
+        <section aria-labelledby="finance-property-unit-title" className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <h3 id="finance-property-unit-title" className="text-sm font-black text-slate-950">Property Unit</h3>
+          {!hasPropertySource ? <p className="text-sm text-slate-600">No property unit is linked to this transaction.</p> : null}
+          {unitQuery.isLoading ? <StatusAlert type="loading" message="Loading property unit…" /> : null}
+          {unitQuery.isError ? <div className="space-y-2">
+            <StatusAlert type="error" message={unitQuery.error.message || 'Unable to load the property unit.'} />
+            {unitQuery.error.status !== 404 ? <button type="button" onClick={() => unitQuery.refetch()} className="rounded-lg px-2 py-1 text-sm font-semibold text-blue-700 hover:bg-blue-50">Try again</button> : null}
+          </div> : null}
+          {unit ? <>
+            <dl className="grid gap-3 text-sm sm:grid-cols-2">
+              <div><dt className="text-slate-600">Project</dt><dd className="break-words font-bold text-slate-900">{unit.project_name || 'Unavailable'}</dd></div>
+              <div><dt className="text-slate-600">Unit ID</dt><dd className="break-words font-bold text-slate-900">{unit.unit_id || 'Unavailable'}</dd></div>
+              {unit.project_location ? <div className="sm:col-span-2"><dt className="text-slate-600">Location</dt><dd className="break-words font-semibold text-slate-900">{unit.project_location}</dd></div> : null}
+            </dl>
+            {unitPath ? <Link to={unitPath} className={`${btn} border border-slate-300 bg-white text-blue-700 hover:bg-blue-50`}>Open Unit</Link> : null}
+          </> : null}
+        </section>
+        <dl className="grid grid-cols-2 gap-3 text-sm">
+          {fields.map(([label, value]) => <div key={label} className="min-w-0"><dt className="text-slate-600">{label}</dt><dd className="break-words font-semibold text-slate-900">{value}</dd></div>)}
+          {transaction.notes ? <div className="col-span-2 min-w-0"><dt className="text-slate-600">Notes</dt><dd className="whitespace-pre-wrap break-words text-slate-900">{transaction.notes}</dd></div> : null}
+        </dl>
+      </div>
+    </dialog>
+  )
+}
 
 export default function CompanyFinances(){
   const queryClient = useQueryClient()
@@ -25,6 +101,7 @@ export default function CompanyFinances(){
   const [to,setTo]=useState(()=>getFinancePresetRange('this_month',today()).to)
   const [tab,setTab]=useState('transactions')
   const [page,setPage]=useState(1)
+  const [details,setDetails]=useState(null)
   const [exporting,setExporting]=useState(false)
   const [exportKind,setExportKind]=useState('all')
   const [exportSource,setExportSource]=useState('all')
@@ -165,11 +242,11 @@ export default function CompanyFinances(){
                 <th scope="col" className="px-3 py-3">Entry</th>
                 <th scope="col" className="whitespace-nowrap px-3 py-3">Date & Time</th>
                 <th scope="col" className="whitespace-nowrap px-3 py-3 text-right">Amount</th>
-                {canEdit?<th scope="col" className="px-3 py-3 text-center">Actions</th>:null}
+                <th scope="col" className="px-3 py-3 text-center">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {!(data.transactions||[]).length?<tr><td colSpan={canEdit?7:6} className="px-3 py-10 text-center text-sm text-slate-500">No transactions for these dates.</td></tr>:
+              {!(data.transactions||[]).length?<tr><td colSpan={7} className="px-3 py-10 text-center text-sm text-slate-500">No transactions for these dates.</td></tr>:
               data.transactions.map(tx=><tr key={tx.reference} className="hover:bg-slate-50/80">
                 <td className="max-w-[240px] px-3 py-3 font-semibold text-slate-900"><span className="block break-words">{tx.title}</span></td>
                 <td className="px-3 py-3"><span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold ${tx.kind==='income'?'bg-emerald-50 text-emerald-700':'bg-rose-50 text-rose-700'}`}>{tx.kind==='income'?'Income':'Expense'}</span></td>
@@ -177,7 +254,15 @@ export default function CompanyFinances(){
                 <td className="px-3 py-3"><span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${tx.source==='manual'?'bg-blue-50 text-blue-700':'bg-slate-100 text-slate-700'}`}>{tx.source==='manual'?'Manual':'Automatic'}</span></td>
                 <td className="whitespace-nowrap px-3 py-3 tabular-nums text-slate-600">{tx.recorded_at || <><span>{tx.txn_date}</span><span className="block text-xs text-amber-700">Time not recorded</span></>}</td>
                 <td className={`whitespace-nowrap px-3 py-3 text-right font-black tabular-nums ${tx.kind==='income'?'text-emerald-700':'text-rose-700'}`}>{tx.kind==='income'?'+':'−'}{php(tx.amount)}</td>
-                {canEdit?<td className="px-3 py-3 text-center">{tx.source==='manual'?<div className="flex justify-center gap-1"><button title="Edit transaction" aria-label={`Edit ${tx.title}`} onClick={()=>editing(tx)} className="rounded-lg p-2 text-blue-700 hover:bg-blue-50"><FiEdit2/></button><button title="Void transaction" aria-label={`Void ${tx.title}`} onClick={()=>{setVoidId(Number(tx.reference.split(':')[1]));setError('')}} className="rounded-lg p-2 text-red-700 hover:bg-red-50"><FiTrash2/></button></div>:<span className="text-xs text-slate-400">—</span>}</td>:null}
+                <td className="px-3 py-3 text-center">
+                  <div className="flex items-center justify-center gap-1">
+                    <button type="button" aria-haspopup="dialog" aria-label={`Details for ${tx.title}`} onClick={()=>setDetails(tx)} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-blue-700 hover:bg-blue-50"><FiEye aria-hidden="true" /> Details</button>
+                    {canEdit && tx.source==='manual'?<>
+                      <button type="button" title="Edit transaction" aria-label={`Edit ${tx.title}`} onClick={()=>editing(tx)} className="rounded-lg p-2 text-blue-700 hover:bg-blue-50"><FiEdit2/></button>
+                      <button type="button" title="Void transaction" aria-label={`Void ${tx.title}`} onClick={()=>{setVoidId(Number(tx.reference.split(':')[1]));setError('')}} className="rounded-lg p-2 text-red-700 hover:bg-red-50"><FiTrash2/></button>
+                    </>:null}
+                  </div>
+                </td>
               </tr>)}
             </tbody>
           </table>
@@ -192,6 +277,7 @@ export default function CompanyFinances(){
         </div>
       </Card>:<Card><h2 className="text-lg font-black text-slate-900">Income & Expense Categories</h2><p className="mt-1 text-sm text-slate-500">Archive unused categories instead of deleting transaction history.</p>{canCategories?<form onSubmit={handleCategory} className="mt-4 flex flex-wrap gap-2"><select value={categoryKind} onChange={e=>setCategoryKind(e.target.value)} className={`${field} sm:w-40`}><option value="expense">Expense</option><option value="income">Income</option></select><input required minLength={2} maxLength={90} placeholder="Category name" value={categoryName} onChange={e=>setCategoryName(e.target.value)} className={`${field} flex-1`}/><button disabled={mutation.isPending} className={`${btn} bg-blue-600 text-white`}><FiTag/> Add Category</button></form>:null}<div className="mt-4 grid gap-2 sm:grid-cols-2">{list.map(cat=><div key={cat.id} className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2"><div className="min-w-0 flex-1"><p className="text-sm font-semibold">{cat.name}</p><p className="text-xs text-slate-500">{cat.kind==='income'?'Income':'Expense'}{!Number(cat.is_active)?' · Archived':''}{Number(cat.protected)?' · Automatic':''}</p></div>{canCategories&&!Number(cat.protected)?(renamingCategory===cat.id?<div className="flex flex-wrap gap-1"><input autoFocus aria-label="New category name" className={`${field} !w-36`} value={newCategoryName} onChange={e=>setNewCategoryName(e.target.value)}/><button className={`${btn} !px-2 bg-blue-600 text-white`} disabled={newCategoryName.trim().length<2} onClick={()=>{mutation.mutate({path:`/company-finances/categories/${cat.id}`,method:'PUT',body:{name:newCategoryName}});setRenamingCategory(null)}}>Save</button><button className={`${btn} !px-2 bg-slate-100`} onClick={()=>setRenamingCategory(null)}>Cancel</button></div>:<><button className={`${btn} !px-2 text-blue-700`} onClick={()=>{setRenamingCategory(cat.id);setNewCategoryName(cat.name)}} aria-label={`Rename ${cat.name}`}><FiEdit2/></button><button className={`${btn} !px-2 text-slate-600`} onClick={()=>mutation.mutate({path:`/company-finances/categories/${cat.id}`,method:'PUT',body:{is_active:!Number(cat.is_active)}})}>{Number(cat.is_active)?'Archive':'Restore'}</button></>):null}</div>)}</div></Card>}
     </>:null}
+    {details ? <TransactionDetails transaction={details} user={user} onClose={() => setDetails(null)} /> : null}
     {formMode?<div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/70 p-3" role="dialog" aria-modal="true"><form onSubmit={saveEntry} className="max-h-[92vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl"><h2 className="text-xl font-black">{formMode==='edit'?(entry.kind==='income'?'Edit Income':'Edit Expense'):entry.kind==='income'?'Add Income':'Add Expense'}</h2>{error?<p className="rounded-lg bg-red-50 p-2 text-sm text-red-800">{error}</p>:null}<label className="block"><Label>Amount (₱) *</Label><input className={field} required type="number" min="0.01" step="0.01" value={entry.amount} onChange={e=>changeEntry('amount',e.target.value)}/></label><label className="block"><Label>Category *</Label><select required className={field} value={entry.category_id} onChange={e=>changeEntry('category_id',e.target.value)}><option value="">Choose category</option>{activeCategories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label className="block"><Label>Date *</Label><input required type="date" max={today()} className={field} value={entry.transaction_date} onChange={e=>changeEntry('transaction_date',e.target.value)}/></label><label className="block"><Label>What is it for? *</Label><input className={field} required maxLength={240} value={entry.description} onChange={e=>changeEntry('description',e.target.value)} placeholder="e.g. Office electricity bill"/></label><label className="block"><Label>Notes (optional)</Label><textarea rows={2} maxLength={1000} className={field} value={entry.notes} onChange={e=>changeEntry('notes',e.target.value)}/></label><div className="flex justify-end gap-2"><button type="button" className={`${btn} bg-slate-100 text-slate-700`} onClick={()=>{setFormMode(null);setError('')}}>Cancel</button><button disabled={mutation.isPending} className={`${btn} bg-blue-600 text-white`}>{mutation.isPending?'Saving…':'Save'}</button></div></form></div>:null}
     {voidId?<div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/70 p-4" role="dialog" aria-modal="true"><div className="w-full max-w-md space-y-4 rounded-2xl bg-white p-5"><h2 className="text-lg font-black">Void this transaction?</h2><p className="text-sm text-slate-600">The record will remain in audit history, but will no longer count toward totals.</p><label className="block"><Label>Reason *</Label><textarea className={field} required minLength={5} maxLength={500} value={voidReason} onChange={e=>setVoidReason(e.target.value)} placeholder="Why is this transaction incorrect?"/></label><div className="flex justify-end gap-2"><button onClick={()=>setVoidId(null)} className={`${btn} bg-slate-100`}>Cancel</button><button disabled={voidReason.trim().length<5||mutation.isPending} onClick={()=>mutation.mutate({path:`/company-finances/transactions/${voidId}/void`,body:{reason:voidReason}})} className={`${btn} bg-red-600 text-white`}>Void Transaction</button></div></div></div>:null}
   </main>

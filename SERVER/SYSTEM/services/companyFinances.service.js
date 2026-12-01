@@ -62,6 +62,13 @@ export const financeActivitySqlFor = (source) => {
   if (!['legacy','external'].includes(source)) throw new Error('Invalid salary source mode.');
   return FINANCE_ACTIVITY_SQL_TEMPLATE.replace('__SALARY_QUERY__', source === 'external' ? SALARY_SQL_EXTERNAL : SALARY_SQL_LEGACY);
 };
+const PROPERTY_COLLECTION = `p.lot_project_payment_status='Verified' AND p.lot_project_payment_method <> 'Check'`;
+const RELEASED_COMMISSION = `r.release_status='Released' AND r.actual_release_date IS NOT NULL`;
+const ARCHIVED_COMMISSION = `NOT EXISTS (SELECT 1 FROM lot_project_commission_releases live
+      WHERE live.lot_project_commission_release_id=a.source_commission_release_id AND live.release_status='Released')`;
+const NETWORK_PAYOUT = `n.release_status='Released' AND n.actual_release_date IS NOT NULL`;
+const PROPERTY_REFUND = `h.refund_date IS NOT NULL AND h.refund_reference IS NOT NULL AND h.refund_amount > 0`;
+
 const FINANCE_ACTIVITY_SQL_TEMPLATE = `
   SELECT * FROM (
     SELECT CONCAT('manual:',t.id) AS reference, DATE_FORMAT(t.transaction_date,'%Y-%m-%d') AS txn_date, t.kind,
@@ -73,35 +80,95 @@ const FINANCE_ACTIVITY_SQL_TEMPLATE = `
     SELECT CONCAT('property:',p.lot_project_payment_id), DATE_FORMAT(p.lot_project_payment_date,'%Y-%m-%d'), 'income',
       p.lot_project_payment_amount, CONCAT('Property payment #',p.lot_project_payment_id), 'Property Collections', 'property', NULL,
       DATE_FORMAT(COALESCE(p.lot_project_payment_verified_at,p.lot_project_payment_created_at),'%Y-%m-%d %H:%i:%s')
-    FROM lot_project_payments p WHERE p.lot_project_payment_status='Verified' AND p.lot_project_payment_method <> 'Check'
+    FROM lot_project_payments p WHERE ${PROPERTY_COLLECTION}
     UNION ALL
     __SALARY_QUERY__
     UNION ALL
     SELECT CONCAT('commission:',r.lot_project_commission_release_id), DATE_FORMAT(r.actual_release_date,'%Y-%m-%d'), 'expense',
       r.net_release_amount, CONCAT('Commission: ',r.release_stage), 'Commissions', 'commission', NULL,
       DATE_FORMAT(r.release_recorded_at,'%Y-%m-%d %H:%i:%s')
-    FROM lot_project_commission_releases r WHERE r.release_status='Released' AND r.actual_release_date IS NOT NULL
+    FROM lot_project_commission_releases r WHERE ${RELEASED_COMMISSION}
     UNION ALL
     SELECT CONCAT('commission:',a.source_commission_release_id), DATE_FORMAT(a.actual_release_date,'%Y-%m-%d'), 'expense',
       a.net_release_amount, CONCAT('Archived commission: ',a.release_stage), 'Commissions', 'commission_archive', NULL, NULL
     FROM lot_project_archived_commission_releases a
-    WHERE NOT EXISTS (SELECT 1 FROM lot_project_commission_releases live
-      WHERE live.lot_project_commission_release_id=a.source_commission_release_id AND live.release_status='Released')
+    WHERE ${ARCHIVED_COMMISSION}
     UNION ALL
     SELECT CONCAT('network:',n.id), DATE_FORMAT(n.actual_release_date,'%Y-%m-%d'), 'expense',
       n.release_amount, CONCAT('Network payout: ',COALESCE(n.payee_name,'Recipient')), 'Commissions', 'network_payout', NULL,
       DATE_FORMAT(n.release_recorded_at,'%Y-%m-%d %H:%i:%s')
-    FROM lot_project_network_profit_releases n WHERE n.release_status='Released' AND n.actual_release_date IS NOT NULL
+    FROM lot_project_network_profit_releases n WHERE ${NETWORK_PAYOUT}
     UNION ALL
     SELECT CONCAT('refund:',h.lot_project_reservation_history_id), DATE_FORMAT(h.refund_date,'%Y-%m-%d'), 'expense',
       h.refund_amount, CONCAT('Property refund #',h.lot_project_reservation_history_id), 'Refunds', 'refund', NULL, NULL
     FROM lot_project_reservation_history h
-    WHERE h.refund_date IS NOT NULL AND h.refund_reference IS NOT NULL AND h.refund_amount > 0
+    WHERE ${PROPERTY_REFUND}
   ) activity
   WHERE activity.txn_date BETWEEN ? AND ? AND activity.amount > 0
 `;
 
 export const FINANCE_ACTIVITY_SQL = financeActivitySqlFor(FINANCE_SALARY_SOURCE);
+
+const financeUnitSources = new Map([
+  ['property', {
+    record: 'p', id: 'p.lot_project_payment_id',
+    from: 'lot_project_payments p',
+    eligible: `${PROPERTY_COLLECTION} AND p.lot_project_payment_amount > 0`,
+  }],
+  ['commission', {
+    record: 'c', id: 'r.lot_project_commission_release_id',
+    from: `lot_project_commission_releases r
+      JOIN lot_project_commissions c ON c.lot_project_commission_id = r.lot_project_commission_id`,
+    eligible: `${RELEASED_COMMISSION} AND r.net_release_amount > 0`,
+  }],
+  ['commission_archive', {
+    record: 'a', id: 'a.source_commission_release_id',
+    from: 'lot_project_archived_commission_releases a',
+    eligible: `${ARCHIVED_COMMISSION} AND a.net_release_amount > 0`,
+    unitSnapshot: 'a.unit_id_snapshot',
+    projectName: "COALESCE(NULLIF(a.project_name_snapshot,''), project.lot_project_name)",
+    projectLocation: "COALESCE(NULLIF(a.project_location_snapshot,''), project.lot_project_location)",
+  }],
+  ['network_payout', {
+    record: 'profit', id: 'n.id',
+    from: `lot_project_network_profit_releases n
+      JOIN lot_project_network_profit_accounts profit ON profit.id = n.profit_account_id`,
+    eligible: `${NETWORK_PAYOUT} AND n.release_amount > 0`,
+  }],
+  ['refund', {
+    record: 'h', id: 'h.lot_project_reservation_history_id',
+    from: 'lot_project_reservation_history h', eligible: PROPERTY_REFUND,
+    unitSnapshot: 'h.unit_id_snapshot',
+  }],
+]);
+
+export const loadFinanceTransactionUnit = async (connection, source, id) => {
+  const origin = financeUnitSources.get(source);
+  if (!origin || !/^[1-9]\d{0,19}$/.test(id) || BigInt(id) > 18446744073709551615n) {
+    throw fail('Choose a valid property transaction.');
+  }
+  const {
+    record, unitSnapshot, projectName = 'project.lot_project_name',
+    projectLocation = 'project.lot_project_location',
+  } = origin;
+  const unit = unitSnapshot ? `NULLIF(${unitSnapshot},''), ` : '';
+  const [rows] = await connection.execute(`
+    SELECT ${projectName} AS project_name, ${projectLocation} AS project_location,
+      COALESCE(${unit}listing.lot_project_listing_unit_id, account.unit_id_snapshot) AS unit_id,
+      project.lot_project_slug AS project_slug, listing.lot_project_listing_id AS listing_id,
+      CAST(account.lot_project_account_id AS CHAR) AS account_id
+    FROM ${origin.from}
+    LEFT JOIN lot_projects project ON project.lot_project_id = ${record}.lot_project_id
+    LEFT JOIN lot_project_listings listing ON listing.lot_project_listing_id = ${record}.lot_project_listing_id
+      AND listing.lot_project_id = ${record}.lot_project_id
+    LEFT JOIN lot_project_accounts account ON account.lot_project_account_id = ${record}.lot_project_account_id
+      AND account.lot_project_id = ${record}.lot_project_id
+      AND account.lot_project_listing_id = ${record}.lot_project_listing_id
+    WHERE ${origin.id} = CAST(? AS UNSIGNED) AND ${origin.eligible}
+  `, [id]);
+  if (!rows.length) throw fail('The source record is no longer available in Company Finances.', 'FINANCE_SOURCE_NOT_FOUND', 404);
+  return rows[0];
+};
 
 export const computeCashSummary = ({openingBalance, startDate, from, to, activities, includeProperty = true}) => {
   const start = dateOnly(startDate), end = dateOnly(to), requestedFrom = dateOnly(from);

@@ -1,9 +1,9 @@
 import {buildSignedFinanceCsv} from '../../services/financeTransferCsv.js';
 import { db } from '../../db/connect.js';
 import { writeAuditLog } from './auditLogs.controller.js';
-import { loadFinanceSummary, validateFinanceEntry, dateOnly } from '../../services/companyFinances.service.js';
+import { loadFinanceSummary, loadFinanceTransactionUnit, validateFinanceEntry, dateOnly } from '../../services/companyFinances.service.js';
 import { parseFinanceExportFilters, selectFinanceExportRows, buildFinanceExportSnapshot } from '../../services/companyFinanceExport.service.js';
-const respondError=(res,e)=>res.status(e.statusCode||500).json({success:false,code:e.code||'FINANCE_ERROR',message:e.statusCode?e.message:'Unable to save company finances.'});
+const respondError=(res,e,fallback='Unable to save company finances.')=>res.status(e.statusCode||500).json({success:false,code:e.code||'FINANCE_ERROR',message:e.statusCode?e.message:fallback});
 const bad=(msg,code='FINANCE_INVALID',statusCode=400)=>Object.assign(new Error(msg),{code,statusCode});
 // Each live export must pass the actual source consistency checks.
 const transferApproved=report=>report?.balance_verified===true;
@@ -27,6 +27,16 @@ export const overview=async(req,res)=>{
     return res.json({success:true,data:{...data,transfer_export_ready:transferApproved(data,to)}});
   }catch(e){return respondError(res,e)}
 };
+
+export const transactionUnit = async (req, res) => {
+  try {
+    const data = await loadFinanceTransactionUnit(db, req.params.source, req.params.id);
+    return res.json({ success: true, data });
+  } catch (error) {
+    return respondError(res, error, 'Unable to load the property unit.');
+  }
+};
+
 /** Export the complete filtered set as one signed Finance CSV. */
 export const exportTransactions = async(req,res)=>{
   try {

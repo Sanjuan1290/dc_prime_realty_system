@@ -6,6 +6,7 @@ const router=express.Router();
 router.use(authenticateUser);
 router.get('/overview',requirePermission(PERMISSIONS.COMPANY_FINANCES_VIEW),finance.overview);
 router.get('/transactions/export',requirePermission(PERMISSIONS.COMPANY_FINANCES_VIEW),finance.exportTransactions);
+router.get('/transactions/:source/:id/unit',requirePermission(PERMISSIONS.COMPANY_FINANCES_VIEW),finance.transactionUnit);
 router.get('/categories',requirePermission(PERMISSIONS.COMPANY_FINANCES_VIEW),finance.categories);
 router.post('/categories',requirePermission(PERMISSIONS.COMPANY_FINANCES_CATEGORIES),finance.createCategory);
 router.put('/categories/:id',requirePermission(PERMISSIONS.COMPANY_FINANCES_CATEGORIES),finance.updateCategory);
