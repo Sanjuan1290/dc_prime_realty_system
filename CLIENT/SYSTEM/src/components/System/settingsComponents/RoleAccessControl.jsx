@@ -135,6 +135,7 @@ const RoleAccessControl = () => {
           {editable ? <div className="flex justify-end"><button type="button" onClick={() => setSelected(policy?.recommended || data.recommendedDefaults?.[role] || [])} className="rounded-xl border border-violet-200 bg-violet-50 px-4 py-2 text-sm font-black text-violet-700">Load Recommended Defaults</button></div> : null}
           <PermissionMatrix
             catalog={data.catalog || []}
+            approvalRole={role}
             selected={selected}
             onChange={setSelected}
             policy={policy}

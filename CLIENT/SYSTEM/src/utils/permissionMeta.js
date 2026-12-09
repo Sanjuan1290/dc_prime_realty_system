@@ -1,25 +1,33 @@
-import { PERMISSIONS } from '../config/permissions'
+import { DEPARTMENT_HEAD_ROLE, OWNER_ROLES, PERMISSIONS, ROLE_LABELS } from '../config/permissions.js'
 
 // Plan items 29-30 and 36: plain-language metadata for each permission.
 //
 // type          View | Edit | Delete | Export / Print  (replaces READ / OPERATE)
 // sensitive     money, cancellations, deletes, access control, payroll release
-// headApproval  Staff need Department Head approval before the change saves
-//               (mirrors server/config/reviewActions.js)
+// Approval badges use the department that owns the protected action, as
+// registered in SERVER/SYSTEM/config/reviewActions.js.
 
-const HEAD_APPROVAL = new Set([
+const APPROVAL_DEPARTMENT = {
+  [PERMISSIONS.LOT_RESERVATION_CORRECT]: 'sales',
+  [PERMISSIONS.LOT_COMMISSIONS_ADJUST]: 'accounting',
+  [PERMISSIONS.LOT_ASSIGNED_SELLER_EDIT]: 'accounting',
+  [PERMISSIONS.LOT_PENALTY_CORRECT]: 'accounting',
+  [PERMISSIONS.LOT_SETTINGS_MANAGE]: 'operations',
+  [PERMISSIONS.LOT_PAYMENTS_EDIT]: 'accounting',
+  [PERMISSIONS.LOT_PAYMENT_DELETE]: 'accounting',
+  [PERMISSIONS.LOT_CANCELLATIONS_MANAGE]: 'sales',
+  [PERMISSIONS.LOT_CANCELLATIONS_SETTLE]: 'accounting',
+  [PERMISSIONS.LOT_CANCELLATIONS_RELEASE_UNIT]: 'operations',
+  [PERMISSIONS.LOT_LISTINGS_EDIT]: 'operations',
+  [PERMISSIONS.LOT_LISTINGS_DELETE]: 'operations',
+}
+
+const ALSO_COVERS_OTHER_ACTIONS = new Set([
   PERMISSIONS.LOT_RESERVATION_CORRECT,
-  PERMISSIONS.LOT_COMMISSIONS_ADJUST,
-  PERMISSIONS.LOT_ASSIGNED_SELLER_EDIT,
   PERMISSIONS.LOT_PENALTY_CORRECT,
-  PERMISSIONS.LOT_SETTINGS_MANAGE,
   PERMISSIONS.LOT_PAYMENTS_EDIT,
   PERMISSIONS.LOT_PAYMENT_DELETE,
-  PERMISSIONS.LOT_CANCELLATIONS_MANAGE,
-  PERMISSIONS.LOT_CANCELLATIONS_SETTLE,
-  PERMISSIONS.LOT_CANCELLATIONS_RELEASE_UNIT,
   PERMISSIONS.LOT_LISTINGS_EDIT,
-  PERMISSIONS.LOT_LISTINGS_DELETE,
 ])
 
 // Network project-rate changes are action-level governed under the broader
@@ -37,9 +45,21 @@ export const getPermissionType = (key = '') => {
 }
 
 export const isSensitivePermission = (key = '') => SENSITIVE_PATTERN.test(String(key))
-export const needsHeadApproval = (key = '') => HEAD_APPROVAL.has(String(key))
 
-// "(Governed)" was internal wording; the "Needs Head approval" tag replaces it.
+export const getPermissionApprovalLabel = (key, role, granted) => {
+  if (!Object.hasOwn(APPROVAL_DEPARTMENT, key) || OWNER_ROLES.includes(role)) return null
+  if (!role) return 'Needs Head approval'
+  const headRole = DEPARTMENT_HEAD_ROLE[APPROVAL_DEPARTMENT[key]]
+  const mixed = ALSO_COVERS_OTHER_ACTIONS.has(key)
+  if (role === headRole) {
+    const action = granted ? 'Head can perform directly' : 'Head can perform directly if granted'
+    return `${mixed ? 'Protected changes · ' : ''}${action} · Auditor review`
+  }
+  const approval = `${ROLE_LABELS[headRole]} approval`
+  return mixed ? `Protected changes require ${approval}` : `Requires ${approval}`
+}
+
+// The workflow badge displays more specific information than the catalog suffix.
 export const cleanPermissionLabel = (label = '') => String(label).replace(/\s*\(Governed\)\s*/g, '').trim()
 
 // Sections each department works in most. Shown first for that role.

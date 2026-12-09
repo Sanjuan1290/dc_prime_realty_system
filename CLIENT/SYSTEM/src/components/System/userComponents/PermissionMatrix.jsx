@@ -4,9 +4,9 @@ import {
   ACCESS_LEVELS,
   cleanPermissionLabel,
   getAccessTier,
+  getPermissionApprovalLabel,
   getPermissionType,
   isSensitivePermission,
-  needsHeadApproval,
 } from '../../../utils/permissionMeta'
 
 const tone = {
@@ -58,6 +58,7 @@ const PermissionMatrix = ({
   baseline = null,
   baselineLabel = 'role default',
   priorityGroups = [],
+  approvalRole = null,
 }) => {
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('all')
@@ -164,6 +165,7 @@ const PermissionMatrix = ({
     const type = getPermissionType(key)
     const changed = changedSet.has(key)
     const granted = effectiveChecked(key)
+    const approvalLabel = getPermissionApprovalLabel(key, approvalRole, granted)
     const outsideNormal = granted && isOutsideNormal(key)
     const cardTone = outsideNormal ? tone.outside : tone.normal
     return <label key={key} className={`flex items-start gap-2.5 rounded-lg border px-3 py-2 text-sm ${cardTone} ${changed ? 'ring-2 ring-amber-300' : ''} ${isLocked() ? 'cursor-not-allowed' : 'cursor-pointer'}`}>
@@ -173,7 +175,7 @@ const PermissionMatrix = ({
         <span className="mt-1 flex flex-wrap gap-1 text-[10px] font-black">
           <span className={`rounded px-1.5 py-0.5 ${typeTone[type]}`}>{type}</span>
           {isSensitivePermission(key) ? <span className="rounded bg-red-100 px-1.5 py-0.5 text-red-700">Sensitive</span> : null}
-          {needsHeadApproval(key) ? <span className="rounded bg-violet-100 px-1.5 py-0.5 text-violet-700">Needs Head approval</span> : null}
+          {approvalLabel ? <span className="rounded bg-violet-100 px-1.5 py-0.5 text-violet-700">{approvalLabel}</span> : null}
           {outsideNormal ? <span className="rounded bg-amber-200 px-1.5 py-0.5 text-amber-900">Outside normal role</span> : null}
           {outsideNormal && ownerLevel.has(key) ? <span className="rounded bg-red-600 px-1.5 py-0.5 text-white">Usually System Admin only</span> : null}
           {changed ? <span className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-800">{selectedSet.has(key) ? 'Added' : 'Removed'}</span> : null}
@@ -270,6 +272,7 @@ const PermissionMatrix = ({
             <div className="mt-2 grid gap-1.5">
               <p><span className="font-black">View only</span>: see records. <span className="font-black">Can edit</span>: also create, edit, export and print. <span className="font-black">Full access</span>: also delete and sensitive actions (money corrections, cancellations, releases). <span className="font-black">Custom</span>: individual permissions were chosen in a module's details.</p>
               <p>Every permission starts from the role default and can be changed. <span className="rounded bg-amber-200 px-1.5 text-amber-900">Outside normal role</span> marks access the role does not normally have; <span className="rounded bg-red-600 px-1.5 text-white">Usually System Admin only</span> marks owner-level access.</p>
+              {approvalRole ? <p>Check a permission to grant it in this role default. Purple badges describe who approves or reviews the protected action once access is granted.</p> : null}
             </div>
           </details>
           <div className="flex flex-wrap gap-2">
