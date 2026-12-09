@@ -1,6 +1,9 @@
 import { displayBusinessInstant } from '../../../utils/businessDateTime.js';
 import { PERMISSIONS, roleHasPermission } from '../../../config/permissions.js';
-import { resolveAuditCategory, mapSellerReleaseAuditRow, mapCompanyProfitAuditRow, combineProjectPaymentAudit } from '../../../services/projectPaymentAuditEvents.js';
+import {
+  combineProjectPaymentAudit, formatPaymentAuditMethod, mapCompanyProfitAuditRow,
+  mapSellerReleaseAuditRow, resolveAuditCategory, resolveSellerReleaseAuditMethods,
+} from '../../../services/projectPaymentAuditEvents.js';
 import {
   db,
   getErrorMessage,
@@ -147,7 +150,7 @@ export const getLotProjectPaymentLogs = async (req, res) => {
       accountStatus: row.account_status || '-',
       amount: toNumber(row.lot_project_payment_amount),
       paymentType: titleCase(row.lot_project_payment_type),
-      paymentMethod: row.lot_project_payment_method || '-',
+      paymentMethod: formatPaymentAuditMethod(row.lot_project_payment_method),
       paymentDate: dateOnly(row.lot_project_payment_date),
       referenceId: row.lot_project_payment_reference_id || '-',
       paymentStatus: row.lot_project_payment_status || '-',
@@ -172,7 +175,7 @@ export const getLotProjectPaymentLogs = async (req, res) => {
       }
       return { sql: clauses.length ? ` AND ${clauses.join(' AND ')}` : '', values };
     };
-    let sellerLogs = [];
+    const sellerReleaseRows = [];
     let companyLogs = [];
     const unavailableCategories = [];
 
@@ -190,12 +193,15 @@ export const getLotProjectPaymentLogs = async (req, res) => {
           "CONCAT_WS(' ', u.first_name, u.middle_name, u.last_name)",
           ...(hasReceipts ? ['receipt.reference_number'] : []),
         ]);
-        const receiptSelect = hasReceipts ? 'receipt.reference_number AS receipt_reference' : 'NULL AS receipt_reference';
+        const receiptSelect = hasReceipts
+          ? 'receipt.lot_project_commission_receipt_id AS receipt_id, receipt.reference_number AS receipt_reference'
+          : 'NULL AS receipt_id, NULL AS receipt_reference';
         const receiptJoins = hasReceipts ? `
           LEFT JOIN lot_project_commission_receipt_items ri ON ri.lot_project_commission_release_id = r.lot_project_commission_release_id
           LEFT JOIN lot_project_commission_receipts receipt ON receipt.lot_project_commission_receipt_id = ri.lot_project_commission_receipt_id AND receipt.receipt_status = 'active'` : '';
         const [releaseRows] = await connection.query(`
-          SELECT r.lot_project_commission_release_id AS release_id, r.release_stage, r.release_entry_mode,
+          SELECT r.lot_project_commission_release_id AS release_id, r.lot_project_commission_id AS commission_id,
+            r.release_stage, r.release_entry_mode,
             r.net_release_amount, r.actual_release_date, r.release_recorded_at AS recorded_at, ${recordedTime} AS action_at,
             c.commission_role, c.seller_display_name_snapshot, c.seller_group_name_snapshot,
             l.lot_project_listing_unit_id AS unit,
@@ -216,7 +222,7 @@ export const getLotProjectPaymentLogs = async (req, res) => {
           WHERE c.lot_project_id = ? AND r.release_status = 'Released'${filters.sql}
           ORDER BY ${recordedTime} DESC, r.lot_project_commission_release_id DESC LIMIT 300
         `, [project.lot_project_id, ...filters.values]);
-        sellerLogs = releaseRows.map((row) => mapSellerReleaseAuditRow(row, projectName, dateTimeText));
+        sellerReleaseRows.push(...releaseRows);
       }
       // A finalized cancellation may archive and remove the original commission
       // records. Restore their audit visibility from immutable cancellation snapshots,
@@ -230,7 +236,8 @@ export const getLotProjectPaymentLogs = async (req, res) => {
           'ar.receipt_reference_number',
         ]);
         const [archiveRows] = await connection.query(`
-          SELECT ar.source_commission_release_id AS release_id, ar.release_stage, ar.release_entry_mode,
+          SELECT ar.source_commission_release_id AS release_id, ar.source_commission_id AS commission_id,
+            ar.source_commission_receipt_id AS receipt_id, ar.release_stage, ar.release_entry_mode,
             ar.net_release_amount, ar.actual_release_date, ar.release_recorded_at AS recorded_at,
             ${archiveTime} AS action_at, ar.commission_role, ar.receipt_reference_number AS receipt_reference,
             NULL AS seller_display_name_snapshot, NULL AS seller_group_name_snapshot,
@@ -250,7 +257,7 @@ export const getLotProjectPaymentLogs = async (req, res) => {
             )${archivedFilters.sql}
           ORDER BY ${archiveTime} DESC, ar.source_commission_release_id DESC LIMIT 300
         `, [project.lot_project_id, ...archivedFilters.values]);
-        sellerLogs.push(...archiveRows.map((row) => mapSellerReleaseAuditRow(row, projectName, dateTimeText)));
+        sellerReleaseRows.push(...archiveRows);
       }
     }
 
@@ -288,6 +295,10 @@ export const getLotProjectPaymentLogs = async (req, res) => {
       }
     }
 
+    const sellerMethods = await resolveSellerReleaseAuditMethods(connection, sellerReleaseRows, project.lot_project_id, tableExists);
+    const sellerLogs = sellerReleaseRows.map((row) => mapSellerReleaseAuditRow({
+      ...row, payment_method: sellerMethods.get(String(row.release_id)),
+    }, projectName, dateTimeText));
     const { entries: logs, stats } = combineProjectPaymentAudit(paymentLogs, sellerLogs, companyLogs);
 
     return res.json({

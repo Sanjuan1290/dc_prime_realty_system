@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   mapSellerReleaseAuditRow, mapCompanyProfitAuditRow, combineProjectPaymentAudit,
+  formatPaymentAuditMethod, resolveSellerReleaseAuditMethods,
 } from '../services/projectPaymentAuditEvents.js';
 
 const root = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
@@ -13,7 +14,8 @@ const controllerSource = source('SERVER/SYSTEM/controllers/Lot_Projects/PaymentL
 const clientSource = source('CLIENT/SYSTEM/src/pages/Lot_Projects/PaymentLogs.jsx');
 
 const sellerRelease = {
-  release_id: 53, commission_role: 'unit_manager', release_stage: '1st Release', release_entry_mode: 'historical',
+  release_id: 53, commission_id: 201, receipt_id: 82,
+  commission_role: 'unit_manager', release_stage: '1st Release', release_entry_mode: 'historical',
   net_release_amount: 2496, actual_release_date: '2026-09-07', action_at: '2026-10-12 10:00:00', recorded_at: '2026-10-12 10:00:00',
   seller_display_name_snapshot: 'Rowena Moreno', account_reference: 'ACCT-1', account_status: 'active',
   unit: 'LA-1805', buyer: 'Buyer A', receipt_reference: 'POI-53', first_name: 'Admin', last_name: 'Accountant',
@@ -76,6 +78,40 @@ test('missing seller Proof of Income reference is identified, never invented', (
   const row = mapSellerReleaseAuditRow({ ...sellerRelease, receipt_reference: null }, 'Bailen Project', String);
   assert.equal(row.referenceId, 'Release #53');
   assert.match(row.actionDescription, /No linked Proof of Income/);
+});
+
+test('method labels use the saved value consistently and distinguish missing evidence', () => {
+  for (const [saved, label] of [
+    ['cash', 'Cash'], ['Cash', 'Cash'], ['bank_transfer', 'Bank Transfer'], ['Bank', 'Bank Transfer'],
+    ['check', 'Check'], ['gcash', 'GCash'], ['other', 'Other'], ['', 'Not recorded'],
+  ]) assert.equal(formatPaymentAuditMethod(saved), label);
+  const row = mapSellerReleaseAuditRow({ ...sellerRelease, receipt_reference: 'CASH-20261124-LA1806-SR53' }, 'Bailen', String);
+  assert.equal(row.paymentMethod, 'Not recorded');
+});
+
+test('seller methods require matching release and commission evidence and respect the linked receipt', async () => {
+  const releases = [sellerRelease, { release_id: 54, commission_id: 202 }, { release_id: 55, commission_id: 203, receipt_id: 84 },
+    { release_id: 56, commission_id: 204, receipt_id: 85 }, { release_id: 57, commission_id: 205 }];
+  const entry = (entity_id, evidence) => ({ entity_id, evidence });
+  const queries = [];
+  const connection = { query: async (sql, params) => {
+    queries.push({ sql, params });
+    if (sql.includes('FROM audit_logs\n')) return [[
+      entry('201', JSON.stringify({ releaseId: 53, receiptId: 82, projectId: 14, paymentMethod: 'cash' })),
+      entry('205', { releaseId: 54, paymentMethod: 'bank_transfer' }),
+      entry('203', { releaseId: 55, receiptId: 999, paymentMethod: 'cash' }),
+      entry('204', { releaseId: 56, receiptId: 85, paymentMethod: 'cash' }),
+      entry('205', { releaseId: 57, projectId: 99, paymentMethod: 'cash' }),
+    ]];
+    if (sql.includes('FROM operational_reviews')) return [[
+      entry('203', { releaseId: 55, receiptId: 84, paymentMethod: 'check' }),
+      entry('204', { releaseId: 56, receiptId: 85, paymentMethod: 'bank_transfer' }),
+    ]];
+    return [[entry('202', { releaseId: 54, paymentMethod: 'bank_transfer' })]];
+  } };
+  const methods = await resolveSellerReleaseAuditMethods(connection, releases, 14, async () => true);
+  assert.deepEqual(Object.fromEntries(methods), { 53: 'Cash', 54: 'Bank Transfer', 55: 'Check' });
+  assert.deepEqual(queries[2].params, ['202', '205', '54', '57']);
 });
 
 test('mixed audit entries sort by recorded action timestamp and do not combine incoming/outgoing currency amounts', () => {
@@ -145,6 +181,8 @@ const buildHandler = (permission, exists = true, archivedRows = []) => {
       if (sql.includes('FROM lot_project_commission_releases r')) return [[sellerRelease]];
       if (sql.includes('FROM lot_project_network_profit_releases r')) return [[companyRelease]];
       if (sql.includes('FROM lot_project_archived_commission_releases ar')) return [archivedRows];
+      if (sql.includes('FROM audit_logs\n')) return [[{entity_id:'201',evidence:{releaseId:53,receiptId:82,paymentMethod:'cash'}}]];
+      if (sql.includes('FROM operational_reviews') || sql.includes('FROM audit_logs_archive')) return [[]];
       throw new Error(`Unexpected SQL: ${sql}`);
     },
     release: () => { released = true; },
@@ -158,6 +196,7 @@ const buildHandler = (permission, exists = true, archivedRows = []) => {
     toNumber: Number, isDateOnly: (value) => /^\d{4}-\d{2}-\d{2}$/.test(value),
     resolveAuditCategory: (value) => ['buyer_payment', 'seller_commission', 'company_profit'].includes(value) ? value : 'all',
     mapSellerReleaseAuditRow, mapCompanyProfitAuditRow, combineProjectPaymentAudit,
+    formatPaymentAuditMethod, resolveSellerReleaseAuditMethods,
     roleHasPermission: () => permission, PERMISSIONS: { LOT_COMMISSIONS_VIEW: 'lot_project.commissions.view' },
   };
   const handler = new Function(...Object.keys(dependencies), `${handlerBody}\nreturn getLotProjectPaymentLogs;`)(...Object.values(dependencies));
@@ -176,6 +215,7 @@ test('runtime: payment log endpoint returns buyer payment, seller release, and C
   const response = await invoke(testCase.handler);
   assert.equal(response.status, 200);
   assert.equal(response.body.data.length, 3);
+  assert.deepEqual(response.body.data.map((row) => row.paymentMethod), ['Bank Transfer', 'Cash', 'Bank Transfer']);
   assert.equal(response.body.stats.released, 2);
   assert.ok(testCase.queries.some(({ sql }) => sql.includes('FROM lot_project_commission_releases r')));
   assert.ok(testCase.queries.some(({ sql }) => sql.includes('FROM lot_project_network_profit_releases r')));

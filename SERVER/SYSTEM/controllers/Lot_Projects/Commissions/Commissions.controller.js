@@ -1598,6 +1598,7 @@ export const updateLotProjectCommission = async (req, res) => {
             receiptId: Number(receiptInsert.insertId),
             receiptDate: receiptDetails.receiptDate,
             receiptReference: receiptDetails.referenceNumber,
+            paymentMethod: releasePaymentMethod,
             actualReleaseDate,
             releaseMode: releaseEntryMode,
             historicalReleaseNote,

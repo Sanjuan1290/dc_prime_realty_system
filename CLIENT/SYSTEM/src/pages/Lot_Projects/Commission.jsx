@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FiDollarSign, FiEye, FiRefreshCw, FiSearch, FiUsers } from 'react-icons/fi'
 import PageHeader from '../../components/Shared/PageHeader'
@@ -19,6 +19,21 @@ const money = (value) => new Intl.NumberFormat('en-PH', {
 }).format(Number(value || 0))
 
 const pageSizeOptions = [10, 25, 50]
+
+const CommissionUnit = ({ record, projectSlug, canViewProfile }) => {
+  if (!canViewProfile || !projectSlug || !Number.isSafeInteger(record.listingId) || record.listingId <= 0) {
+    return record.unit
+  }
+
+  return (
+    <Link
+      to={`/portal/lot-projects/${encodeURIComponent(projectSlug)}/listings/${record.listingId}?tab=unit`}
+      className="rounded-sm underline underline-offset-2 hover:text-blue-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+    >
+      {record.unit}
+    </Link>
+  )
+}
 
 const StatCard = ({ label, value, tone = 'slate', isMoney = true }) => {
   const styles = {
@@ -104,6 +119,7 @@ const Commission = () => {
   const reviewEntityType = searchParams.get('reviewEntityType') || ''
   const { data: currentUserData } = useCurrentUser()
   const user = currentUserData?.user
+  const canViewProfile = hasPermission(user, PERMISSIONS.LOT_LISTING_PROFILE_VIEW)
   const canRelease = hasPermission(user, PERMISSIONS.LOT_COMMISSIONS_RELEASE)
   const canHold = hasPermission(user, PERMISSIONS.LOT_COMMISSIONS_HOLD)
   const canUnhold = hasPermission(user, PERMISSIONS.LOT_COMMISSIONS_UNHOLD)
@@ -439,7 +455,7 @@ const Commission = () => {
 
               {!totalsLoading && !totalsError && paginatedRecords.map((record) => (
                 <tr key={record.id} className="transition hover:bg-slate-50">
-                  <td className="px-4 py-4 font-black text-blue-700">{record.unit}</td>
+                  <td className="px-4 py-4 font-black text-blue-700"><CommissionUnit record={record} projectSlug={projectSlug} canViewProfile={canViewProfile} /></td>
                   <td className="px-4 py-4 font-black text-slate-950">{record.client}</td>
                   <td className="px-4 py-4">
                     <div className="inline-flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1 text-xs font-black text-slate-700">
@@ -484,7 +500,7 @@ const Commission = () => {
             <article key={record.id} className="rounded-2xl border border-slate-200 p-4 shadow-sm">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <p className="text-sm font-black text-blue-700">{record.unit}</p>
+                  <p className="text-sm font-black text-blue-700"><CommissionUnit record={record} projectSlug={projectSlug} canViewProfile={canViewProfile} /></p>
                   <p className="mt-1 text-base font-black text-slate-950">{record.client}</p>
                   <p className="mt-1 text-xs font-semibold text-slate-500">{record.sellerCount} seller{record.sellerCount === 1 ? '' : 's'} · {record.sellerGroupLabel}{record.hasCompanyProfit ? ' · + Company Profit' : ''}</p>
                 </div>
