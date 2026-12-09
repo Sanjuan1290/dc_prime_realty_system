@@ -12,7 +12,7 @@ import ReleasePayrollModal from './ReleasePayrollModal'
 import PayrollSettingsModal from './PayrollSettingsModal'
 import SignedSalaryReceiptsModal from './SignedSalaryReceiptsModal'
 import { useFetch, useFetchPost } from '../../../utils/useFetch'
-import { employmentLabel, formatPayrollDate, money, payrollStatusLabel, payrollStatusTone } from './payrollFormatters'
+import { employmentLabel, formatPayrollDate, formatPayrollPercentage, hourlyRatePercent, money, payrollPremiumRates, payrollStatusLabel, payrollStatusTone } from './payrollFormatters'
 import PayrollRateExplanation from './PayrollRateExplanation.jsx'
 import { formatPayrollDuration } from './payrollTimeFormat.mjs'
 import StatutoryBreakdown from './StatutoryBreakdown'
@@ -25,7 +25,7 @@ const MoneyRow = ({ label, value, strong = false }) => <div className={`flex ite
 
 const dayTypeLabel = (value) => ({ regular: 'Regular', double_pay: 'Double Pay', regular_holiday: 'Regular Holiday', special_holiday: 'Special Holiday', company_event: 'Company Event' }[value] || value || '—')
 const stateLabel = (row) => row.absence ? 'Absent' : row.state ? String(row.state).replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()) : '—'
-const settingValue = (value, suffix = '') => value === null || value === undefined ? 'Not configured' : `${Number(value)}${suffix}`
+const statutoryRuleLabels = { company: 'Salary policy', sss: 'SSS', philhealth: 'PhilHealth', pagibig: 'Pag-IBIG', bir: 'BIR withholding' }
 
 const SalaryDetailModal = ({ payrollId, canManagePayrollSettings = false, initialTab = 'salary', canRecalculate = false, canFinalize = false, canRelease = false, canPrintReceipt = false, canExportReceipt = false, historyMode = false, onClose, onUpdated }) => {
   const queryClient = useQueryClient()
@@ -38,7 +38,7 @@ const SalaryDetailModal = ({ payrollId, canManagePayrollSettings = false, initia
   const [showFinalReview, setShowFinalReview] = useState(false)
   const [showReceipt, setShowReceipt] = useState(false)
   const [showRelease, setShowRelease] = useState(false)
-  const [showPayrollSettings, setShowPayrollSettings] = useState(false)
+  const [payrollSettingsSection, setPayrollSettingsSection] = useState(null)
   const [showSignedReceipts, setShowSignedReceipts] = useState(false)
 
   useEffect(() => setTab(initialTab), [initialTab, payrollId])
@@ -50,7 +50,23 @@ const SalaryDetailModal = ({ payrollId, canManagePayrollSettings = false, initia
   })
   const payroll = query.data?.data || null
   const statutory = payroll?.statutory_calculation
+  const isDraft = payroll?.payroll_status === 'draft'
   const officialStatus = ['finalized', 'corrected', 'released'].includes(String(payroll?.payroll_status || '').toLowerCase())
+  const rulesToReview = statutory?.ruleVersions ? Object.entries(statutoryRuleLabels)
+    .filter(([type]) => !statutory.ruleVersions[type]?.approved_by) : []
+  const statutoryNotice = isDraft && rulesToReview.length > 0 && (
+    <section className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+      <h3 className="font-bold">Payroll rules needed for this draft</h3>
+      <ul className="list-disc space-y-1 pl-5">
+        {rulesToReview.map(([type, label]) => <li key={type}>
+          {label} · {statutory.ruleVersions[type] ? 'Awaiting approval' : 'No matching rule'}
+        </li>)}
+      </ul>
+      <p>Salary policy covers the full cutoff. Contribution rules use {formatPayrollDate(payroll.period_end)}. BIR withholding uses the pay date of {formatPayrollDate(statutory.tax?.date || payroll.scheduled_release_date)}.</p>
+      <p>{canManagePayrollSettings ? 'Review and approve the applicable rule versions, then recalculate this draft.' : 'Ask a payroll settings administrator to review and approve the applicable rules.'}</p>
+      {canManagePayrollSettings && <button type="button" onClick={() => setPayrollSettingsSection('statutory')} className="rounded-lg border border-amber-400 bg-white px-3 py-2 text-xs font-bold hover:bg-amber-100">Open Contribution and Tax Rules</button>}
+    </section>
+  )
 
   const recalcMutation = useMutation({
     mutationFn: () => useFetchPost(`/employee-payroll/drafts/${payrollId}/recalculate`, {}, { confirmationHandled: 'compact' }),
@@ -118,7 +134,7 @@ const SalaryDetailModal = ({ payrollId, canManagePayrollSettings = false, initia
                   <p className="mt-1 text-xs text-amber-900">Check the items below. Update the settings and recalculate Draft payroll before finalizing.</p>
                 </div>
                 {payroll.calculation_warnings.some((warning) => /attendance bonus|payroll settings|premium/i.test(warning)) && canManagePayrollSettings ?
-                  <button type="button" onClick={() => setShowPayrollSettings(true)} className="rounded-lg border border-amber-400 bg-white px-3 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100">{payroll.calculation_warnings.some((warning) => /attendance bonus/i.test(warning)) ? 'Set Attendance Bonus Rule' : 'Open Payroll Settings'}</button> : null}
+                  <button type="button" onClick={() => setPayrollSettingsSection(payroll.calculation_warnings.some((warning) => /attendance bonus/i.test(warning)) ? 'attendance-bonus' : 'general')} className="rounded-lg border border-amber-400 bg-white px-3 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100">{payroll.calculation_warnings.some((warning) => /attendance bonus/i.test(warning)) ? 'Set Attendance Bonus Rule' : 'Open Payroll Settings'}</button> : null}
               </div>
               <ul className="mt-3 list-disc space-y-1 pl-5 text-sm leading-6 text-amber-950">{payroll.calculation_warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
               {payroll.calculation_warnings.some((warning) => /attendance bonus/i.test(warning)) && !canManagePayrollSettings ? <p className="mt-2 text-xs font-semibold text-amber-900">Ask an account with Manage Payroll Settings access to approve the bonus policy.</p> : null}
@@ -157,12 +173,8 @@ const SalaryDetailModal = ({ payrollId, canManagePayrollSettings = false, initia
             <section className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-black uppercase tracking-wide text-slate-500">Applied Payroll Settings</h3><span className="text-xs font-bold text-slate-500">Revision {payroll.payroll_settings_snapshot?.settings_revision ?? '—'}</span></div>
               <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                <Metric label="Regular Overtime" value={settingValue(payroll.payroll_settings_snapshot?.regular_ot_multiplier, '×')} />
-                <Metric label="Rest-Day Work" value={settingValue(payroll.payroll_settings_snapshot?.rest_day_ot_multiplier, '×')} />
-                <Metric label="Holiday Pay Rate" value={payroll.payroll_settings_snapshot?.regular_holiday_multiplier === payroll.payroll_settings_snapshot?.special_holiday_multiplier
-                  ? settingValue(payroll.payroll_settings_snapshot?.regular_holiday_multiplier, '×')
-                  : `Regular: ${settingValue(payroll.payroll_settings_snapshot?.regular_holiday_multiplier, '×')} / Special: ${settingValue(payroll.payroll_settings_snapshot?.special_holiday_multiplier, '×')}`} />
-                <Metric label="Night Shift Differential" value={settingValue(payroll.payroll_settings_snapshot?.night_differential_percentage, '%')} />
+                {payrollPremiumRates.map(([key, label]) => <Metric key={key} label={label} value={formatPayrollPercentage(hourlyRatePercent(payroll.payroll_settings_snapshot?.[key]))} />)}
+                <Metric label="Night Shift Extra Pay" value={formatPayrollPercentage(payroll.payroll_settings_snapshot?.night_differential_percentage)} />
               </div>
             </section>
 
@@ -172,10 +184,11 @@ const SalaryDetailModal = ({ payrollId, canManagePayrollSettings = false, initia
               <p className="mt-3 text-xs font-semibold text-slate-500">Attendance calculated through {formatPayrollDate(payroll.attendance_calculated_through, { short: true })}. Regular working day: {Number(payroll.regular_working_minutes_snapshot || 0)} minutes.</p>
             </section>
 
+            {statutoryNotice}
             {statutory ? <StatutoryBreakdown detail={statutory} /> : <section className="grid gap-4 lg:grid-cols-3">
               <div className="rounded-2xl border border-slate-200 p-4"><h3 className="border-b border-slate-200 pb-3 text-sm font-black uppercase tracking-wide text-slate-500">Earnings</h3><div className="divide-y divide-slate-100"><MoneyRow label="Basic Pay This Period" value={payroll.half_month_basic} /><MoneyRow label="Overtime Pay" value={payroll.overtime_pay} /><MoneyRow label="Rest-Day Overtime Rate" value={payroll.rest_day_overtime_pay} /><MoneyRow label="Regular Holiday Pay" value={payroll.regular_holiday_pay} /><MoneyRow label="Special Holiday Pay" value={payroll.special_holiday_pay} /><MoneyRow label="Night Differential" value={payroll.night_differential_pay} /><MoneyRow label="Manual Additions" value={payroll.manual_additions_total} /></div></div>
               <div className="rounded-2xl border border-slate-200 p-4"><h3 className="border-b border-slate-200 pb-3 text-sm font-black uppercase tracking-wide text-slate-500">Allowances</h3><div className="divide-y divide-slate-100"><MoneyRow label="Rice Allowance" value={payroll.rice_allowance} /><MoneyRow label="Transportation" value={payroll.transportation_allowance} /><MoneyRow label="Attendance Bonus" value={payroll.attendance_bonus} /></div></div>
-              <div className="rounded-2xl border border-slate-200 p-4"><h3 className="border-b border-slate-200 pb-3 text-sm font-black uppercase tracking-wide text-slate-500">Deductions and Take-Home Pay</h3><div className="divide-y divide-slate-100"><MoneyRow label="Late or Absent Time" value={payroll.attendance_deduction} /><MoneyRow label="Manual Deductions" value={payroll.manual_deductions_total} /><MoneyRow label="Take-Home Pay" value={payroll.net_fund_release} strong /></div></div>
+              <div className="rounded-2xl border border-slate-200 p-4"><h3 className="border-b border-slate-200 pb-3 text-sm font-black uppercase tracking-wide text-slate-500">Deductions and Take-Home Pay</h3><div className="divide-y divide-slate-100"><MoneyRow label="Late or Absent Time" value={payroll.attendance_deduction} /><MoneyRow label="Manual Deductions" value={payroll.manual_deductions_total} />{isDraft ? <p className="py-2.5 text-sm font-semibold text-amber-800">Recalculate this draft to update take-home pay.</p> : <MoneyRow label="Take-Home Pay" value={payroll.net_fund_release} strong />}</div></div>
             </section>}
             {statutory && canRecalculate && payroll.payroll_status === 'draft' && <PayrollAdjustments
               payrollId={payrollId} detail={statutory} onChanged={() => recalcMutation.mutate()}
@@ -189,6 +202,7 @@ const SalaryDetailModal = ({ payrollId, canManagePayrollSettings = false, initia
             {payroll.payroll_status === 'released' ? <section className="rounded-2xl border border-emerald-300 bg-emerald-50 p-4"><div className="flex items-start gap-3"><FiCheckCircle className="mt-0.5 shrink-0 text-emerald-700" /><div><p className="font-black text-emerald-950">Fund Release Recorded</p><p className="mt-1 text-sm font-semibold leading-6 text-emerald-900">Released {payroll.released_date ? formatPayrollDate(payroll.released_date) : '—'}{payroll.released_by_name ? ` by ${payroll.released_by_name}` : ''}. The approved salary amounts are kept in the receipt.</p>{payroll.release_reference ? <p className="mt-1 text-sm font-bold text-emerald-900">Reference: {payroll.release_reference}</p> : null}{payroll.release_notes ? <p className="mt-1 whitespace-pre-wrap text-sm font-semibold text-emerald-900">Notes: {payroll.release_notes}</p> : null}</div></div></section> : null}
           </div> : null}
           {payroll && tab === 'tax' && <>
+            {statutoryNotice}
             <StatutoryBreakdown detail={statutory} taxOnly />
             {statutory && canRecalculate && canManagePayrollSettings && payroll.payroll_status === 'draft' && <PayrollTaxAssessment
               payrollId={payrollId} tax={statutory.tax} periodEnd={payroll.period_end}
@@ -224,7 +238,7 @@ const SalaryDetailModal = ({ payrollId, canManagePayrollSettings = false, initia
         </footer>
       </div>
       {showSignedReceipts && payroll ? <SignedSalaryReceiptsModal payrollId={payrollId} employeeName={payroll.employee_name_snapshot} canUpload={canRelease} canPrint={canPrintReceipt} canExport={canExportReceipt} onClose={() => setShowSignedReceipts(false)} /> : null}
-      {showPayrollSettings ? <PayrollSettingsModal initialSection={payroll?.calculation_warnings?.some((warning) => /attendance bonus/i.test(warning)) ? 'attendance-bonus' : null} onClose={() => setShowPayrollSettings(false)} onSaved={() => { setShowPayrollSettings(false); setAlert({ type: 'success', message: payroll?.payroll_status === 'draft' ? 'Payroll Settings saved. Recalculate this Draft to apply the new policy.' : 'Payroll Settings saved. Existing finalized payroll history is unchanged.' }); queryClient.invalidateQueries({ queryKey: ['employee-salary'] }); }} /> : null}
+      {payrollSettingsSection ? <PayrollSettingsModal initialSection={payrollSettingsSection} onClose={() => setPayrollSettingsSection(null)} onSaved={() => { setAlert({ type: 'success', message: payroll?.payroll_status === 'draft' ? 'Payroll Settings saved. Recalculate this draft to apply the updated policy.' : 'Payroll Settings saved.' }); queryClient.invalidateQueries({ queryKey: ['employee-salary'] }); }} /> : null}
       {showFinalReview ? <FinalizePayrollModal payrollId={payrollId} onClose={() => setShowFinalReview(false)} onFinalized={(result) => { setAlert({ type: 'success', message: result?.message || 'Payroll finalized.' }); queryClient.invalidateQueries({ queryKey: ['employee-salary-detail', payrollId] }); queryClient.invalidateQueries({ queryKey: ['employee-salary-receipt', payrollId] }); onUpdated?.() }} /> : null}
       {showUndo&&payroll?<UndoPayrollModal payroll={payroll} onClose={()=>setShowUndo(false)} onUndone={result=>{setShowUndo(false);setAlert({type:'success',message:result.message});for(const key of ['employee-salary','employee-salary-detail','employee-salary-receipt','employee-salary-history','hr-audit'])queryClient.invalidateQueries({queryKey:[key]});onUpdated?.()}}/>:null}
       {undoReceipt?<FundReleaseReceiptModal payrollId={payrollId} undoId={undoReceipt} onClose={()=>setUndoReceipt(null)}/>:null}

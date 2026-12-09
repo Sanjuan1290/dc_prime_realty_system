@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx-js-style'
+import XLSX from 'xlsx-js-style'
 
 const COLUMN_COUNT = 13
 const DAY_NAMES = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY']
@@ -73,13 +73,9 @@ const toUtcDate = (value) => {
   return new Date(Date.UTC(year, month - 1, day))
 }
 
-const formatLongDate = (value) => {
-  const date = toUtcDate(value)
-  if (!date) return String(value || '')
-  return new Intl.DateTimeFormat('en-US', {
-    month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC',
-  }).format(date)
-}
+const attendancePeriodFormat = new Intl.DateTimeFormat('en-US', {
+  month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC',
+})
 
 const middleInitial = (value) => {
   const text = String(value || '').trim()
@@ -387,7 +383,7 @@ const applyDataNumberFormats = (sheet, sheetRow, values) => {
   if (typeof values[11] === 'number') setCell(sheet, zeroBased, 11, values[11], sheet[cellRef(zeroBased, 11)]?.s, 'h:mm:ss')
 }
 
-const buildEmployeeSheet = (employee, data, cutoffLabel) => {
+const buildEmployeeSheet = (employee, data, periodHeading) => {
   const { dates, attendance, restDayAssignments, daySettings, schedule, generatedAt } = data
   const attendanceMap = new Map(
     attendance
@@ -441,7 +437,7 @@ const buildEmployeeSheet = (employee, data, cutoffLabel) => {
   sheet['!pageSetup'] = { orientation: 'landscape', fitToWidth: 1, fitToHeight: 0, paperSize: 9 }
 
   setCell(sheet, 0, 0, employeeHeaderName(employee), { font: { name: 'Arial', sz: 12, bold: true, color: { rgb: COLORS.black } }, alignment: center })
-  setCell(sheet, 1, 0, `${formatLongDate(String(generatedAt || '').slice(0, 10))} (${cutoffLabel})`, { font: { name: 'Arial', sz: 11, bold: true, color: { rgb: COLORS.black } }, alignment: center })
+  setCell(sheet, 1, 0, periodHeading, { font: { name: 'Arial', sz: 11, bold: true, color: { rgb: COLORS.black } }, alignment: center })
 
   const headers = [
     'Day', 'Date', 'Time IN', 'Time OUT', 'Total Hours Worked', 'Total Time Late',
@@ -532,13 +528,13 @@ const buildEmployeeSheet = (employee, data, cutoffLabel) => {
   setCell(sheet, idRow, 2, '______________________________', textStyle(COLORS.black, false, 'left'))
   setCell(sheet, idRow + 1, 0, 'Name of Employee:', textStyle(COLORS.black, true, 'right'))
   setCell(sheet, idRow + 1, 2, displayEmployeeName(employee), textStyle(COLORS.black, true, 'left'))
-  setCell(sheet, idRow + 2, 0, 'Date', textStyle(COLORS.black, true, 'right'))
+  setCell(sheet, idRow + 2, 0, 'Export Date', textStyle(COLORS.black, true, 'right'))
   setCell(sheet, idRow + 2, 2, toUtcDate(String(generatedAt || '').slice(0, 10)), textStyle(COLORS.black, true, 'left'), 'mm/dd/yyyy')
 
   return sheet
 }
 
-export const buildAttendanceWorkbook = (payload, { cutoffLabel = '' } = {}) => {
+export const buildAttendanceWorkbook = (payload) => {
   const data = payload?.data || payload || {}
   const employees = Array.isArray(data.employees) ? data.employees : []
   const dates = Array.isArray(data.dates) ? data.dates : []
@@ -555,17 +551,21 @@ export const buildAttendanceWorkbook = (payload, { cutoffLabel = '' } = {}) => {
 
   const workbook = XLSX.utils.book_new()
   const usedSheetNames = new Set()
+  const periodHeading = attendancePeriodFormat.formatRange(
+    toUtcDate(data.dateFrom || dates[0]),
+    toUtcDate(data.dateTo || dates.at(-1)),
+  )
   employees.forEach((employee) => {
-    const sheet = buildEmployeeSheet(employee, data, cutoffLabel)
+    const sheet = buildEmployeeSheet(employee, data, periodHeading)
     const name = uniqueSheetName(`${employee.last_name || ''}, ${employee.first_name || ''}`, usedSheetNames)
     XLSX.utils.book_append_sheet(workbook, sheet, name)
   })
   return workbook
 }
 
-export const downloadAttendanceWorkbook = (payload, { cutoffLabel = '' } = {}) => {
+export const downloadAttendanceWorkbook = (payload) => {
   const data = payload?.data || payload || {}
-  const workbook = buildAttendanceWorkbook(data, { cutoffLabel })
+  const workbook = buildAttendanceWorkbook(data)
   const safeFrom = dateOnly(data.dateFrom || 'attendance')
   const safeTo = dateOnly(data.dateTo || safeFrom)
   const filename = `D&C_Prime_Attendance_${safeFrom}_to_${safeTo}.xlsx`

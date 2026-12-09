@@ -20,29 +20,45 @@ const common = ['payroll_reference', 'employee_code', 'employee_name', 'departme
 
 export function summarizePayrollRegister(rows) {
   const summary = { employeeCount: 0, basic: 0, allowances: 0, gross: 0, statutory: 0, other: 0, deductions: 0, net: 0,
-    employer: 0, employerCost: 0, released: 0, pendingRelease: 0, pendingCalculation: 0 };
+    employer: 0, employerCost: 0, released: 0, pendingRelease: 0, pendingCalculation: 0,
+    draftCount: 0, pendingReleaseCount: 0, releasedCount: 0 };
+  const unavailable = new Set();
+  const addAmount = (key, value) => {
+    if (value == null) unavailable.add(key);
+    else summary[key] += value;
+  };
   for (const row of rows) {
     if (row.payroll_status === 'cancelled') continue;
     const detail = row.statutory_calculation;
-    const net = detail ? detail.net : centavos(row.net_fund_release);
+    const isDraft = row.payroll_status === 'draft';
+    const net = detail ? detail.net : isDraft || row.net_fund_release == null ? null : centavos(row.net_fund_release);
     const gross = detail?.gross ?? centavos(row.gross_pay);
     const other = detail?.other ?? (centavos(row.attendance_deduction) + centavos(row.manual_deductions_total));
     summary.employeeCount++;
-    summary.basic += centavos(row.half_month_basic);
-    summary.allowances += detail
-      ? detail.earnings.filter(line => ['rice_allowance', 'transportation_allowance', 'attendance_bonus', 'other_allowance'].includes(line.category)).reduce((sum, line) => sum + line.amount, 0)
-      : centavos(row.rice_allowance) + centavos(row.transportation_allowance) + centavos(row.attendance_bonus);
+    summary.basic += detail?.basic ?? centavos(row.half_month_basic);
+    summary.allowances += detail?.allowances
+      ?? (centavos(row.rice_allowance) + centavos(row.transportation_allowance) + centavos(row.attendance_bonus));
     summary.gross += gross;
     summary.other += other;
-    summary.statutory += detail?.statutory || 0;
-    summary.deductions += detail?.totalDeductions ?? other;
-    summary.net += net || 0;
-    summary.employer += detail?.employer || 0;
-    summary.employerCost += detail?.employerCost ?? gross;
-    if (detail && net === null) summary.pendingCalculation++;
-    if (row.payroll_status === 'released') summary.released += net || 0;
-    if (['finalized', 'corrected'].includes(row.payroll_status)) summary.pendingRelease += net || 0;
+    addAmount('statutory', detail?.statutory);
+    addAmount('deductions', detail?.totalDeductions);
+    addAmount('net', net);
+    addAmount('employer', detail?.employer);
+    addAmount('employerCost', detail?.employerCost);
+    if (isDraft) {
+      summary.draftCount++;
+      if (net == null || detail?.employerCost == null) summary.pendingCalculation++;
+    }
+    if (row.payroll_status === 'released') {
+      summary.releasedCount++;
+      addAmount('released', net);
+    }
+    if (['finalized', 'corrected'].includes(row.payroll_status)) {
+      summary.pendingReleaseCount++;
+      addAmount('pendingRelease', net);
+    }
   }
+  for (const key of unavailable) summary[key] = null;
   return summary;
 }
 

@@ -27,7 +27,6 @@ const dateRangeForMode = ({ month, mode, customFrom, customTo }) => {
     return {
       dateFrom: customFrom,
       dateTo: customTo,
-      cutoffLabel: `${customFrom || 'Custom'} - ${customTo || ''}`,
     }
   }
 
@@ -36,14 +35,12 @@ const dateRangeForMode = ({ month, mode, customFrom, customTo }) => {
     return {
       dateFrom: `${month}-16`,
       dateTo: `${month}-${String(lastDay).padStart(2, '0')}`,
-      cutoffLabel: `16-${lastDay}`,
     }
   }
 
   return {
     dateFrom: `${month}-01`,
     dateTo: `${month}-15`,
-    cutoffLabel: '1-15',
   }
 }
 
@@ -79,7 +76,7 @@ const AttendanceExportModal = ({ onClose }) => {
       const query = new URLSearchParams({ dateFrom: range.dateFrom, dateTo: range.dateTo }).toString()
       const result = await useFetch(`/attendance/export-data?${query}`, { timeoutMs: 120000 })
       const baseData = result?.data || result || {}
-      const filename = downloadAttendanceWorkbook(baseData, { cutoffLabel: range.cutoffLabel })
+      const filename = downloadAttendanceWorkbook(baseData)
       setNotice({ type: 'success', message: `${filename} was generated successfully.` })
     } catch (error) {
       setNotice({ type: 'error', message: error?.message || 'Attendance Excel export failed.' })

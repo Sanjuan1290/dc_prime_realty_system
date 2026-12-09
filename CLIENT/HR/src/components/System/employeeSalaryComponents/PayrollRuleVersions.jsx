@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { requestApi } from '../../../utils/apiClient'
 import StatusAlert from '../../Shared/StatusAlert'
+import { formatPayrollPercentage, hourlyRateFactor, hourlyRatePercent } from './payrollFormatters'
 
 const agencies = { company: 'Salary & Earnings Policy', sss: 'SSS', philhealth: 'PhilHealth', pagibig: 'Pag-IBIG', bir: 'BIR Withholding' }
 const referenceSources = {
@@ -29,7 +30,24 @@ const percentToBasisPoints = (value) => {
 const rows = (value, rateColumns = []) => String(value || '').trim().split(/\r?\n/).map(line =>
   line.split(',').map((cell, index) => rateColumns.includes(index) ? percentToBasisPoints(cell) : cell.trim()))
 
-export default function PayrollRuleVersions() {
+const restDayRateKeys = ['regular', 'regular_overtime', 'special', 'special_overtime']
+const extraPayFactor = value => {
+  const rate = String(value ?? '').trim()
+  if (!rate) return null
+  if (!/^\d{1,4}(?:\.\d{1,2})?$/.test(rate) || Number(rate) <= 0 || Number(rate) > 1000) {
+    throw new Error('Enter an approved rest-day rate greater than 0% and up to 1,000%, with up to two decimal places.')
+  }
+  return hourlyRateFactor(rate)
+}
+const displayCompanyRules = ({ restDayOvertimeRate, restDayHolidayRates, ...rules }) => ({
+  ...rules,
+  'Rest-Day Overtime Rate': formatPayrollPercentage(hourlyRatePercent(restDayOvertimeRate)),
+  'Holiday Rates on a Rest Day': Object.fromEntries(restDayRateKeys.map(key =>
+    [key, formatPayrollPercentage(hourlyRatePercent(restDayHolidayRates?.[key]))])),
+})
+const Example = ({ children }) => <span className="font-normal text-slate-600">Ex. {children}</span>
+
+export default function PayrollRuleVersions({ initiallyOpen = false }) {
   const queryClient = useQueryClient()
   const query = useQuery({ queryKey: ['payroll-rule-versions'], queryFn: () => requestApi(path) })
   const [type, setType] = useState('company')
@@ -42,8 +60,8 @@ export default function PayrollRuleVersions() {
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState(null)
   const change = (name, value) => setValues(previous => ({ ...previous, [name]: value }))
-  const fieldInput = (name, label, opts = {}) => <label className={labelClass}>{label}<input {...opts} className={field} value={values[name] || ''} onChange={event => change(name, event.target.value)} /></label>
-  const brackets = (name, label, columns) => <label className={labelClass}>{label}<span className="font-normal text-slate-600">{columns}</span><textarea rows={4} className={`${field} font-mono`} value={values[name] || ''} onChange={event => change(name, event.target.value)} /></label>
+  const fieldInput = (name, label, example, inputMode = 'decimal') => <label className={labelClass}>{label}<input aria-label={label} inputMode={inputMode} className={field} value={values[name] || ''} onChange={event => change(name, event.target.value)} /><Example>{example}</Example></label>
+  const brackets = (name, label, columns, example) => <label className={labelClass}>{label}<span className="font-normal text-slate-600">{columns}</span><textarea aria-label={label} rows={4} className={`${field} font-mono`} value={values[name] || ''} onChange={event => change(name, event.target.value)} /><Example>{example}</Example></label>
   const config = () => {
     if (type === 'company') return {
       annual_workdays: Number(values.annual_workdays), ordinary_minutes: Number(values.ordinary_minutes),
@@ -51,8 +69,8 @@ export default function PayrollRuleVersions() {
       separation_proration: values.separation_proration || 'requires_review',
       earnings: Object.fromEntries(earnings.map(key => [key, { tax: rules[key]?.tax || '', sss: Boolean(rules[key]?.sss), pagibig: Boolean(rules[key]?.pagibig) }])),
       required_ids: required,
-      rest_day_holiday_rates: Object.fromEntries(['regular', 'regular_overtime', 'special', 'special_overtime'].map(key => [key, values[`rest_${key}`] || null])),
-      rest_day_overtime_rate: values.rest_day_overtime_rate || null,
+      rest_day_holiday_rates: Object.fromEntries(restDayRateKeys.map(key => [key, extraPayFactor(values[`rest_${key}`])])),
+      rest_day_overtime_rate: extraPayFactor(values.rest_day_overtime_rate),
     }
     if (type === 'sss') return { brackets: rows(values.brackets) }
     if (type === 'pagibig') return { maximum: values.maximum, brackets: rows(values.brackets, [1, 2]) }
@@ -77,19 +95,23 @@ export default function PayrollRuleVersions() {
     finally { setSaving(false) }
   }
 
-  return <details className="rounded-2xl border border-slate-200 bg-white p-4">
+  return <details open={initiallyOpen || undefined} className="rounded-2xl border border-slate-200 bg-white p-4">
     <summary className="cursor-pointer text-base font-bold text-slate-900">Effective-Dated Payroll, Contribution and Tax Rules</summary>
     <div className="mt-4 space-y-4">
       {notice && <StatusAlert type={notice.type} message={notice.message} />}
       {query.isError && <StatusAlert type="error" message={query.error.message} />}
+      {query.isLoading && <StatusAlert type="loading" message="Loading payroll rule versions…" />}
+      <p className="text-sm text-slate-700">Approve rules for the dates the draft uses. Salary policy must cover the full cutoff. Contribution rules use the cutoff end date, and BIR withholding uses the payroll pay date. Recalculate affected drafts after approval. The examples below show input formats.</p>
+      {query.isSuccess && !query.data?.data?.length && <p className="text-sm font-semibold text-amber-800">No rule versions have been saved.</p>}
       <ul className="divide-y divide-slate-100">
         {(query.data?.data || []).map(row => <li className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs" key={row.id}>
           <div className="min-w-0"><p className="font-bold">{agencies[row.rule_type]} · Effective {row.effective_from}{row.effective_until ? ` to ${row.effective_until}` : ''}</p><p className="break-all text-slate-600">{row.official_reference}</p>
-            <details className="mt-1"><summary className="cursor-pointer text-blue-800">Review Stored Rules</summary>
-              <p>Table amounts are stored in centavos. Percentage rates are in basis points.</p><pre className="mt-1 max-h-52 overflow-auto text-xs">{JSON.stringify(row.rules, null, 2)}</pre>
+            <details className="mt-1"><summary className="cursor-pointer text-blue-800">Review Saved Rules</summary>
+              {row.rule_type !== 'company' && <p>Table amounts are stored in centavos. Percentage rates are in basis points.</p>}
+              <pre className="mt-1 max-h-52 overflow-auto text-xs">{JSON.stringify(row.rule_type === 'company' && row.rules ? displayCompanyRules(row.rules) : row.rules, null, 2)}</pre>
             </details>
           </div>
-          {row.approved_by ? <span className="text-emerald-800">Approved · HR user {row.approved_by}</span> : <button type="button" disabled={saving} className={button} onClick={() => save(row.id)}>Approve Rule</button>}
+          {row.approved_by ? <span className="text-emerald-800">Approved · HR user {row.approved_by}</span> : <div className="flex items-center gap-2"><span className="text-amber-800">Awaiting approval</span><button type="button" disabled={saving} className={button} onClick={() => save(row.id)}>Approve Rule</button></div>}
         </li>)}
       </ul>
       <fieldset disabled={saving} className="space-y-3 border-t border-slate-200 pt-3">
@@ -97,27 +119,27 @@ export default function PayrollRuleVersions() {
         <div className="grid gap-3 sm:grid-cols-3">
           <label className={labelClass}>Rule Category<select className={field} value={type} onChange={event => { setType(event.target.value); setReference(''); setValues({}) }}>
             {Object.entries(agencies).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-          </select></label>
-          <label className={labelClass}>Effective From<input className={field} type="date" value={from} onChange={event => setFrom(event.target.value)} /></label>
-          <label className={labelClass}>Effective Until<input className={field} type="date" value={until} min={from} onChange={event => setUntil(event.target.value)} /></label>
+          </select><Example>SSS for monthly contribution brackets</Example></label>
+          <label className={labelClass}>Effective From<input className={field} type="date" value={from} onChange={event => setFrom(event.target.value)} /><Example>January 1, 2026</Example></label>
+          <label className={labelClass}>Effective Until<input className={field} type="date" value={until} min={from} onChange={event => setUntil(event.target.value)} /><Example>December 31, 2026. Leave blank for an ongoing rule.</Example></label>
         </div>
-        <label className={labelClass}>Official Reference or Company Approval Record<input className={field} maxLength={500} value={reference} onChange={event => setReference(event.target.value)} /></label>
+        <label className={labelClass}>Official Reference or Company Approval Record<input className={field} maxLength={500} value={reference} onChange={event => setReference(event.target.value)} /><Example>Issuance number and title, or company approval reference</Example></label>
         {referenceSources[type] && <p className="text-xs text-slate-600">Enter the precise applicable issuance. <a className="font-bold text-blue-700 underline" href={referenceSources[type]} target="_blank" rel="noreferrer">Open official reference</a></p>}
         {type === 'company' && <>
           <div className="grid gap-3 sm:grid-cols-2">
-            {fieldInput('annual_workdays', 'Annual Workday Divisor', { inputMode: 'numeric' })}
-            {fieldInput('ordinary_minutes', 'Ordinary Working Minutes per Day', { inputMode: 'numeric' })}
+            {fieldInput('annual_workdays', 'Annual Workday Divisor', '260 workdays', 'numeric')}
+            {fieldInput('ordinary_minutes', 'Ordinary Working Minutes per Day', '480 minutes for 8 hours', 'numeric')}
           </div>
           <p className="text-xs text-slate-600">Semi-monthly payroll collects monthly contributions on actual earnings in the second cutoff. Confirm this policy and the work schedule with the accountant or DOLE before approval.</p>
           <label className={labelClass}>Mid-Cutoff Separation<select className={field} value={values.separation_proration || 'requires_review'} onChange={event => change('separation_proration', event.target.value)}>
             <option value="requires_review">Requires Review</option><option value="scheduled_workdays">Prorate by Scheduled Workdays</option>
-          </select></label>
-          {fieldInput('rest_day_overtime_rate', 'Rest-Day Overtime Beyond Ordinary Hours (additional hourly multiplier)', { inputMode: 'decimal' })}
-          <fieldset className="grid gap-2 sm:grid-cols-2"><legend className="mb-2 text-xs font-bold text-slate-700">Holiday Work on an Assigned Rest Day (additional hourly multipliers)</legend>
-            {fieldInput('rest_regular', 'Regular Holiday', { inputMode: 'decimal' })}
-            {fieldInput('rest_regular_overtime', 'Regular Holiday Overtime', { inputMode: 'decimal' })}
-            {fieldInput('rest_special', 'Special Non-Working Holiday', { inputMode: 'decimal' })}
-            {fieldInput('rest_special_overtime', 'Special Non-Working Holiday Overtime', { inputMode: 'decimal' })}
+          </select><Example>Prorate by scheduled workdays through the last day of employment</Example></label>
+          {fieldInput('rest_day_overtime_rate', 'Rest-Day Overtime Beyond Ordinary Hours (%)', '120% of hourly basic pay')}
+          <fieldset className="grid gap-2 sm:grid-cols-2"><legend className="mb-2 text-xs font-bold text-slate-700">Holiday Work on an Assigned Rest Day (% of hourly basic pay)</legend>
+            {fieldInput('rest_regular', 'Regular Holiday (%)', '200%')}
+            {fieldInput('rest_regular_overtime', 'Regular Holiday Overtime (%)', '200%')}
+            {fieldInput('rest_special', 'Special Non-Working Holiday (%)', '120%')}
+            {fieldInput('rest_special_overtime', 'Special Non-Working Holiday Overtime (%)', '120%')}
           </fieldset>
           <div className="overflow-auto"><table className="w-full min-w-[480px] text-left text-xs">
             <thead><tr>{['Earning', 'Tax Treatment', 'SSS Basis', 'Pag-IBIG Basis'].map(label => <th key={label} className="p-2">{label}</th>)}</tr></thead>
@@ -143,21 +165,21 @@ export default function PayrollRuleVersions() {
               setRequired(event.target.checked ? [...required, key] : required.filter(value => value !== key))} /> {key.toUpperCase()}</label>)}
           </fieldset>
         </>}
-        {type === 'sss' && brackets('brackets', 'Monthly Compensation Brackets', 'One row per bracket. Enter lower bound, salary credit, employee total, employer total excluding EC, EC. Start the first row at 0.')}
+        {type === 'sss' && brackets('brackets', 'Monthly Compensation Brackets', 'One row per bracket. Enter lower bound, salary credit, employee total, employer total excluding EC, EC. Start the first row at 0.', '0, 1000, 50, 100, 10 (format only)')}
         {type === 'philhealth' && <div className="grid gap-3 sm:grid-cols-2">
-          {fieldInput('minimum', 'Monthly Basic Salary Floor (PHP)', { inputMode: 'decimal' })}
-          {fieldInput('maximum', 'Monthly Basic Salary Ceiling (PHP)', { inputMode: 'decimal' })}
-          {fieldInput('employee', 'Employee Rate (%)', { inputMode: 'decimal' })}
-          {fieldInput('employer', 'Employer Rate (%)', { inputMode: 'decimal' })}
+          {fieldInput('minimum', 'Monthly Basic Salary Floor (PHP)', '10000.00')}
+          {fieldInput('maximum', 'Monthly Basic Salary Ceiling (PHP)', '100000.00')}
+          {fieldInput('employee', 'Employee Rate (%)', '2.50 means 2.50%')}
+          {fieldInput('employer', 'Employer Rate (%)', '2.50 means 2.50%')}
         </div>}
         {type === 'pagibig' && <>
-          {fieldInput('maximum', 'Maximum Fund Salary (PHP)', { inputMode: 'decimal' })}
-          {brackets('brackets', 'Fund Salary Brackets', 'One row per bracket. Enter lower bound (PHP), employee rate (%), employer rate (%). Start the first row at 0.')}
+          {fieldInput('maximum', 'Maximum Fund Salary (PHP)', '10000.00')}
+          {brackets('brackets', 'Fund Salary Brackets', 'One row per bracket. Enter lower bound (PHP), employee rate (%), employer rate (%). Start the first row at 0.', '0, 1.00, 2.00 (format only)')}
         </>}
         {type === 'bir' && Object.entries(frequencies).map(([key, label]) => <div key={key}>
-          {brackets(key, `${label} Tax Table`, 'One row per bracket. Enter lower bound (PHP), fixed tax (PHP), marginal rate (%). Start the first row at 0.')}
+          {brackets(key, `${label} Tax Table`, 'One row per bracket. Enter lower bound (PHP), fixed tax (PHP), marginal rate (%). Start the first row at 0.', '0, 0.00, 0.00 (format only)')}
         </div>)}
-        {type === 'bir' && fieldInput('benefits_ceiling', 'Annual 13th Month and Other Benefits Ceiling (PHP)', { inputMode: 'decimal' })}
+        {type === 'bir' && fieldInput('benefits_ceiling', 'Annual 13th Month and Other Benefits Ceiling (PHP)', '10000.00 (format only)')}
         <button type="button" className={button} disabled={!from || !reference.trim()} onClick={() => save(null)}>Save for Verification</button>
       </fieldset>
     </div>

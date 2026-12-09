@@ -5,16 +5,7 @@ import { FiSave, FiSettings, FiX } from 'react-icons/fi'
 import StatusAlert from '../../Shared/StatusAlert'
 import { useFetch, useFetchPut } from '../../../utils/useFetch'
 import PayrollRuleVersions from './PayrollRuleVersions'
-
-// Keep API/database keys unchanged. Only the labels displayed to staff are simplified.
-const numericFields = [
-  ['regular_ot_multiplier', 'Regular Overtime Rate (× hourly pay)', '×'],
-  ['rest_day_ot_multiplier', 'Rest-Day Work Rate (× hourly pay)', '×'],
-  ['regular_holiday_multiplier', 'Regular Holiday Work Rate', '×'],
-  ['regular_holiday_ot_multiplier', 'Regular Holiday Overtime Rate', '×'],
-  ['special_holiday_multiplier', 'Special Non-Working Holiday Work Rate', '×'],
-  ['special_holiday_ot_multiplier', 'Special Non-Working Holiday Overtime Rate', '×'],
-]
+import { hourlyRateFactor, hourlyRatePercent, payrollPremiumRates } from './payrollFormatters'
 
 const cleanInput = (value) => value === null || value === undefined ? '' : String(value)
 const payloadValue = (value) => String(value ?? '').trim() === '' ? null : Number(value)
@@ -22,11 +13,14 @@ const attendanceDeductions = { late: 'Late', undertime: 'Undertime', absence: 'A
 const deductionKinds = Object.keys(attendanceDeductions)
 
 // Maps the simple On/Off controls to the existing approved payroll policies.
-const PayrollToggle = ({ id, title, description, checked, highlighted = false, onChange }) => (
+const Example = ({ children }) => <span className="mt-1 block text-xs font-medium text-slate-600">Ex. {children}</span>
+
+const PayrollToggle = ({ id, title, description, example, checked, highlighted = false, onChange }) => (
   <section id={id} className={`flex flex-col gap-3 rounded-2xl border p-4 sm:flex-row sm:items-center sm:justify-between ${highlighted ? 'border-blue-300 bg-blue-50/50' : 'border-slate-200 bg-white'}`}>
     <div className="min-w-0">
       <h3 className="text-base font-bold text-slate-900">{title}</h3>
       <p className="mt-1 text-sm leading-5 text-slate-600">{description}</p>
+      <Example>{example}</Example>
     </div>
     <div className="flex shrink-0 items-center gap-3 sm:ml-4">
       <span className={`text-sm font-semibold ${checked ? 'text-emerald-700' : 'text-slate-500'}`}>{checked ? 'On' : 'Off'}</span>
@@ -63,7 +57,7 @@ const PayrollSettingsModal = ({ onClose, onSaved, initialSection = null }) => {
     if (!settingsQuery.data?.data) return
     const data = settingsQuery.data.data
     setForm({
-      ...Object.fromEntries(numericFields.map(([key]) => [key, cleanInput(data[key])])),
+      ...Object.fromEntries(payrollPremiumRates.map(([key]) => [key, hourlyRatePercent(data[key])])),
       night_differential_percentage: cleanInput(data.night_differential_percentage),
       mid_period_change_rule: data.mid_period_change_rule || 'period_boundary_only',
       first_half_payday: cleanInput(data.first_half_payday ?? 22),
@@ -79,7 +73,7 @@ const PayrollSettingsModal = ({ onClose, onSaved, initialSection = null }) => {
 
   const saveMutation = useMutation({
     mutationFn: () => useFetchPut('/employee-payroll/settings', {
-      ...Object.fromEntries(numericFields.map(([key]) => [key, payloadValue(form?.[key])])),
+      ...Object.fromEntries(payrollPremiumRates.map(([key]) => [key, hourlyRateFactor(form?.[key])])),
       night_differential_percentage: payloadValue(form?.night_differential_percentage),
       mid_period_change_rule: 'period_boundary_only',
       first_half_payday: Number(form?.first_half_payday),
@@ -101,6 +95,7 @@ const PayrollSettingsModal = ({ onClose, onSaved, initialSection = null }) => {
   }))
   const validDeductions = form && Object.values(form.attendance_deduction_rules).every(({ mode, value }) =>
     /^\d{1,12}(?:\.\d{1,2})?$/.test(value) && (mode !== 'percentage' || Number(value) <= 100))
+  const validPremiums = form && payrollPremiumRates.every(([key]) => form[key] === '' || /^\d{1,6}(?:\.\d{1,2})?$/.test(form[key]))
 
   const fieldClass = 'mt-2 h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100'
   const fieldCardClass = 'rounded-xl border border-slate-200 bg-white p-4'
@@ -114,7 +109,7 @@ const PayrollSettingsModal = ({ onClose, onSaved, initialSection = null }) => {
         </header>
 
         <div ref={settingsBodyRef} className="space-y-5 overflow-y-auto p-5 sm:p-6">
-          <PayrollRuleVersions />
+          <PayrollRuleVersions initiallyOpen={initialSection === 'statutory'} />
           {settingsQuery.isLoading ? <StatusAlert type="loading" message="Loading payroll settings..." /> : null}
           {settingsQuery.isError ? <StatusAlert type="error" message={settingsQuery.error?.message || 'Unable to load payroll settings.'} /> : null}
           {saveMutation.isError ? <StatusAlert type="error" message={saveMutation.error?.message || 'Unable to save payroll settings.'} /> : null}
@@ -126,10 +121,12 @@ const PayrollSettingsModal = ({ onClose, onSaved, initialSection = null }) => {
                 <label className={fieldCardClass}>
                   <span className="block text-sm font-bold text-slate-800">Payday for 1st–15th (same month)</span>
                   <input type="number" min="16" max="28" value={form.first_half_payday} onChange={(event) => set('first_half_payday', event.target.value)} className={fieldClass} />
+                  <Example>22 pays the November 1–15 cutoff on November 22.</Example>
                 </label>
                 <label className={fieldCardClass}>
                   <span className="block text-sm font-bold text-slate-800">Payday for 16th–month end (next month)</span>
                   <input type="number" min="1" max="28" value={form.second_half_payday} onChange={(event) => set('second_half_payday', event.target.value)} className={fieldClass} />
+                  <Example>7 pays the November 16–30 cutoff on December 7.</Example>
                 </label>
               </div>
             </section>
@@ -137,6 +134,7 @@ const PayrollSettingsModal = ({ onClose, onSaved, initialSection = null }) => {
             <PayrollToggle
               title="Pay for newly hired employees"
               description="Pay only scheduled workdays from their hire date in their first pay period."
+              example="An employee hired November 10 earns basic pay for their scheduled workdays from November 10–15."
               checked={form.new_hire_proration_rule === 'scheduled_workdays'}
               onChange={(enabled) => set('new_hire_proration_rule', enabled ? 'scheduled_workdays' : 'disabled')}
             />
@@ -146,31 +144,35 @@ const PayrollSettingsModal = ({ onClose, onSaved, initialSection = null }) => {
               highlighted={initialSection === 'attendance-bonus'}
               title="Attendance Bonus"
               description="Pay the employee's saved bonus after a completed pay period, if their attendance has no late or absent time and all time records are complete."
+              example="An employee with a saved ₱500 bonus and perfect attendance earns ₱500 for the cutoff."
               checked={form.attendance_bonus_rule === 'perfect_attendance_per_period'}
               onChange={(enabled) => set('attendance_bonus_rule', enabled ? 'perfect_attendance_per_period' : 'disabled')}
             />
 
             <section>
               <h3 className="text-base font-black text-slate-900">Extra Pay Rates</h3>
-              <p className="mt-1 mb-3 text-xs font-medium text-slate-600">Enter approved hours multipliers for the amount due in addition to basic pay. Final review flags hours that require an approved rate.</p>
+              <p className="mt-1 mb-3 text-xs font-medium text-slate-600">Enter your approved rate as a percentage of hourly basic pay. At ₱100 per hour, 120% pays ₱120 and 200% pays ₱200 for each qualifying hour. These amounts are added to cutoff basic pay.</p>
               <div className="grid gap-3 sm:grid-cols-2">
-                {numericFields.map(([key, label, unit]) => (
+                {payrollPremiumRates.map(([key, label, example]) => (
                   <label key={key} className={fieldCardClass}>
-                    <span className="block text-sm font-bold text-slate-800">{label}</span>
+                    <span className="block text-sm font-bold text-slate-800">{label} (%)</span>
                     <div className="relative">
-                      <input type="number" min="0" step="0.0001" value={form[key]} onChange={(event) => set(key, event.target.value)} placeholder="Not set" className={`${fieldClass} pr-10`} />
-                      <span className="pointer-events-none absolute right-4 top-[1.15rem] text-sm font-bold text-slate-500">{unit}</span>
+                      <input aria-label={`${label} (%)`} type="number" min="0" max="999999.99" step="0.01" value={form[key]} onChange={(event) => set(key, event.target.value)} placeholder="Rate not set" className={`${fieldClass} pr-10`} />
+                      <span aria-hidden="true" className="pointer-events-none absolute right-4 top-[1.15rem] text-sm font-bold text-slate-500">%</span>
                     </div>
+                    <Example>{example}</Example>
                   </label>
                 ))}
                 <label className={fieldCardClass}>
-                  <span className="block text-sm font-bold text-slate-800">Night Shift Extra Pay</span>
+                  <span className="block text-sm font-bold text-slate-800">Night Shift Extra Pay (%)</span>
                   <div className="relative">
-                    <input type="number" min="0" max="100" step="0.001" value={form.night_differential_percentage} onChange={(event) => set('night_differential_percentage', event.target.value)} placeholder="Not set" className={`${fieldClass} pr-10`} />
-                    <span className="pointer-events-none absolute right-4 top-[1.15rem] text-sm font-bold text-slate-500">%</span>
+                    <input aria-label="Night Shift Extra Pay (%)" type="number" min="0" max="100" step="0.001" value={form.night_differential_percentage} onChange={(event) => set('night_differential_percentage', event.target.value)} placeholder="Rate not set" className={`${fieldClass} pr-10`} />
+                    <span aria-hidden="true" className="pointer-events-none absolute right-4 top-[1.15rem] text-sm font-bold text-slate-500">%</span>
                   </div>
+                  <Example>10% adds ₱10 per eligible hour at ₱100 hourly basic pay.</Example>
                 </label>
               </div>
+              {!validPremiums && <p className="mt-2 text-xs font-semibold text-red-700">Enter non-negative hourly rates with up to two decimal places, or leave the rate blank.</p>}
             </section>
 
             <section>
@@ -190,11 +192,13 @@ const PayrollSettingsModal = ({ onClose, onSaved, initialSection = null }) => {
                         <option value="percentage">Percentage</option>
                         <option value="fixed_amount">Fixed amount (PHP)</option>
                       </select>
+                      <Example>Percentage deducts a share of the pay for missed time.</Example>
                     </label>
                     <label className="mt-3 block text-xs font-semibold text-slate-700">{mode === 'percentage' ? 'Rate (%)' : 'Amount (PHP)'}
                       <input aria-label={`${label} deduction value`} className={fieldClass} inputMode="decimal" maxLength={15} value={value} onChange={event => {
                         if (/^\d{0,12}(?:\.\d{0,2})?$/.test(event.target.value)) setDeduction(type, { mode, value: event.target.value })
                       }} />
+                      <Example>{mode === 'percentage' ? '100% of pay for the missed time' : '₱100.00 per cutoff when recorded'}</Example>
                     </label>
                   </fieldset>
                 })}
@@ -216,7 +220,7 @@ const PayrollSettingsModal = ({ onClose, onSaved, initialSection = null }) => {
 
         <footer className="flex flex-col-reverse gap-2 border-t border-slate-200 bg-slate-50 px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
           <button type="button" onClick={onClose} className="h-11 rounded-xl border border-slate-300 bg-white px-5 text-sm font-bold text-slate-700">Cancel</button>
-          <button type="button" onClick={() => saveMutation.mutate()} disabled={!validDeductions || saveMutation.isPending} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50"><FiSave />{saveMutation.isPending ? 'Saving...' : 'Save Changes'}</button>
+          <button type="button" onClick={() => saveMutation.mutate()} disabled={!validDeductions || !validPremiums || saveMutation.isPending} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50"><FiSave />{saveMutation.isPending ? 'Saving...' : 'Save Changes'}</button>
         </footer>
       </div>
     </div>

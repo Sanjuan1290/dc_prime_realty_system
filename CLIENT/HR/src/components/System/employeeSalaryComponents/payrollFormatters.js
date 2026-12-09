@@ -8,6 +8,26 @@ export const decimalHours = (minutes) => (Number(minutes || 0) / 60).toLocaleStr
   maximumFractionDigits: 2,
 })
 
+export const payrollPremiumRates = [
+  ['regular_ot_multiplier', 'Regular Overtime Rate', '120%'],
+  ['rest_day_ot_multiplier', 'Rest-Day Work Rate', '120%'],
+  ['regular_holiday_multiplier', 'Regular Holiday Work Rate', '200%'],
+  ['regular_holiday_ot_multiplier', 'Regular Holiday Overtime Rate', '200%'],
+  ['special_holiday_multiplier', 'Special Non-Working Holiday Work Rate', '120%'],
+  ['special_holiday_ot_multiplier', 'Special Non-Working Holiday Overtime Rate', '120%'],
+]
+
+// The API and saved snapshots store hourly rates as decimal factors with four decimal places.
+export const hourlyRatePercent = (factor) => factor == null || factor === ''
+  ? ''
+  : String(Number((Number(factor) * 100).toFixed(2)))
+
+export const hourlyRateFactor = (percent) => String(percent ?? '').trim() === ''
+  ? null
+  : Number((Number(percent) / 100).toFixed(4))
+
+export const formatPayrollPercentage = (value) => value == null || value === '' ? 'Rate not set' : `${Number(value)}%`
+
 export const formatPayrollDate = (value, options = {}) => {
   const date = String(value || '').slice(0, 10)
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return value || '—'

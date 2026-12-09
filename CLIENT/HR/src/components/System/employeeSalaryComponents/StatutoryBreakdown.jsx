@@ -10,7 +10,7 @@ const labels = {
   authorized_deduction: 'Authorized Deduction', manual_deduction: 'Manual Deduction',
 }
 const agencies = { sss: 'SSS', philhealth: 'PhilHealth', pagibig: 'Pag-IBIG' }
-const statuses = { not_applicable: 'Not Applicable', not_configured: 'Not Configured', requires_verification: 'Requires Verification' }
+const statuses = { not_applicable: 'Not Applicable', not_configured: 'No matching rule', requires_verification: 'Needs verification' }
 export const centsMoney = (amount, status) => amount == null || status === 'not_applicable'
   ? statuses[status] || 'Pending Calculation'
   : money(amount / 100)

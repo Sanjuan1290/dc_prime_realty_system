@@ -3,9 +3,7 @@ import { FiAlertTriangle, FiCheckCircle, FiLock, FiX } from 'react-icons/fi'
 import StatusAlert from '../../Shared/StatusAlert'
 import StatutoryBreakdown from './StatutoryBreakdown'
 import { useFetch, useFetchPost } from '../../../utils/useFetch'
-import { decimalHours, employmentLabel, formatPayrollDate, money } from './payrollFormatters'
-
-const settingValue = (value, suffix = '') => value === null || value === undefined ? 'Not configured' : `${Number(value)}${suffix}`
+import { decimalHours, employmentLabel, formatPayrollDate, formatPayrollPercentage, hourlyRatePercent, money, payrollPremiumRates } from './payrollFormatters'
 
 const ReviewRow = ({ label, value, strong = false }) => (
   <div className={`flex items-start justify-between gap-5 border-b border-slate-100 py-2.5 last:border-b-0 ${strong ? 'font-black text-slate-950' : 'font-semibold text-slate-700'}`}>
@@ -73,7 +71,7 @@ const FinalizePayrollModal = ({ payrollId, onClose, onFinalized }) => {
             {review.scheduled_hours_changed_since_draft ? <p className="mt-3 text-sm font-bold text-amber-900">Scheduled Attendance Hours changed from {review.draft_scheduled_attendance_minutes / 60} to {review.current_scheduled_attendance_minutes / 60} hours. Recalculate this draft to use the shift minus its break. Finalized receipts remain unchanged.</p> : null}
             {review.attendance_changed_since_draft && review.attendance_differences?.length ? <div className="mt-3 rounded-xl border border-amber-200 bg-white p-3"><p className="text-xs font-black uppercase tracking-wide text-amber-800">Attendance Differences</p><div className="mt-2 divide-y divide-slate-100">{review.attendance_differences.map((item) => <ReviewRow key={item.field} label={item.label} value={`${item.before ?? '—'} → ${item.after ?? '—'}`} />)}</div></div> : null}
             {review.compensation_changed_since_draft ? <p className="mt-3 text-sm font-bold text-amber-900">The effective employment/compensation record also differs from this Draft.</p> : null}
-            {review.payroll_settings_changed_since_draft ? <p className="mt-3 text-sm font-bold text-amber-900">Payroll Settings changed after this Draft was calculated. Recalculate so the latest approved multipliers are captured before Finalization.</p> : null}
+            {review.payroll_settings_changed_since_draft ? <p className="mt-3 text-sm font-bold text-amber-900">Payroll Settings changed after this draft was calculated. Recalculate the draft to apply the latest approved rates before finalization.</p> : null}
           </section> : null}
 
           {review?.attendance_review_days?.length ? <section className="mb-5 rounded-2xl border border-amber-300 bg-amber-50 p-4">
@@ -105,12 +103,8 @@ const FinalizePayrollModal = ({ payrollId, onClose, onFinalized }) => {
             <section className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-black uppercase tracking-wide text-slate-500">Payroll Settings Snapshot</h3><span className="text-xs font-bold text-slate-500">Revision {payroll.payroll_settings_snapshot?.settings_revision ?? '—'}</span></div>
               <div className="mt-2 grid gap-x-6 lg:grid-cols-2">
-                <ReviewRow label="Regular Overtime" value={settingValue(payroll.payroll_settings_snapshot?.regular_ot_multiplier, '×')} />
-                <ReviewRow label="Rest-Day Work" value={settingValue(payroll.payroll_settings_snapshot?.rest_day_ot_multiplier, '×')} />
-                <ReviewRow label="Holiday Pay Rate" value={payroll.payroll_settings_snapshot?.regular_holiday_multiplier === payroll.payroll_settings_snapshot?.special_holiday_multiplier
-                  ? settingValue(payroll.payroll_settings_snapshot?.regular_holiday_multiplier, '×')
-                  : `Regular: ${settingValue(payroll.payroll_settings_snapshot?.regular_holiday_multiplier, '×')} / Special: ${settingValue(payroll.payroll_settings_snapshot?.special_holiday_multiplier, '×')}`} />
-                <ReviewRow label="Night Shift Extra Pay" value={settingValue(payroll.payroll_settings_snapshot?.night_differential_percentage, '%')} />
+                {payrollPremiumRates.map(([key, label]) => <ReviewRow key={key} label={label} value={formatPayrollPercentage(hourlyRatePercent(payroll.payroll_settings_snapshot?.[key]))} />)}
+                <ReviewRow label="Night Shift Extra Pay" value={formatPayrollPercentage(payroll.payroll_settings_snapshot?.night_differential_percentage)} />
               </div>
             </section>
 

@@ -2,7 +2,7 @@ import Pagination from '../../../../shared/Pagination.jsx'
 import { HR_FEATURE_FLAGS } from '../../config/featureFlags'
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { FiActivity, FiClock, FiDollarSign, FiDownload, FiFileText, FiLock, FiPlus, FiSearch, FiSettings, FiMoreHorizontal, FiCheckCircle, FiUpload, FiRotateCcw } from 'react-icons/fi'
+import { FiActivity, FiClock, FiDollarSign, FiDownload, FiFileText, FiPlus, FiSearch, FiSettings, FiMoreHorizontal, FiCheckCircle, FiUpload, FiRotateCcw } from 'react-icons/fi'
 import PageHeader from '../../components/Shared/PageHeader'
 import ActionPanelModal, { ActionPanelButton } from '../../components/Shared/ActionPanelModal'
 import StatusAlert from '../../components/Shared/StatusAlert'
@@ -17,6 +17,7 @@ import PayrollReportsModal from '../../components/System/employeeSalaryComponent
 import { centsMoney } from '../../components/System/employeeSalaryComponents/StatutoryBreakdown'
 import {
   getManilaMonth,
+  formatPayrollDate,
   money,
   payrollAdditionTotal,
   payrollAllowanceTotal,
@@ -26,6 +27,14 @@ import {
 import useCurrentUser from '../../utils/useCurrentUser'
 import { useFetch, useFetchPost } from '../../utils/useFetch'
 import { PERMISSIONS, hasPermission } from '../../config/permissions'
+
+const SummaryCard = ({ label, value, detail }) => (
+  <div className="rounded-xl border border-slate-200 bg-white p-4">
+    <p className="text-xs font-bold text-slate-600">{label}</p>
+    <p className="mt-1 text-lg font-black tabular-nums text-slate-950">{value}</p>
+    {detail && <p className="mt-1 text-xs text-slate-500">{detail}</p>}
+  </div>
+)
 
 const EmployeeSalary = () => {
   const { data: currentUserData } = useCurrentUser()
@@ -49,7 +58,7 @@ const EmployeeSalary = () => {
   const [pageSize, setPageSize] = useState(10)
   const changeFilter = (setter, value) => { setter(value); setPage(1) }
   const [showGenerate, setShowGenerate] = useState(false)
-  const [showPayrollSettings, setShowPayrollSettings] = useState(false)
+  const [payrollSettingsSection, setPayrollSettingsSection] = useState(null)
   const [showFinanceExport, setShowFinanceExport] = useState(false)
   const [showReports, setShowReports] = useState(false)
   const [selectedPayrollId, setSelectedPayrollId] = useState(null)
@@ -91,6 +100,8 @@ const EmployeeSalary = () => {
   const departmentRows = departmentsQuery.data?.data || []
   const departments = useMemo(() => Array.from(new Set(departmentRows.map((row) => row.department_snapshot).filter(Boolean))).sort((a, b) => a.localeCompare(b)), [departmentRows])
   const summary = registerQuery.data?.summary || {}
+  const hasFilters = department !== 'all' || payrollStatus !== 'all' || Boolean(search.trim())
+  const calculationValue = amount => amount == null && !summary.pendingCalculation ? 'Unavailable' : centsMoney(amount)
 
   const recalcMutation = useMutation({
     mutationFn: (payrollId) => useFetchPost(`/employee-payroll/drafts/${payrollId}/recalculate`, {}, { confirmationHandled: 'compact' }),
@@ -120,12 +131,12 @@ const EmployeeSalary = () => {
   return (
     <main className="flex flex-col gap-6">
       <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-        <PageHeader title="Employee Salary" description="Review employee pay, deductions, and allowances for each pay period." icon={FiDollarSign} />
+        <PageHeader title="Payroll" description="Start a draft for the selected cutoff, then review and finalize pay before release." icon={FiDollarSign} />
         <div className="flex flex-wrap gap-2">
 
           {canExportPayrollSummary ? <button type="button" onClick={() => setShowFinanceExport(true)} disabled={!period} className="inline-flex h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-black text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"><FiDownload />Export to Finance (CSV)</button> : null}
           {canExportPayrollSummary && <button type="button" onClick={() => setShowReports(true)} className="inline-flex h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-black text-slate-700 hover:bg-slate-50">Payroll Reports</button>}
-          {canManagePayrollSettings ? <button type="button" onClick={() => setShowPayrollSettings(true)} className="inline-flex h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-black text-slate-700 hover:bg-slate-50"><FiSettings />Payroll Settings</button> : null}
+          {canManagePayrollSettings ? <button type="button" onClick={() => setPayrollSettingsSection('general')} className="inline-flex h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-black text-slate-700 hover:bg-slate-50"><FiSettings />Payroll Settings</button> : null}
           {canGenerate ? <button type="button" onClick={() => setShowGenerate(true)} disabled={!period} className="inline-flex h-11 items-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-black text-white hover:bg-blue-700 disabled:opacity-50"><FiPlus />Create Payroll Draft</button> : null}
         </div>
       </div>
@@ -133,22 +144,6 @@ const EmployeeSalary = () => {
       {alert ? <StatusAlert type={alert.type} message={alert.message} onClose={() => setAlert(null)} /> : null}
       {periodQuery.isError ? <StatusAlert type="error" message={periodQuery.error?.message || 'Unable to resolve the payroll period.'} /> : null}
       {registerQuery.isError ? <StatusAlert type="error" message={registerQuery.error?.message || 'Unable to load employee salary.'} /> : null}
-
-      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
-        {[
-          ['Employees', summary.employeeCount ?? rows.length],
-          ['Half-Month Basic', centsMoney(summary.basic ?? 0)],
-          ['Employee Deductions', centsMoney(summary.deductions ?? 0)],
-          ['Allowances', centsMoney(summary.allowances ?? 0)],
-          ['Total Fund Release', centsMoney(summary.net ?? 0)],
-          ['Gross Payroll', centsMoney(summary.gross ?? 0)],
-          ['Employer Contributions', centsMoney(summary.employer ?? 0)],
-          ['Employer Payroll Cost', centsMoney(summary.employerCost ?? 0)],
-          ['Released', centsMoney(summary.released ?? 0)],
-          ['Pending Release', centsMoney(summary.pendingRelease ?? 0)],
-        ].map(([label, value]) => <div key={label} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><p className="text-xs font-black uppercase tracking-wide text-slate-400">{label}</p><p className="mt-2 text-2xl font-black text-slate-950">{value}</p></div>)}
-      </section>
-      {summary.pendingCalculation > 0 && <StatusAlert type="warning" message={`${summary.pendingCalculation} draft(s) need a complete statutory calculation before net pay and employer cost can be confirmed.`} />}
 
       <section className="rounded-3xl border border-slate-200 bg-white shadow-sm">
         <div className="grid gap-3 border-b border-slate-200 p-4 sm:grid-cols-2 xl:grid-cols-5">
@@ -160,24 +155,53 @@ const EmployeeSalary = () => {
         </div>
 
         <div className="flex flex-col gap-2 border-b border-slate-200 bg-slate-50 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
-          <div><span className="font-black text-slate-900">{period?.periodLabel || 'Resolving payroll period...'}</span><span className="ml-2 font-semibold text-slate-500">{rows.length} payroll record(s)</span>{period?.scheduledReleaseDate ? <span className="ml-3 rounded-full bg-blue-50 px-3 py-1 text-xs font-black text-blue-700">Scheduled payday: {period.scheduledReleaseDate}</span> : null}</div>
-          <p className="text-xs font-semibold text-slate-500">Draft receipt = Preview only. Official printing becomes available after Finalization.</p>
+          <div><span className="font-black text-slate-900">{period?.periodLabel || 'Payroll period'}</span>{period?.scheduledReleaseDate ? <span className="ml-3 rounded-full bg-blue-50 px-3 py-1 text-xs font-black text-blue-700">Scheduled payday {formatPayrollDate(period.scheduledReleaseDate, { short: true })}</span> : null}</div>
+          <p className="text-xs font-semibold text-slate-500">Official receipts are available after finalization.</p>
         </div>
 
+        {registerQuery.isSuccess && summary.employeeCount > 0 && <div className="space-y-4 border-b border-slate-200 bg-slate-50/60 p-4">
+          <section aria-labelledby="payroll-calculation-summary">
+            <h2 id="payroll-calculation-summary" className="text-sm font-black text-slate-900">Payroll calculation</h2>
+            <p className="mb-3 mt-1 text-xs text-slate-600">{hasFilters ? 'Totals reflect the current filters.' : 'Totals for the selected cutoff.'}{summary.draftCount > 0 ? ` Includes ${summary.draftCount} ${summary.draftCount === 1 ? 'draft' : 'drafts'}.` : ''}</p>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              <SummaryCard label="Employees in payroll" value={summary.employeeCount} />
+              <SummaryCard label="Basic pay for cutoff" value={calculationValue(summary.basic)} />
+              <SummaryCard label="Gross earnings" value={calculationValue(summary.gross)} detail={summary.allowances != null ? `Includes ${centsMoney(summary.allowances)} in allowances` : undefined} />
+              <SummaryCard label="Employee deductions" value={calculationValue(summary.deductions)} />
+              <SummaryCard label="Net pay" value={calculationValue(summary.net)} detail="Take-home pay after deductions" />
+              <SummaryCard label="Employer contributions" value={calculationValue(summary.employer)} />
+              <SummaryCard label="Total employer cost" value={calculationValue(summary.employerCost)} detail="Gross earnings plus employer contributions" />
+            </div>
+          </section>
+          {summary.pendingCalculation > 0 && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+            <p>{summary.pendingCalculation} {summary.pendingCalculation === 1 ? 'draft needs' : 'drafts need'} further calculation. Open View Salary to see what each draft needs.</p>
+            {canManagePayrollSettings && <button type="button" className="font-bold underline underline-offset-2" onClick={() => setPayrollSettingsSection('statutory')}>Review Contribution and Tax Rules</button>}
+          </div>}
+          <section aria-labelledby="payroll-release-summary">
+            <h2 id="payroll-release-summary" className="mb-3 text-sm font-black text-slate-900">Fund release</h2>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <SummaryCard label="Ready to release" value={summary.pendingReleaseCount > 0 ? calculationValue(summary.pendingRelease) : 'None ready'} detail="Finalized or corrected payroll awaiting payment" />
+              <SummaryCard label="Paid to employees" value={summary.releasedCount > 0 ? calculationValue(summary.released) : 'No payments recorded'} detail="Net pay recorded as released" />
+            </div>
+          </section>
+        </div>}
         <div className="overflow-x-auto">
           <table className="min-w-[1320px] w-full text-sm">
-            <thead className="border-b border-slate-200 bg-slate-50"><tr>{['Employee', 'Position', 'Basic', 'Deduction', 'OT / Additions', 'Allowances', 'Net', 'Status', 'Actions'].map((head) => <th key={head} className="px-4 py-3 text-left text-xs font-black uppercase tracking-wide text-slate-500">{head}</th>)}</tr></thead>
+            <thead className="border-b border-slate-200 bg-slate-50"><tr>{['Employee', 'Position', 'Basic Pay', 'Deductions', 'OT / Additions', 'Allowances', 'Net Pay', 'Status', 'Actions'].map((head) => <th key={head} className="px-4 py-3 text-left text-xs font-black uppercase tracking-wide text-slate-500">{head}</th>)}</tr></thead>
             <tbody className="divide-y divide-slate-100">
               {registerQuery.isLoading ? <tr><td colSpan={9} className="px-5 py-16 text-center font-semibold text-slate-500">Loading employee salary...</td></tr> : null}
-              {!registerQuery.isLoading && !rows.length ? <tr><td colSpan={9} className="px-5 py-16 text-center"><p className="font-black text-slate-800">No payroll generated for this period</p><p className="mt-1 text-sm font-semibold text-slate-500">Generate Draft Payroll to calculate employee salary from Attendance and effective compensation.</p></td></tr> : null}
+              {registerQuery.isSuccess && !rows.length ? <tr><td colSpan={9} className="px-5 py-12 text-center">
+                <p className="font-black text-slate-800">{hasFilters ? 'No payroll matches these filters' : 'No payroll records for this cutoff'}</p>
+                <p className="mt-1 text-sm text-slate-600">{hasFilters ? 'Clear the filters to see all payroll records for the cutoff.' : canGenerate ? 'Use Create Payroll Draft to calculate pay from attendance and saved compensation.' : 'A payroll user with draft creation access can start this cutoff.'}</p>
+              </td></tr> : null}
               {pageRows.map((row) => <tr key={row.employee_payroll_id} className="align-top hover:bg-slate-50">
                 <td className="px-4 py-4"><p className="font-black text-slate-950">{row.employee_name_snapshot}</p><p className="mt-1 font-mono text-xs font-bold text-blue-700">{row.employee_code || `Employee #${row.employee_id}`}</p><p className="mt-1 text-xs font-semibold text-slate-500">{row.department_snapshot || '—'}</p></td>
                 <td className="px-4 py-4 font-semibold text-slate-700">{row.position_snapshot || '—'}</td>
                 <td className="px-4 py-4 font-black text-slate-950">{money(row.half_month_basic)}</td>
-                <td className="px-4 py-4 font-semibold text-rose-700">{row.statutory_calculation ? centsMoney(row.statutory_calculation.totalDeductions) : money(Number(row.attendance_deduction || 0) + Number(row.manual_deductions_total || 0))}</td>
+                <td className="px-4 py-4 font-semibold text-rose-700">{row.statutory_calculation ? centsMoney(row.statutory_calculation.totalDeductions) : row.payroll_status === 'draft' ? 'Pending Calculation' : 'Unavailable'}</td>
                 <td className="px-4 py-4 font-semibold text-slate-700">{money(payrollAdditionTotal(row))}</td>
                 <td className="px-4 py-4 font-semibold text-slate-700">{row.statutory_calculation ? centsMoney(row.statutory_calculation.allowances) : money(payrollAllowanceTotal(row))}</td>
-                <td className="px-4 py-4 text-base font-black text-emerald-700">{row.statutory_calculation ? centsMoney(row.statutory_calculation.net) : money(row.net_fund_release)}</td>
+                <td className="px-4 py-4 text-base font-black text-emerald-700">{row.statutory_calculation ? centsMoney(row.statutory_calculation.net) : row.payroll_status === 'draft' ? 'Pending Calculation' : row.net_fund_release == null ? 'Unavailable' : money(row.net_fund_release)}</td>
                 <td className="px-4 py-4"><span className={`inline-flex rounded-full px-3 py-1 text-xs font-black ring-1 ${payrollStatusTone(row.payroll_status)}`}>{payrollStatusLabel(row.payroll_status)}</span>{row.calculation_warnings?.length ? <p className="mt-2 max-w-[220px] text-xs font-semibold leading-4 text-amber-700">{row.calculation_warnings.length} calculation warning(s)</p> : null}</td>
                 <td className="px-4 py-4"><div className="flex items-center gap-2">
                   <button type="button" onClick={() => openPayroll(row.employee_payroll_id, 'salary')} className="inline-flex h-9 items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-black text-blue-700 hover:bg-blue-100"><FiFileText />View Salary</button>
@@ -206,7 +230,7 @@ const EmployeeSalary = () => {
       {signedPayroll ? <SignedSalaryReceiptsModal payrollId={signedPayroll.employee_payroll_id} employeeName={signedPayroll.employee_name_snapshot} canUpload={false} canPrint={canPrintReceipt} canExport={false} onClose={() => setSignedPayroll(null)} /> : null}
       {showFinanceExport ? <FinanceSalaryExport period={period} onClose={() => setShowFinanceExport(false)} /> : null}
       {showReports && <PayrollReportsModal onClose={() => setShowReports(false)} />}
-      {showPayrollSettings ? <PayrollSettingsModal onClose={() => setShowPayrollSettings(false)} onSaved={(result) => { setAlert({ type: 'success', message: result?.message || 'Payroll Settings updated.' }); registerQuery.refetch() }} /> : null}
+      {payrollSettingsSection ? <PayrollSettingsModal initialSection={payrollSettingsSection} onClose={() => setPayrollSettingsSection(null)} onSaved={(result) => setAlert({ type: 'success', message: `${result?.message || 'Payroll Settings updated.'} Recalculate affected drafts to apply the changes.` })} /> : null}
       {showGenerate ? <GeneratePayrollModal month={month} periodType={periodType} periodLabel={period?.periodLabel} scheduledReleaseDate={period?.scheduledReleaseDate} onClose={() => setShowGenerate(false)} onGenerated={handleGenerated} /> : null}
       {selectedPayrollId ? <SalaryDetailModal canManagePayrollSettings={canManagePayrollSettings} payrollId={selectedPayrollId} initialTab={selectedPayrollTab} canRecalculate={canRecalculate} canFinalize={canFinalize} canRelease={canRelease} canPrintReceipt={canPrintReceipt} canExportReceipt={canExportReceipt} onClose={() => setSelectedPayrollId(null)} onUpdated={() => registerQuery.refetch()} /> : null}
       {selectedReceiptPayrollId ? <FundReleaseReceiptModal payrollId={selectedReceiptPayrollId} canPrint={canPrintReceipt} canExport={false} onClose={() => setSelectedReceiptPayrollId(null)} /> : null}
