@@ -535,6 +535,7 @@ const todayManila = () => new Intl.DateTimeFormat('en-CA', {
 const penaltyGraceDayOptions = Array.from({ length: 32 }, (_, index) => index)
 
 const SoaTermsModal = ({ listing = {}, payments = [], isSaving = false, serverAlert, onClose, onSave }) => {
+  const fixedDpDiscount = listing.soaDpDiscountFixedAmount
   const initialDailyPenaltyRate = String(getListingValue(listing, ['soaPenaltyRatePercent'], DEFAULT_DAILY_PENALTY_RATE))
   const [step, setStep] = useState(1)
   const [form, setForm] = useState(() => ({
@@ -661,6 +662,7 @@ const SoaTermsModal = ({ listing = {}, payments = [], isSaving = false, serverAl
     setModalAlert({ type: 'loading', message: 'Preparing SOA terms review...' })
     onSave({
       ...paymentTerms,
+      ...(fixedDpDiscount != null ? { dpDiscountAmount: fixedDpDiscount } : {}),
       reservationFeeAppliedToDownpayment: form.reservationFeeTreatment === 'apply_to_downpayment',
       reservationFeeTreatment: form.reservationFeeTreatment,
       interestRateSource,
@@ -721,7 +723,9 @@ const SoaTermsModal = ({ listing = {}, payments = [], isSaving = false, serverAl
 
           {step === 1 ? (
             <div className="grid gap-4 md:grid-cols-2">
-              <Field label="DP Discount %" value={form.dpDiscountPercentage} onChange={(value) => updateForm('dpDiscountPercentage', value)} placeholder="Example: 5" helper="Discount applied to the computed downpayment total." disabled={hasRecordedPayments} />
+              {fixedDpDiscount != null
+                ? <Field label="DP Discount Amount (₱)" value={String(fixedDpDiscount)} disabled />
+                : <Field label="DP Discount %" value={form.dpDiscountPercentage} onChange={(value) => updateForm('dpDiscountPercentage', value)} placeholder="Example: 5" helper="Discount applied to the computed downpayment total." disabled={hasRecordedPayments} />}
               <Field label="Downpayment %" value={form.downpaymentPercentage} onChange={(value) => updateForm('downpaymentPercentage', value)} placeholder="Example: 30" disabled={hasRecordedPayments} />
               <Field label="Downpayment Terms" value={form.downpaymentTerms} onChange={(value) => updateForm('downpaymentTerms', value)} placeholder="Example: 3" disabled={hasRecordedPayments} />
               <label className="flex flex-col gap-1.5">

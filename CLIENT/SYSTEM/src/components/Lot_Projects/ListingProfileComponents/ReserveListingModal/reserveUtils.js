@@ -189,9 +189,15 @@ export const getPaymentCalculations = (tcp, paymentForm) => {
     : usesActualDownpaymentAmount
       ? roundMoney(Math.min(requestedDownpaymentAmount, principalBase))
       : roundMoney(principalBase * (downpaymentPercentage / 100))
-  const dpDiscountAmount = isCash
-    ? 0
-    : roundMoney(dpTarget * (Number(paymentForm.dpDiscountPercentage || 0) / 100))
+  const usesExactDiscount = !isCash && paymentForm.dpDiscountMode === 'amount'
+  const selectedDiscountPercentage = paymentForm.dpDiscountMode === 'custom'
+    ? Number(paymentForm.dpDiscountPercentage || 0)
+    : Number(paymentForm.dpDiscountMode ?? paymentForm.dpDiscountPercentage ?? 0)
+  const dpDiscountPercentage = isCash || usesExactDiscount ? 0
+    : roundMoney(Math.min(Math.max(selectedDiscountPercentage || 0, 0), 100))
+  const dpDiscountAmount = usesExactDiscount
+    ? roundMoney(Math.min(Math.max(Number(paymentForm.dpDiscountAmount) || 0, 0), dpTarget))
+    : roundMoney(dpTarget * (dpDiscountPercentage / 100))
   const discountedDpTarget = roundMoney(Math.max(dpTarget - dpDiscountAmount, 0))
   const reservationFeeDownpaymentCredit = reservationFeeAppliedToDownpayment
     ? roundMoney(Math.min(reservationFee, discountedDpTarget))
@@ -228,6 +234,8 @@ export const getPaymentCalculations = (tcp, paymentForm) => {
     downpaymentPercentage,
     downpaymentInputMode: usesActualDownpaymentAmount ? 'amount' : 'percentage',
     downpaymentAmount: usesActualDownpaymentAmount ? dpTarget : null,
+    dpDiscountPercentage,
+    dpDiscountAmount: usesExactDiscount ? dpDiscountAmount : null,
     downpaymentTerms,
     monthlyTerms,
     reservationFeeTreatment,

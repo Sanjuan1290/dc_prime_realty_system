@@ -103,6 +103,7 @@ const assertIntegritySchema = async (connection) => {
 
 const getAccountRows = async (connection, scope = {}) => {
   const { where, params } = accountScopeWhere(scope);
+  const hasExactDiscount = await columnExists(connection, 'lot_project_client_profiles', 'soa_dp_discount_amount');
   const [rows] = await connection.query(
     `
       SELECT
@@ -153,6 +154,7 @@ const getAccountRows = async (connection, scope = {}) => {
         profile.soa_annual_interest_rate,
         profile.soa_interest_rate_overridden,
         profile.soa_dp_discount_percentage,
+        ${hasExactDiscount ? 'profile.soa_dp_discount_amount,' : ''}
         profile.soa_penalty_rate_percent,
         profile.soa_penalty_grace_days,
         profile.soa_penalty_calculation_method,

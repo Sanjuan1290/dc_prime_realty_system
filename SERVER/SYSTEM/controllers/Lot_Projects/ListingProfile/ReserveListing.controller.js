@@ -173,6 +173,7 @@ export const replaceReservationSchedules = async (connection, projectId, listing
     soa_annual_interest_rate: profileTerms.annualInterestRate,
     soa_interest_rate_overridden: profileTerms.interestRateOverridden ? 1 : 0,
     soa_dp_discount_percentage: profileTerms.dpDiscountPercentage,
+    soa_dp_discount_amount: profileTerms.dpDiscountAmount,
     soa_legal_misc_fee_mode: profileTerms.legalMiscFeeMode,
     soa_legal_misc_fee_amount: profileTerms.legalMiscFeeAmount,
   };
@@ -553,10 +554,18 @@ export const reserveLotProjectListing = async (req, res) => {
       : Number(
           terms.monthlyTerms ?? normalizeNumberOption(terms.monthlyTermsMode, terms.customMonthlyTerms, 36)
         );
-    const dpDiscountPercentage = isCash ? 0 : parseMoneyValue(terms.dpDiscountPercentage || 0);
-    if (dpDiscountPercentage < 0 || dpDiscountPercentage > 100) {
+    const exactDpDiscount = !isCash && terms.dpDiscountMode === 'amount';
+    const requestedDpDiscountPercentage = isCash || exactDpDiscount ? 0 : Number(terms.dpDiscountPercentage ?? 0);
+    if (!Number.isFinite(requestedDpDiscountPercentage) || requestedDpDiscountPercentage < 0 || requestedDpDiscountPercentage > 100) {
       return res.status(400).json({ message: 'Downpayment discount percentage must be between 0 and 100.' });
     }
+    const dpDiscountPercentage = roundMoneyValue(requestedDpDiscountPercentage);
+    const downpaymentTarget = downpaymentAmount ?? roundMoneyValue(downpaymentPrincipalBase * downpaymentPercentage / 100);
+    const rawDpDiscountAmount = String(terms.dpDiscountAmount ?? '').trim();
+    if (exactDpDiscount && (!/^\d+(?:\.\d{1,2})?$/.test(rawDpDiscountAmount) || Number(rawDpDiscountAmount) > downpaymentTarget)) {
+      return res.status(400).json({ message: 'Enter a peso discount between ₱0 and the full required downpayment, with up to two decimal places.' });
+    }
+    const dpDiscountAmount = exactDpDiscount ? roundMoneyValue(Number(rawDpDiscountAmount)) : null;
     const reservationFeeAppliedToDownpayment = !isCash && (
       terms.reservationFeeTreatment === 'apply_to_downpayment' ||
       terms.reservationFeeAppliedToDownpayment === true ||
@@ -641,6 +650,10 @@ export const reserveLotProjectListing = async (req, res) => {
     }
 
     const tableName = 'lot_project_client_profiles';
+    if (exactDpDiscount && (!(await columnExists(connection, tableName, 'soa_dp_discount_amount')) ||
+        !(await columnExists(connection, 'lot_project_payment_schedules', 'discount_amount')))) {
+      return res.status(409).json({ message: 'The database update for exact downpayment discounts is required before saving an amount.' });
+    }
     if (
       downpaymentInputMode === 'amount' &&
       (!(await columnExists(connection, tableName, 'soa_downpayment_input_mode')) ||
@@ -806,6 +819,7 @@ export const reserveLotProjectListing = async (req, res) => {
     await addIfColumnExists(connection, tableName, columns, values, 'soa_selected_tcp', contractPricing.tcp);
     await addIfColumnExists(connection, tableName, columns, values, 'soa_downpayment_input_mode', downpaymentInputMode);
     await addIfColumnExists(connection, tableName, columns, values, 'soa_downpayment_amount', downpaymentAmount);
+    await addIfColumnExists(connection, tableName, columns, values, 'soa_dp_discount_amount', dpDiscountAmount);
     await addIfColumnExists(connection, tableName, columns, values, 'soa_reservation_fee_applied_to_downpayment', reservationFeeAppliedToDownpayment ? 1 : 0);
     await addIfColumnExists(connection, tableName, columns, values, 'soa_legal_misc_fee_mode', legalMiscFeeMode);
     await addIfColumnExists(connection, tableName, columns, values, 'soa_legal_misc_fee_amount', legalMiscFeeAmount);
@@ -964,6 +978,7 @@ export const reserveLotProjectListing = async (req, res) => {
         soa_annual_interest_rate: selectedInterestRate,
         soa_interest_rate_overridden: interestRateOverridden,
         soa_dp_discount_percentage: dpDiscountPercentage,
+        soa_dp_discount_amount: dpDiscountAmount,
         soa_legal_misc_fee_mode: legalMiscFeeMode,
         soa_legal_misc_fee_amount: legalMiscFeeAmount,
         soa_selected_tcp: contractPricing.tcp,
@@ -1046,6 +1061,7 @@ export const reserveLotProjectListing = async (req, res) => {
       annualInterestRate: selectedInterestRate,
       interestRateOverridden: Boolean(interestRateOverridden),
       dpDiscountPercentage,
+      dpDiscountAmount,
       reservationFeeAppliedToDownpayment,
       legalMiscFeeMode,
       legalMiscFeeAmount,
@@ -1182,6 +1198,7 @@ export const reserveLotProjectListing = async (req, res) => {
           downpaymentTerms,
           monthlyTerms,
           dpDiscountPercentage,
+          dpDiscountAmount,
         },
       },
     });
@@ -1241,6 +1258,7 @@ export const reserveLotProjectListing = async (req, res) => {
         buyerType,
         modeOfPayment,
         reservationFee,
+        ...(isCash ? {} : dpDiscountAmount != null ? { dpDiscountAmount } : { dpDiscountPercentage }),
         status: 'active',
       },
     });

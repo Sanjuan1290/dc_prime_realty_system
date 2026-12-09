@@ -2198,7 +2198,7 @@ export const updateLotProjectListingSoaTerms = async (req, res) => {
     if (penaltyEffectiveFromRaw !== undefined && !(await columnExists(connection, 'lot_project_client_profiles', 'soa_penalty_effective_from'))) {
       return res.status(500).json({ message: 'Penalty effective-date migration is missing. Run server/migrations/20260819_payment_penalty_waiver_effective_date.sql first.' });
     }
-    if (dpDiscountPercentage < 0 || dpDiscountPercentage > 100) {
+    if (!Number.isFinite(dpDiscountPercentage) || dpDiscountPercentage < 0 || dpDiscountPercentage > 100) {
       return res.status(400).json({ message: 'DP Discount % must be between 0 and 100.' });
     }
 
@@ -2227,9 +2227,16 @@ export const updateLotProjectListingSoaTerms = async (req, res) => {
     }
 
     const sameNumber = (left, right) => Math.abs(Number(left || 0) - Number(right || 0)) < 0.000001;
+    const discountPercentageChanged = !sameNumber(dpDiscountPercentage, listing.soa_dp_discount_percentage);
+    const dpDiscountAmount = discountPercentageChanged ? null : listing.soa_dp_discount_amount;
+    if (dpDiscountAmount != null && Number(dpDiscountAmount) > getComputedSoaTerms({
+      ...listing, soa_downpayment_percentage: downpaymentPercentage,
+    }).downpaymentTargetTotal) {
+      return res.status(400).json({ message: 'The saved peso discount cannot exceed the required downpayment.' });
+    }
     const currentFirstDueDate = dateOrNull(listing.soa_first_due_date);
     const otherStructuralTermsChanged =
-      !sameNumber(dpDiscountPercentage, listing.soa_dp_discount_percentage) ||
+      discountPercentageChanged ||
       !sameNumber(downpaymentPercentage, listing.soa_downpayment_percentage) ||
       Number(downpaymentTerms) !== Number(listing.soa_downpayment_terms ?? 3) ||
       Number(monthlyTerms) !== Number(listing.soa_monthly_terms ?? 36) ||
@@ -2275,6 +2282,9 @@ export const updateLotProjectListingSoaTerms = async (req, res) => {
     };
 
     await addProfileUpdate('soa_dp_discount_percentage', dpDiscountPercentage);
+    if (discountPercentageChanged && listing.soa_dp_discount_amount != null) {
+      await addProfileUpdate('soa_dp_discount_amount', null);
+    }
     await addProfileUpdate('soa_downpayment_percentage', downpaymentPercentage);
     await addProfileUpdate('soa_downpayment_terms', downpaymentTerms);
     await addProfileUpdate('soa_reservation_fee_applied_to_downpayment', reservationFeeAppliedToDownpayment ? 1 : 0);
@@ -2310,6 +2320,7 @@ export const updateLotProjectListingSoaTerms = async (req, res) => {
       const updatedListing = {
         ...listing,
         soa_dp_discount_percentage: dpDiscountPercentage,
+        soa_dp_discount_amount: dpDiscountAmount,
         soa_downpayment_percentage: downpaymentPercentage,
         soa_downpayment_terms: downpaymentTerms,
         soa_reservation_fee_applied_to_downpayment: reservationFeeAppliedToDownpayment ? 1 : 0,

@@ -106,7 +106,9 @@ const ReservationDoubleCheck = ({ request, onConfirm, onCancel }) => {
             { label: 'Actual Downpayment Amount', value: pick(terms, 'downpaymentAmount', 'customDownpaymentAmount'), formatter: money, tone: 'financial' },
             { label: 'Downpayment Terms', value: pick(terms, 'downpaymentTerms') },
             { label: 'Reservation Fee Treatment', value: pick(terms, 'reservationFeeTreatment'), formatter: titleCase },
-            { label: 'Downpayment Discount', value: pick(terms, 'dpDiscountPercentage'), formatter: percent, tone: 'financial' },
+            terms.dpDiscountMode === 'amount'
+              ? { label: 'Downpayment Discount', value: terms.dpDiscountAmount, formatter: money, tone: 'financial' }
+              : { label: 'Downpayment Discount', value: pick(terms, 'dpDiscountPercentage'), formatter: percent, tone: 'financial' },
             { label: 'Monthly Terms', value: pick(terms, 'monthlyTerms') },
             { label: 'Annual Interest Rate', value: pick(terms, 'interestRate', 'annualInterestRate'), formatter: percent, tone: 'financial' },
             { label: 'Daily Penalty Rate', value: pick(terms, 'dailyPenaltyRate'), formatter: percent, tone: 'financial' },

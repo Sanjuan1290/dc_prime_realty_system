@@ -558,7 +558,12 @@ const UnitStatus = ({
                       : `DP Target (${Number(unitData.soaDownpaymentPercentage || 0)}%)`}
                     value={money(unitData.soaDpTarget)}
                   />
-                  <DetailBox label={`DP Discount (${Number(unitData.soaDpDiscountPercentage || 0)}%)`} value={money(unitData.soaDpDiscountAmount)} />
+                  <DetailBox
+                    label={unitData.soaDpDiscountFixedAmount != null
+                      ? 'DP Discount (Actual Amount)'
+                      : `DP Discount (${Number(unitData.soaDpDiscountPercentage || 0)}%)`}
+                    value={money(unitData.soaDpDiscountAmount)}
+                  />
                   <DetailBox label="DP After Discount" value={money(unitData.soaDpAfterDiscount)} />
                   <DetailBox label="Reservation Applied to DP" value={money(unitData.soaReservationDpCredit)} />
                   <DetailBox label="Remaining DP Payable" value={money(unitData.soaRemainingDpPayable)} highlight />

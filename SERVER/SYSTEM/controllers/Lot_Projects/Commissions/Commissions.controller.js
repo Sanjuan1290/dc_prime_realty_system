@@ -127,63 +127,6 @@ const principalTcpSql = `
   END
 `;
 
-// The DP discount is based on the full DP target before the reservation credit.
-// This mirrors the SOA calculation used by getComputedSoaTerms().
-const downpaymentTargetSql = `
-  ROUND((${principalTcpSql}) * (COALESCE(cp.soa_downpayment_percentage, 30) / 100), 2)
-`;
-
-const downpaymentDiscountTotalSql = `
-  ROUND((${downpaymentTargetSql}) * (COALESCE(cp.soa_dp_discount_percentage, 0) / 100), 2)
-`;
-
-const discountedDownpaymentTargetSql = `
-  GREATEST(ROUND((${downpaymentTargetSql}) - (${downpaymentDiscountTotalSql}), 2), 0)
-`;
-
-const reservationFeeDownpaymentCreditSql = `
-  CASE
-    WHEN COALESCE(cp.soa_reservation_fee_applied_to_downpayment, 0) = 1
-      THEN LEAST(
-        COALESCE(cp.soa_reservation_fee, l.lot_project_listing_reservation_fee, 0),
-        (${discountedDownpaymentTargetSql})
-      )
-    ELSE 0
-  END
-`;
-
-const remainingDownpaymentCashSql = `
-  GREATEST(ROUND((${discountedDownpaymentTargetSql}) - (${reservationFeeDownpaymentCreditSql}), 2), 0)
-`;
-
-const earnedDownpaymentDiscountSql = `
-  CASE
-    WHEN (${downpaymentDiscountTotalSql}) <= 0 THEN 0
-    WHEN (${remainingDownpaymentCashSql}) <= 0 THEN (${downpaymentDiscountTotalSql})
-    ELSE LEAST(
-      (${downpaymentDiscountTotalSql}),
-      ROUND(
-        (${downpaymentDiscountTotalSql})
-        * (COALESCE(payment_summary.downpayment_paid, 0) / NULLIF((${remainingDownpaymentCashSql}), 0)),
-        2
-      )
-    )
-  END
-`;
-
-const paidValueWithDiscountSql = `
-  ROUND(COALESCE(payment_summary.total_paid, 0) + (${earnedDownpaymentDiscountSql}), 2)
-`;
-
-const actualRemainingBalanceSql = `
-  CASE
-    WHEN COALESCE(l.lot_project_listing_sold_substatus, '') = 'fully_paid' THEN 0
-    ELSE GREATEST(ROUND((${effectiveTcpSql}) - (${paidValueWithDiscountSql}), 2), 0)
-  END
-`;
-
-const unpaidScheduledDueSql = actualRemainingBalanceSql;
-
 // Once an account is cancelled, commission progress is a historical snapshot:
 // retained/discontinued value divided by the original commission base. It must
 // never fall back to the live paid/TCP percentage simply because the Commissions
@@ -205,31 +148,103 @@ const cancelledCommissionProgressSql = `
   )
 `;
 
-const computedPaymentPercentSql = `
-  CASE
-    WHEN (${cancelledCommissionProgressSql}) IS NOT NULL
-      THEN LEAST(100, GREATEST(0, ROUND((${cancelledCommissionProgressSql}), 2)))
-    WHEN COALESCE(l.lot_project_listing_sold_substatus, '') = 'fully_paid' THEN 100
-    WHEN (${effectiveTcpSql}) <= 0 THEN 0
-    ELSE LEAST(100, ROUND(((${paidValueWithDiscountSql}) / NULLIF((${effectiveTcpSql}), 0)) * 100, 2))
-  END
-`;
+const getPaymentProgressSql = async (connection) => {
+  const hasExactDiscount = await columnExists(connection, 'lot_project_client_profiles', 'soa_dp_discount_amount');
+  // The DP discount is based on the full DP target before the reservation credit.
+  // This mirrors the SOA calculation used by getComputedSoaTerms().
+  const downpaymentTargetSql = `
+    COALESCE(
+      ${hasExactDiscount ? `CASE WHEN cp.soa_downpayment_input_mode = 'amount'
+        THEN LEAST(GREATEST(COALESCE(cp.soa_downpayment_amount, 0), 0), (${principalTcpSql})) END` : 'NULL'},
+      ROUND((${principalTcpSql}) * (COALESCE(cp.soa_downpayment_percentage, 30) / 100), 2)
+    )
+  `;
 
-// Historical releases use payments that existed on or before the selected
-// actual release date. Cancelled accounts are the exception: their milestone
-// eligibility was frozen at cancellation using retained/discontinued value.
-const historicalActualRemainingBalanceSql = `
-  GREATEST(ROUND((${effectiveTcpSql}) - (${paidValueWithDiscountSql}), 2), 0)
-`;
-const historicalUnpaidScheduledDueSql = historicalActualRemainingBalanceSql;
-const historicalComputedPaymentPercentSql = `
-  CASE
-    WHEN (${cancelledCommissionProgressSql}) IS NOT NULL
-      THEN LEAST(100, GREATEST(0, ROUND((${cancelledCommissionProgressSql}), 2)))
-    WHEN (${effectiveTcpSql}) <= 0 THEN 0
-    ELSE LEAST(100, ROUND(((${paidValueWithDiscountSql}) / NULLIF((${effectiveTcpSql}), 0)) * 100, 2))
-  END
-`;
+  const downpaymentDiscountTotalSql = `
+    COALESCE(
+      ${hasExactDiscount ? `LEAST(GREATEST(cp.soa_dp_discount_amount, 0), (${downpaymentTargetSql}))` : 'NULL'},
+      ROUND((${downpaymentTargetSql}) * (COALESCE(cp.soa_dp_discount_percentage, 0) / 100), 2)
+    )
+  `;
+
+  const discountedDownpaymentTargetSql = `
+    GREATEST(ROUND((${downpaymentTargetSql}) - (${downpaymentDiscountTotalSql}), 2), 0)
+  `;
+
+  const reservationFeeDownpaymentCreditSql = `
+    CASE
+      WHEN COALESCE(cp.soa_reservation_fee_applied_to_downpayment, 0) = 1
+        THEN LEAST(
+          COALESCE(cp.soa_reservation_fee, l.lot_project_listing_reservation_fee, 0),
+          (${discountedDownpaymentTargetSql})
+        )
+      ELSE 0
+    END
+  `;
+
+  const remainingDownpaymentCashSql = `
+    GREATEST(ROUND((${discountedDownpaymentTargetSql}) - (${reservationFeeDownpaymentCreditSql}), 2), 0)
+  `;
+
+  const earnedDownpaymentDiscountSql = `
+    CASE
+      WHEN (${downpaymentDiscountTotalSql}) <= 0 THEN 0
+      WHEN (${remainingDownpaymentCashSql}) <= 0 THEN (${downpaymentDiscountTotalSql})
+      ELSE LEAST(
+        (${downpaymentDiscountTotalSql}),
+        ROUND(
+          (${downpaymentDiscountTotalSql})
+          * (COALESCE(payment_summary.downpayment_paid, 0) / NULLIF((${remainingDownpaymentCashSql}), 0)),
+          2
+        )
+      )
+    END
+  `;
+
+  const paidValueWithDiscountSql = `
+    ROUND(COALESCE(payment_summary.total_paid, 0) + (${earnedDownpaymentDiscountSql}), 2)
+  `;
+
+  const actualRemainingBalanceSql = `
+    CASE
+      WHEN COALESCE(l.lot_project_listing_sold_substatus, '') = 'fully_paid' THEN 0
+      ELSE GREATEST(ROUND((${effectiveTcpSql}) - (${paidValueWithDiscountSql}), 2), 0)
+    END
+  `;
+
+  const unpaidScheduledDueSql = actualRemainingBalanceSql;
+
+  const computedPaymentPercentSql = `
+    CASE
+      WHEN (${cancelledCommissionProgressSql}) IS NOT NULL
+        THEN LEAST(100, GREATEST(0, ROUND((${cancelledCommissionProgressSql}), 2)))
+      WHEN COALESCE(l.lot_project_listing_sold_substatus, '') = 'fully_paid' THEN 100
+      WHEN (${effectiveTcpSql}) <= 0 THEN 0
+      ELSE LEAST(100, ROUND(((${paidValueWithDiscountSql}) / NULLIF((${effectiveTcpSql}), 0)) * 100, 2))
+    END
+  `;
+
+  // Historical releases use payments that existed on or before the selected
+  // actual release date. Cancelled accounts are the exception: their milestone
+  // eligibility was frozen at cancellation using retained/discontinued value.
+  const historicalActualRemainingBalanceSql = `
+    GREATEST(ROUND((${effectiveTcpSql}) - (${paidValueWithDiscountSql}), 2), 0)
+  `;
+  const historicalUnpaidScheduledDueSql = historicalActualRemainingBalanceSql;
+  const historicalComputedPaymentPercentSql = `
+    CASE
+      WHEN (${cancelledCommissionProgressSql}) IS NOT NULL
+        THEN LEAST(100, GREATEST(0, ROUND((${cancelledCommissionProgressSql}), 2)))
+      WHEN (${effectiveTcpSql}) <= 0 THEN 0
+      ELSE LEAST(100, ROUND(((${paidValueWithDiscountSql}) / NULLIF((${effectiveTcpSql}), 0)) * 100, 2))
+    END
+  `;
+
+  return {
+    actualRemainingBalanceSql, unpaidScheduledDueSql, computedPaymentPercentSql,
+    historicalActualRemainingBalanceSql, historicalUnpaidScheduledDueSql, historicalComputedPaymentPercentSql,
+  };
+};
 
 const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const normalizeIsoDateOnly = (value) => {
@@ -711,6 +726,7 @@ const loadReleaseMilestones = async (connection, commissionRows = [], releaseDat
 };
 
 const recomputeCommissionFromReleases = async (connection, commissionId, lotProjectId) => {
+  const { actualRemainingBalanceSql, unpaidScheduledDueSql, computedPaymentPercentSql } = await getPaymentProgressSql(connection);
   const [commissionRows] = await connection.query(
     `
       SELECT
@@ -812,6 +828,7 @@ export const getLotProjectCommissions = async (req, res) => {
       return res.status(500).json({ success: false, message: 'lot_project_commissions table does not exist.' });
     }
 
+    const { actualRemainingBalanceSql, unpaidScheduledDueSql, computedPaymentPercentSql } = await getPaymentProgressSql(connection);
     const settings = await getProjectReleaseSettings(connection, project.lot_project_id);
     const releaseDateInfo = getReleaseDateWarning(settings);
     const where = ['c.lot_project_id = ?'];
@@ -970,6 +987,7 @@ export const getLotProjectCommissions = async (req, res) => {
 // Shared live eligibility and reconciliation for the account-wide In-House batch.
 // Keep the query aligned with the individual stage handler's financial expressions.
 export const loadLiveSellerReleaseForBatch = async (connection, { stage, commissionId, accountId, projectId }) => {
+  const { actualRemainingBalanceSql, unpaidScheduledDueSql, computedPaymentPercentSql } = await getPaymentProgressSql(connection);
   const [rows] = await connection.query(`
           SELECT
             r.*,
@@ -1132,6 +1150,10 @@ export const updateLotProjectCommission = async (req, res) => {
         return res.status(404).json({ success: false, message: 'Commission record not found.' });
       }
 
+      const {
+        actualRemainingBalanceSql, unpaidScheduledDueSql, computedPaymentPercentSql,
+        historicalActualRemainingBalanceSql, historicalUnpaidScheduledDueSql, historicalComputedPaymentPercentSql,
+      } = await getPaymentProgressSql(connection);
       const releaseActualRemainingBalanceSql = isHistoricalRelease
         ? historicalActualRemainingBalanceSql
         : actualRemainingBalanceSql;

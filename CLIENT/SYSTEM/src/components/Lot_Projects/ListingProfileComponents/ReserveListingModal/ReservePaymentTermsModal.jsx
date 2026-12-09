@@ -6,6 +6,7 @@ import { DAILY_PENALTY_RATE_OPTIONS, formatDailyPenaltyRateOption } from '../../
 import { PreviewCard, ReservationCommissionPreview, ReservationPaymentPreview } from './ReservationPreviewPanels'
 
 const downpaymentTermOptions = Array.from({ length: 12 }, (_, index) => String(index + 1))
+const downpaymentDiscountOptions = Array.from({ length: 10 }, (_, index) => (index + 1) * 5)
 const penaltyGraceDayOptions = Array.from({ length: 32 }, (_, index) => String(index))
 
 const AgentPicker = ({
@@ -228,7 +229,16 @@ const ReservePaymentTermsModal = ({
             <SelectInput label="Downpayment Terms" value={paymentForm.downpaymentTermsMode} onChange={(value) => updatePaymentField('downpaymentTermsMode', value)} helper="Choose spot cash, 1–12 months, or custom." required><option value="spot_cash">Spot Cash</option>{downpaymentTermOptions.map((value) => <option key={value} value={value}>{value} month{value === '1' ? '' : 's'}</option>)}<option value="custom">Custom</option></SelectInput>
             {paymentForm.downpaymentTermsMode === 'custom' ? <TextInput label="Custom Downpayment Terms" type="number" value={paymentForm.customDownpaymentTerms} onChange={(value) => updatePaymentField('customDownpaymentTerms', value)} placeholder="Number of months" example="18 months" required /> : null}
             <SelectInput label="Reservation Fee Treatment" value={paymentForm.reservationFeeTreatment || 'separate'} onChange={(value) => updatePaymentField('reservationFeeTreatment', value)} helper="Choose if the reservation fee stays separate or counts toward the required downpayment." required><option value="separate">Separate from Downpayment</option><option value="apply_to_downpayment">Deduct Reservation Fee from Downpayment</option></SelectInput>
-            <TextInput label="Downpayment Discount %" type="number" value={paymentForm.dpDiscountPercentage} onChange={(value) => updatePaymentField('dpDiscountPercentage', value)} placeholder="0" example="5%" helper="Applied to the complete required downpayment before the reservation fee is deducted. It does not change the property TCP." />
+            <div className="space-y-3">
+              <SelectInput label="Downpayment Discount" value={paymentForm.dpDiscountMode} onChange={(value) => updatePaymentField('dpDiscountMode', value)} helper="Applied to the full required downpayment before the reservation fee credit.">
+                <option value="0">No discount</option>
+                {downpaymentDiscountOptions.map(value => <option key={value} value={value}>{value}%</option>)}
+                <option value="custom">Custom percentage</option>
+                <option value="amount">Actual amount (₱)</option>
+              </SelectInput>
+              {paymentForm.dpDiscountMode === 'custom' && <TextInput label="Custom Downpayment Discount (%)" type="number" value={paymentForm.dpDiscountPercentage} onChange={(value) => updatePaymentField('dpDiscountPercentage', value)} min={0} max={100} step={0.01} required error={Number(paymentForm.dpDiscountPercentage) < 0 || Number(paymentForm.dpDiscountPercentage) > 100} helper="Enter 0 to 100%." />}
+              {paymentForm.dpDiscountMode === 'amount' && <TextInput label="Downpayment Discount Amount (₱)" type="number" value={paymentForm.dpDiscountAmount} onChange={(value) => updatePaymentField('dpDiscountAmount', value)} min={0} max={paymentPreview.dpTarget} step={0.01} required error={Number(paymentForm.dpDiscountAmount) < 0 || Number(paymentForm.dpDiscountAmount) > paymentPreview.dpTarget} helper={`Maximum: ${money(paymentPreview.dpTarget)}.`} />}
+            </div>
             <SelectInput label="Monthly Terms" value={paymentForm.monthlyTermsMode} onChange={(value) => updatePaymentField('monthlyTermsMode', value)} helper="Choose 12, 24, 36, 48, 60 months, or custom." required><option value="12">12 months</option><option value="24">24 months</option><option value="36">36 months</option><option value="48">48 months</option><option value="60">60 months</option><option value="custom">Custom</option></SelectInput>
             {paymentForm.monthlyTermsMode === 'custom' ? <TextInput label="Custom Monthly Terms" type="number" value={paymentForm.customMonthlyTerms} onChange={(value) => updatePaymentField('customMonthlyTerms', value)} placeholder="Number of months" example="30 months" required /> : null}
             <TextInput

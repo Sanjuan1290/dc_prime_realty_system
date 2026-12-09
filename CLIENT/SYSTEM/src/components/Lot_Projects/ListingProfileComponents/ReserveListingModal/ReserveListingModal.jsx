@@ -134,7 +134,9 @@ const ReserveListingModal = ({
     customDownpaymentTerms: '',
     reservationFeeTreatment: 'separate',
     saleDiscountPercentage: '0',
-    dpDiscountPercentage: '0',
+    dpDiscountMode: '0',
+    dpDiscountPercentage: '',
+    dpDiscountAmount: '',
     monthlyTermsMode: '36',
     customMonthlyTerms: '',
     interestRate: String(
@@ -562,11 +564,14 @@ const ReserveListingModal = ({
       setAlert({ type: 'error', message: 'Interest rate must be between 0 and 100.' })
       return false
     }
-    const dpDiscountPercentage = Number(paymentForm.dpDiscountPercentage || 0)
-    if (!Number.isFinite(dpDiscountPercentage) || dpDiscountPercentage < 0 || dpDiscountPercentage > 100) {
-      setAlert({ type: 'error', message: 'Downpayment discount percentage must be between 0 and 100.' })
-      return false
+    if (!isCash && paymentForm.dpDiscountMode === 'custom') {
+      const percentage = String(paymentForm.dpDiscountPercentage).trim()
+      if (!/^\d+(?:\.\d{1,2})?$/.test(percentage) || Number(percentage) > 100) {
+        setAlert({ type: 'error', message: 'Enter a downpayment discount percentage from 0 to 100, with up to two decimal places.' })
+        return false
+      }
     }
+    const paymentCalculations = getPaymentCalculations(tcp, effectivePaymentForm)
     if (!isCash && paymentForm.downpaymentPercentageMode === 'custom') {
       const rawValue = String(paymentForm.customDownpaymentPercentage ?? '').trim()
       const value = Number(rawValue)
@@ -578,7 +583,6 @@ const ReserveListingModal = ({
     if (!isCash && paymentForm.downpaymentPercentageMode === 'amount') {
       const rawValue = String(paymentForm.customDownpaymentAmount ?? '').trim()
       const value = Number(rawValue)
-      const paymentCalculations = getPaymentCalculations(tcp, effectivePaymentForm)
       const principalBase = Number(paymentCalculations.preview?.principalBase || 0)
       if (rawValue === '' || !Number.isFinite(value) || value < 0) {
         setAlert({ type: 'error', message: 'Actual downpayment amount must be zero or greater.' })
@@ -586,6 +590,13 @@ const ReserveListingModal = ({
       }
       if (value > principalBase) {
         setAlert({ type: 'error', message: `Actual downpayment amount cannot exceed the principal base of ${new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(principalBase)}.` })
+        return false
+      }
+    }
+    if (!isCash && paymentForm.dpDiscountMode === 'amount') {
+      const discount = String(paymentForm.dpDiscountAmount).trim()
+      if (!/^\d+(?:\.\d{1,2})?$/.test(discount) || Number(discount) > paymentCalculations.preview.dpTarget) {
+        setAlert({ type: 'error', message: 'Enter a peso discount between ₱0 and the full required downpayment, with up to two decimal places.' })
         return false
       }
     }
@@ -669,6 +680,9 @@ const ReserveListingModal = ({
           downpaymentPercentage: paymentCalculations.downpaymentPercentage,
           downpaymentInputMode: paymentCalculations.downpaymentInputMode,
           downpaymentAmount: paymentCalculations.downpaymentAmount,
+          dpDiscountMode: paymentCalculations.dpDiscountAmount === null ? 'percentage' : 'amount',
+          dpDiscountPercentage: paymentCalculations.dpDiscountPercentage,
+          dpDiscountAmount: paymentCalculations.dpDiscountAmount,
           downpaymentTerms: paymentCalculations.downpaymentTerms,
           monthlyTerms: paymentCalculations.monthlyTerms,
           reservationFeeTreatment: paymentCalculations.reservationFeeTreatment,

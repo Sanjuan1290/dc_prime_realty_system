@@ -315,7 +315,9 @@ const ReservationCorrectionModal = ({ open, projectSlug, listingId, onClose, onC
                     </select>
                   </label>
                   <NumberField label="Sale Discount (%)" max={100} value={termsValue.saleDiscountPercentage ?? 0} onChange={(value) => updateTerm('saleDiscountPercentage', value)} />
-                  <NumberField label="DP Discount (%)" max={100} value={termsValue.dpDiscountPercentage ?? 0} onChange={(value) => updateTerm('dpDiscountPercentage', value)} />
+                  {termsValue.dpDiscountAmount != null
+                    ? <NumberField label="DP Discount Amount (₱)" value={termsValue.dpDiscountAmount} onChange={(value) => updateTerm('dpDiscountAmount', value)} />
+                    : <NumberField label="DP Discount (%)" max={100} value={termsValue.dpDiscountPercentage ?? 0} onChange={(value) => updateTerm('dpDiscountPercentage', value)} />}
                   <label className="block">
                     <span className="mb-1.5 block text-xs font-black uppercase tracking-wide text-slate-600">DP Input</span>
                     <select value={termsValue.downpaymentInputMode || 'percentage'} onChange={(event) => updateTerm('downpaymentInputMode', event.target.value)} className={fieldClass}>

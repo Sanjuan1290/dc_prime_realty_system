@@ -87,6 +87,7 @@ const buildControlledCorrectionPayload = ({ actor, source, bundle, destination, 
     annualInterestRate: number(computation?.terms?.annualInterestRate),
     interestRateOverridden: Boolean(computation?.terms?.interestRateOverridden),
     dpDiscountPercentage: number(computation?.terms?.dpDiscountPercentage),
+    ...(computation?.terms?.dpDiscountAmount == null ? {} : { dpDiscountAmount: computation.terms.dpDiscountAmount }),
     dailyPenaltyRate: number(computation?.terms?.dailyPenaltyRate),
     penaltyGraceDays: number(computation?.terms?.penaltyGraceDays),
     penaltyEffectiveFrom: dateOnly(computation?.terms?.penaltyEffectiveFrom),
@@ -386,6 +387,8 @@ const normalizeTerms = (bundle, destinationListing, overrides = {}) => {
     : 'include_in_monthly'
   const saleDiscountPercentage = number(overrides.saleDiscountPercentage ?? bundle.soa_sale_discount_percentage)
   const dpDiscountPercentage = number(overrides.dpDiscountPercentage ?? bundle.soa_dp_discount_percentage)
+  const rawDpDiscountAmount = Object.hasOwn(overrides, 'dpDiscountAmount') ? overrides.dpDiscountAmount : bundle.soa_dp_discount_amount
+  const dpDiscountAmount = modeOfPayment === 'cash' || rawDpDiscountAmount == null ? null : Number(rawDpDiscountAmount)
   const downpaymentPercentage = number(overrides.downpaymentPercentage ?? bundle.soa_downpayment_percentage, 30)
   const downpaymentAmount = downpaymentInputMode === 'amount'
     ? number(overrides.downpaymentAmount ?? bundle.soa_downpayment_amount)
@@ -412,6 +415,7 @@ const normalizeTerms = (bundle, destinationListing, overrides = {}) => {
     annualInterestRate,
     interestRateOverridden,
     dpDiscountPercentage,
+    dpDiscountAmount,
     dailyPenaltyRate: number(overrides.dailyPenaltyRate ?? bundle.soa_penalty_rate_percent, 0.05),
     penaltyGraceDays: Math.max(0, Math.round(number(overrides.penaltyGraceDays ?? bundle.soa_penalty_grace_days, 0))),
     penaltyEffectiveFrom: dateOnly(overrides.penaltyEffectiveFrom ?? bundle.soa_penalty_effective_from),
@@ -420,6 +424,7 @@ const normalizeTerms = (bundle, destinationListing, overrides = {}) => {
   if (!terms.sellerId) throw Object.assign(new Error('The current reservation does not have a valid assigned seller.'), { statusCode: 409 })
   if (terms.saleDiscountPercentage < 0 || terms.saleDiscountPercentage > 100) throw Object.assign(new Error('Sale discount percentage must be between 0 and 100.'), { statusCode: 400 })
   if (terms.dpDiscountPercentage < 0 || terms.dpDiscountPercentage > 100) throw Object.assign(new Error('Downpayment discount percentage must be between 0 and 100.'), { statusCode: 400 })
+  if (dpDiscountAmount != null && (!Number.isFinite(dpDiscountAmount) || dpDiscountAmount < 0 || money(dpDiscountAmount) !== dpDiscountAmount)) throw Object.assign(new Error('Enter a non-negative peso discount with up to two decimal places.'), { statusCode: 400 })
   if (terms.downpaymentPercentage < 0 || terms.downpaymentPercentage > 100) throw Object.assign(new Error('Downpayment percentage must be between 0 and 100.'), { statusCode: 400 })
   if (terms.annualInterestRate < 0 || terms.annualInterestRate > 100) throw Object.assign(new Error('Annual interest rate must be between 0 and 100.'), { statusCode: 400 })
   if (terms.reservationFee < 0) throw Object.assign(new Error('Reservation fee cannot be negative.'), { statusCode: 400 })
@@ -471,12 +476,16 @@ const buildDestinationComputation = (bundle, destinationListing, overrides = {})
     soa_annual_interest_rate: terms.annualInterestRate,
     soa_interest_rate_overridden: terms.interestRateOverridden ? 1 : 0,
     soa_dp_discount_percentage: terms.dpDiscountPercentage,
+    soa_dp_discount_amount: terms.dpDiscountAmount,
     soa_legal_misc_fee_mode: terms.legalMiscFeeMode,
     soa_legal_misc_fee_amount: pricing.lmfAmount,
   }, [])
 
   if (terms.downpaymentInputMode === 'amount' && number(terms.downpaymentAmount) > number(computedTerms.principalTcp)) {
     throw Object.assign(new Error('The carried downpayment amount is larger than the corrected unit contract principal. Adjust the downpayment amount before confirming.'), { statusCode: 400 })
+  }
+  if (terms.dpDiscountAmount != null && terms.dpDiscountAmount > computedTerms.downpaymentTargetTotal) {
+    throw Object.assign(new Error('The peso discount cannot exceed the required downpayment on the destination unit.'), { statusCode: 400 })
   }
 
   return { terms, pricing, computedTerms, scheduleListing }
@@ -828,6 +837,11 @@ export const correctReservationUnit = async (req, res) => {
 
     const computation = buildDestinationComputation(bundle, destination, req.body.terms || {})
     const reviewEntityId = Number(bundle.lot_project_account_id)
+    if (computation.terms.dpDiscountAmount != null &&
+        (!(await columnExists(connection, 'lot_project_client_profiles', 'soa_dp_discount_amount')) ||
+         !(await columnExists(connection, 'lot_project_payment_schedules', 'discount_amount')))) {
+      throw Object.assign(new Error('The database update for exact downpayment discounts is required before saving an amount.'), { statusCode: 409 })
+    }
     let returnedReview = null
     if (!safety.controlledEligible) {
       returnedReview = await getReturnedOperationalReviewForActor(connection, {
@@ -981,6 +995,7 @@ export const correctReservationUnit = async (req, res) => {
       soa_annual_interest_rate: computation.terms.annualInterestRate,
       soa_interest_rate_overridden: computation.terms.interestRateOverridden ? 1 : 0,
       soa_dp_discount_percentage: computation.terms.dpDiscountPercentage,
+      soa_dp_discount_amount: computation.terms.dpDiscountAmount,
       soa_penalty_rate_percent: computation.terms.dailyPenaltyRate,
       soa_penalty_grace_days: computation.terms.penaltyGraceDays,
       soa_penalty_effective_from: computation.terms.penaltyEffectiveFrom,

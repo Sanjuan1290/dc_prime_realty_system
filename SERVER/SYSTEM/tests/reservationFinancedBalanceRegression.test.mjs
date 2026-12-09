@@ -25,7 +25,7 @@ const section = (from, to) => {
 
 const actualSoaTerms = new Function(
   'roundMoneyValue', 'normalizeDateInput', 'getEffectiveSoaInterestRate', 'getMonthlyAmortizationAmount',
-  `${section('export const getComputedSoaTerms =', 'export const createComputedSoaRows =')}\nreturn getComputedSoaTerms;`,
+  `${section('export const getDownpaymentDiscountTotal =', 'export const normalizeDateInput =')}\n${section('export const getComputedSoaTerms =', 'export const createComputedSoaRows =')}\nreturn getComputedSoaTerms;`,
 )(
   roundMoney,
   (value) => String(value).slice(0, 10),
@@ -120,6 +120,31 @@ test('DP discount changes cash required but does not wrongly add principal to fi
   assert.equal(preview.balance,1904000);
   assert.equal(terms.financedBalance,1904000);
   assert.equal(terms.downpaymentDiscountTotal,16800);
+});
+
+test('exact peso discount survives saving and SOA installment rounding without changing the principal', () => {
+  const form = {...baseForm,dpDiscountMode:'amount',dpDiscountAmount:'50000.17'};
+  const proposed = getPaymentCalculations(2240000,form);
+  assert.equal(proposed.dpDiscountAmount,50000.17);
+  assert.equal(proposed.preview.dpNet,235999.83);
+  const saved = actualSoaTerms({...savedTerms,soa_dp_discount_amount:String(proposed.dpDiscountAmount)},[]);
+  assert.equal(saved.downpaymentDiscountTotal,50000.17);
+  assert.equal(saved.financedBalance,1904000);
+  assert.equal(saved.downpaymentTotal,proposed.preview.dpNet);
+  const downpaymentRows = actualSoaRows(saved).filter(row=>row.scheduleType==='downpayment');
+  assert.equal(roundMoney(downpaymentRows.reduce((sum,row)=>sum+row.discountAmount,0)),50000.17);
+});
+
+test('preset and custom percentages use the required downpayment as their base and stop at 100 percent', () => {
+  for (const percentage of [5,10,15,20,25,30,35,40,45,50]) {
+    assert.equal(getPaymentCalculations(2240000,{...baseForm,dpDiscountMode:String(percentage)}).preview.dpDiscountAmount,3360*percentage);
+  }
+  const full = getPaymentCalculations(2240000,{...baseForm,dpDiscountMode:'custom',dpDiscountPercentage:'100'});
+  assert.equal(full.preview.dpDiscountAmount,336000);
+  assert.equal(full.preview.dpNet,0);
+  assert.equal(getPaymentCalculations(2240000,{...baseForm,dpDiscountMode:'custom',dpDiscountPercentage:'7.25'}).preview.dpDiscountAmount,24360);
+  assert.equal(getPaymentCalculations(2240000,{...baseForm,dpDiscountMode:'custom',dpDiscountPercentage:'50000'}).preview.dpDiscountAmount,336000);
+  assert.equal(getPaymentCalculations(2240000,{...baseForm,modeOfPayment:'cash',dpDiscountMode:'amount',dpDiscountAmount:'1000'}).dpDiscountAmount,null);
 });
 
 test('reservation UI labels the financed principal separately from unpaid SOA balance', () => {

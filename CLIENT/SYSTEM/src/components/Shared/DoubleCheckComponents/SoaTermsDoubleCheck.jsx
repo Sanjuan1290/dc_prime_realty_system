@@ -16,7 +16,9 @@ const SoaTermsDoubleCheck = ({ request, onConfirm, onCancel }) => {
     { key: 'terms', title: 'Payment Terms', content: <DoubleCheckSection title="Payment Terms" helper="Verify downpayment, monthly terms, dates, fees, discounts, and rates." tone="amber"><DoubleCheckFields fields={[
       { label: 'Downpayment Percentage', value: pick(terms, 'downpaymentPercentage', 'downpayment_percentage'), formatter: percent, tone: 'financial' },
       { label: 'Downpayment Amount', value: pick(terms, 'downpaymentAmount', 'downpayment_amount'), formatter: money, tone: 'financial' },
-      { label: 'DP Discount', value: pick(terms, 'dpDiscountPercentage', 'dp_discount_percentage'), formatter: percent, tone: 'financial' },
+      terms.dpDiscountAmount != null
+        ? { label: 'DP Discount', value: terms.dpDiscountAmount, formatter: money, tone: 'financial' }
+        : { label: 'DP Discount', value: pick(terms, 'dpDiscountPercentage', 'dp_discount_percentage'), formatter: percent, tone: 'financial' },
       { label: 'Downpayment Terms', value: pick(terms, 'downpaymentTerms', 'downpayment_terms') },
       { label: 'Monthly Terms', value: pick(terms, 'monthlyTerms', 'monthly_terms') },
       { label: 'Starting Date', value: pick(terms, 'startingDate', 'starting_date'), formatter: formatDate },

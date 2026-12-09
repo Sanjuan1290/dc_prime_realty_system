@@ -719,7 +719,7 @@ export const mapProfileListing = (row = {}, project = {}, documents = []) => {
   const soaDpTarget = soaDownpaymentInputMode === 'amount'
     ? roundMoneyValue(Math.min(Math.max(soaDownpaymentAmount, 0), principalTcp))
     : roundMoneyValue(principalTcp * (soaDownpaymentPercentage / 100));
-  const soaDpDiscountAmount = roundMoneyValue(soaDpTarget * (soaDpDiscountPercentage / 100));
+  const soaDpDiscountAmount = getDownpaymentDiscountTotal(soaDpTarget, soaDpDiscountPercentage, row.soa_dp_discount_amount);
   const soaDpAfterDiscount = roundMoneyValue(Math.max(soaDpTarget - soaDpDiscountAmount, 0));
   const soaReservationAppliedToDp = Number(row.soa_reservation_fee_applied_to_downpayment || 0) === 1;
   const soaReservationDpCredit = soaReservationAppliedToDp
@@ -824,6 +824,7 @@ export const mapProfileListing = (row = {}, project = {}, documents = []) => {
     soaInterestRateSource: Number(row.soa_interest_rate_overridden || 0) === 1 ? 'custom' : 'listing',
     soaInterestRateOverridden: Number(row.soa_interest_rate_overridden || 0) === 1,
     soaDpDiscountPercentage,
+    soaDpDiscountFixedAmount: row.soa_dp_discount_amount == null ? null : Number(row.soa_dp_discount_amount),
     soaLegalMiscFeeMode: legalMiscFeeMode,
     soaLmfWaivedAmount: Number(row.soa_lmf_waived_amount || 0),
     soaLmfWaiverReason: row.soa_lmf_waiver_reason || '',
@@ -1098,6 +1099,11 @@ export const getListingDocuments = async (
 };
 
 export const roundMoneyValue = (value) => Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
+export const getDownpaymentDiscountTotal = (downpaymentTarget, percentage, exactAmount) => (
+  exactAmount == null
+    ? roundMoneyValue(downpaymentTarget * (percentage / 100))
+    : roundMoneyValue(Math.min(Math.max(Number(exactAmount), 0), downpaymentTarget))
+);
 
 export const normalizeDateInput = (value) => {
   if (!value || value === '-') return todayDateOnly();
@@ -1216,7 +1222,7 @@ const getExpectedDownpaymentRowAmounts = (row = {}, clientProfile = {}) => {
   const targetTotal = downpaymentInputMode === 'amount'
     ? roundMoneyValue(Math.min(savedDownpaymentAmount, principalTcp))
     : roundMoneyValue(principalTcp * (downpaymentPercentage / 100));
-  const discountTotal = roundMoneyValue(targetTotal * (dpDiscountPercentage / 100));
+  const discountTotal = getDownpaymentDiscountTotal(targetTotal, dpDiscountPercentage, clientProfile.soa_dp_discount_amount);
   const discountedTarget = roundMoneyValue(Math.max(targetTotal - discountTotal, 0));
   const reservationFee = roundMoneyValue(
     clientProfile.soa_reservation_fee ?? clientProfile.reservationFee ?? clientProfile.lot_project_listing_reservation_fee ?? 0
@@ -1262,8 +1268,9 @@ export const getStoredRowDiscountInfo = (row = {}, clientProfile = {}) => {
   const dueAmount = roundMoneyValue(Number(row.due_amount || 0));
   const penaltyAmount = roundMoneyValue(Number(row.penalty_amount || 0));
   const rate = getDownpaymentDiscountRate(clientProfile);
+  const fixedDiscount = clientProfile.soa_dp_discount_amount != null;
 
-  if (dueAmount <= 0 || rate <= 0) {
+  if (dueAmount <= 0 || (!fixedDiscount && rate <= 0)) {
     return {
       discountAmount: 0,
       discountAlreadyAppliedToDueAmount: false,
@@ -1294,7 +1301,7 @@ export const getStoredRowDiscountInfo = (row = {}, clientProfile = {}) => {
     };
   }
 
-  const fallbackDiscount = expectedDiscount > 0
+  const fallbackDiscount = fixedDiscount || expectedDiscount > 0
     ? expectedDiscount
     : roundMoneyValue(dueAmount * (rate / 100));
 
@@ -2374,7 +2381,7 @@ export const getComputedSoaTerms = (listingRow = {}, existingScheduleRows = []) 
   );
 
   const downpaymentPercentage = Number(
-    listingRow.downpayment_percentage || listingRow.soa_downpayment_percentage || 30
+    listingRow.downpayment_percentage ?? listingRow.soa_downpayment_percentage ?? 30
   );
   const downpaymentInputMode = String(
     listingRow.downpayment_input_mode || listingRow.soa_downpayment_input_mode || 'percentage'
@@ -2398,8 +2405,8 @@ export const getComputedSoaTerms = (listingRow = {}, existingScheduleRows = []) 
   const downpaymentTargetTotal = downpaymentInputMode === 'amount'
     ? roundMoneyValue(Math.min(Math.max(savedDownpaymentAmount, 0), principalTcp))
     : roundMoneyValue(principalTcp * (downpaymentPercentage / 100));
-  const downpaymentDiscountTotal = roundMoneyValue(
-    downpaymentTargetTotal * (dpDiscountPercentage / 100)
+  const downpaymentDiscountTotal = getDownpaymentDiscountTotal(
+    downpaymentTargetTotal, dpDiscountPercentage, listingRow.soa_dp_discount_amount
   );
   const discountedDownpaymentTarget = roundMoneyValue(
     Math.max(downpaymentTargetTotal - downpaymentDiscountTotal, 0)
