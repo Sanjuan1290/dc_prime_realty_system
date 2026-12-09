@@ -6,6 +6,18 @@ const toNumber = (value) => {
 export const roundFinancialMoney = (value) =>
   Math.round((toNumber(value) + Number.EPSILON) * 100) / 100;
 
+export const allocateCommissionReleaseAmounts = (grossCommission, releasePercents) => {
+  const amounts = releasePercents.map((percent) => roundFinancialMoney(grossCommission * (percent / 100)));
+  const scheduledPercent = roundFinancialMoney(releasePercents.reduce((sum, percent) => sum + percent, 0));
+  if (scheduledPercent === 100) {
+    // Let the final milestone absorb the rounding from earlier installments.
+    const lastIndex = amounts.length - 1;
+    const earlierTotal = amounts.slice(0, lastIndex).reduce((sum, amount) => sum + amount, 0);
+    amounts[lastIndex] = roundFinancialMoney(grossCommission - earlierTotal);
+  }
+  return amounts;
+};
+
 const dateOnly = (value) => value ? String(value).slice(0, 10) : null;
 const clean = (value = '') => String(value ?? '').trim();
 
@@ -39,6 +51,15 @@ export const normalizeCommissionRelease = (row = {}) => ({
   paymentPercent: numberFrom(row, ['paymentPercent', 'payment_percent']),
   eligibleAsOf: Boolean(row.eligibleAsOf),
 });
+
+export const isCommissionFullyReleased = ({ grossCommission, released, releases }) => {
+  if (!releases.length) return false;
+  const scheduledPercent = roundFinancialMoney(releases.reduce((sum, release) => sum + release.releasePercent, 0));
+  if (scheduledPercent === 100) {
+    return releases.every((release) => release.status === 'Released');
+  }
+  return grossCommission > 0 && released >= grossCommission;
+};
 
 /**
  * Reconstructs the business status of a release at a historical cutoff when

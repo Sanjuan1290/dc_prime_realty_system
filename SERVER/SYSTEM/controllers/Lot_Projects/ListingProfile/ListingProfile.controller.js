@@ -77,7 +77,11 @@ import { writeAuditLog } from '../../System/auditLogs.controller.js';
 import { PERMISSIONS, roleHasPermission } from '../../../config/permissions.js';
 import { buildAccountFinancialSnapshot } from '../../../services/accountFinancialSnapshot.service.js';
 import { buildAccountContext } from '../../../services/accountContext.service.js';
-import { reconcileCommission } from '../../../services/commissionReconciliation.service.js';
+import {
+  allocateCommissionReleaseAmounts,
+  isCommissionFullyReleased,
+  reconcileCommission,
+} from '../../../services/commissionReconciliation.service.js';
 import { sendEmail } from '../../../services/email.service.js';
 import {
   buildUnitCommissionAdjustmentPayload,
@@ -460,16 +464,13 @@ const buildCommissionAdjustmentState = ({
   };
 };
 
-const getSnapshotCommissionStatus = (row = {}, releases = []) => {
-  const gross = Number(row.gross_commission_amount || row.grossCommission || 0);
-  const released = releases
-    .filter((release) => release.release_status === 'Released')
-    .reduce((sum, release) => sum + Number(release.net_release_amount || 0), 0);
-
+const getSnapshotCommissionStatus = (row, reconciliation) => {
+  const { releases, released } = reconciliation;
   if (row.commission_status === 'Cancelled') return 'Cancelled';
-  if (gross > 0 && released >= gross) return 'Released';
-  if (releases.some((release) => release.release_status === 'On Hold')) return 'On Hold';
-  if (releases.some((release) => release.release_status === 'Eligible')) return 'Eligible';
+  if (!releases.length) return row.commission_status || 'Pending';
+  if (isCommissionFullyReleased(reconciliation)) return 'Released';
+  if (releases.some((release) => release.status === 'On Hold')) return 'On Hold';
+  if (releases.some((release) => release.status === 'Eligible')) return 'Eligible';
   if (released > 0) return 'Partially Released';
   return row.commission_status || 'Pending';
 };
@@ -525,7 +526,7 @@ const mapCommissionSnapshotRows = (rows = [], releaseRows = []) => {
         eligibleAmount,
         cashAdvanceDeduction,
         remainingAmount,
-        status: getSnapshotCommissionStatus(row, releases),
+        status: getSnapshotCommissionStatus(row, reconciliation),
         sellerType: row.commission_seller_type || row.sellerType || '-',
         saleType: row.commission_sale_type || row.saleType || '-',
       };
@@ -1329,10 +1330,14 @@ export const adjustLotProjectListingCommission = async (req, res) => {
         : context.commissionBase;
       const gross = roundMoneyValue(commissionBase * (rate / 100));
       const releases = releasesByCommission.get(commissionId) || [];
+      const grossAmounts = allocateCommissionReleaseAmounts(
+        gross,
+        releases.map((release) => Number(release.release_percent || 0))
+      );
       let totalDeductions = 0;
 
-      for (const release of releases) {
-        const grossRelease = roundMoneyValue(gross * (Number(release.release_percent || 0) / 100));
+      for (const [index, release] of releases.entries()) {
+        const grossRelease = grossAmounts[index];
         const deduction = roundMoneyValue(Number(release.deduction_amount || 0));
         if (deduction > grossRelease + 0.009) {
           throw Object.assign(

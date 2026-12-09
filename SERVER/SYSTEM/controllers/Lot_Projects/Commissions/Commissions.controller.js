@@ -12,9 +12,14 @@ import {
   todayDateOnly,
 } from '../_shared/lotProject.shared.js';
 import { writeAuditLog } from '../../System/auditLogs.controller.js';
-import { reconcileCommission } from '../../../services/commissionReconciliation.service.js';
+import {
+  allocateCommissionReleaseAmounts,
+  isCommissionFullyReleased,
+  reconcileCommission,
+} from '../../../services/commissionReconciliation.service.js';
 import { buildAccountContext } from '../../../services/accountContext.service.js';
 import { assertEntityNotReviewLocked, createOperationalReview } from '../../../services/operationalReview.service.js';
+import { COMMISSION_RELEASE_STAGES } from './commissionHierarchy.service.js';
 
 const COMMISSION_REVIEW_ACTION_BY_MUTATION = Object.freeze({
   release_stage: 'commission.release',
@@ -26,7 +31,6 @@ const COMMISSION_REVIEW_ACTION_BY_MUTATION = Object.freeze({
 });
 
 const toNumber = (value) => Number(value || 0);
-const roundMoney = (value) => Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
 const titleCase = (value = '') =>
   String(value || '')
     .replace(/_/g, ' ')
@@ -391,19 +395,16 @@ const buildFallbackMilestones = (commission = {}, releaseDateInfo = {}) => {
   const gross = toNumber(commission.gross_commission_amount);
   const paymentPercent = getPaymentPercent(commission);
   const retentionReady = isRetentionReady(commission);
-  const stages = [
-    { stage: '1st Release', triggerPercent: 20, releasePercent: 20 },
-    { stage: '2nd Release', triggerPercent: 40, releasePercent: 20 },
-    { stage: '3rd Release', triggerPercent: 60, releasePercent: 20 },
-    { stage: '4th Release', triggerPercent: 75, releasePercent: 15 },
-    { stage: 'Retention', triggerPercent: 100, releasePercent: 25 },
-  ];
+  const grossAmounts = allocateCommissionReleaseAmounts(
+    gross,
+    COMMISSION_RELEASE_STAGES.map((stage) => stage.percent)
+  );
 
-  return stages.map((stage, index) => {
-    const grossAmount = roundMoney(gross * (stage.releasePercent / 100));
-    const status = isFinalRelease(stage.stage)
+  return COMMISSION_RELEASE_STAGES.map(({ stage, trigger, percent }, index) => {
+    const grossAmount = grossAmounts[index];
+    const status = isFinalRelease(stage)
       ? 'On Hold'
-      : paymentPercent >= stage.triggerPercent
+      : paymentPercent >= trigger
         ? 'Eligible'
         : 'Pending';
 
@@ -411,9 +412,9 @@ const buildFallbackMilestones = (commission = {}, releaseDateInfo = {}) => {
       id: `fallback-${commission.lot_project_commission_id}-${index}`,
       releaseId: null,
       commissionId: commission.lot_project_commission_id,
-      stage: stage.stage,
-      triggerPercent: stage.triggerPercent,
-      releasePercent: stage.releasePercent,
+      stage,
+      triggerPercent: trigger,
+      releasePercent: percent,
       grossAmount,
       deductionAmount: 0,
       netAmount: grossAmount,
@@ -430,7 +431,7 @@ const buildFallbackMilestones = (commission = {}, releaseDateInfo = {}) => {
       isReleaseDate: releaseDateInfo.isReleaseDate,
       canRelease: status === 'Eligible',
       canHold: !['Released', 'On Hold', 'Cancelled', 'Earned on Cancellation', 'Forfeited on Cancellation'].includes(status),
-      canUnhold: status === 'On Hold' && (!isFinalRelease(stage.stage) || retentionReady),
+      canUnhold: status === 'On Hold' && (!isFinalRelease(stage) || retentionReady),
       retentionReady,
       paymentComplete: isPaymentComplete(commission),
       documentsComplete: areDocumentsComplete(commission),
@@ -438,14 +439,10 @@ const buildFallbackMilestones = (commission = {}, releaseDateInfo = {}) => {
   });
 };
 
-const getAggregateStatus = (commission = {}, releases = []) => {
-  const gross = toNumber(commission.gross_commission_amount);
-  const released = releases
-    .filter((release) => release.status === 'Released')
-    .reduce((sum, release) => sum + toNumber(release.netAmount), 0);
-
+const getAggregateStatus = (commission, reconciliation) => {
+  const { releases, released } = reconciliation;
   if (commission.commission_status === 'Cancelled') return 'Cancelled';
-  if (gross > 0 && released >= gross) return 'Released';
+  if (isCommissionFullyReleased(reconciliation)) return 'Released';
   if (releases.some((release) => release.status === 'On Hold' && !isFinalRelease(release.stage))) return 'On Hold';
   if (releases.some((release) => release.status === 'Earned on Cancellation')) return released > 0 ? 'Partially Released' : 'Eligible';
   if (releases.some((release) => release.status === 'Eligible')) return 'Eligible';
@@ -467,7 +464,7 @@ const mapCommissionRow = (row = {}, releases = [], releaseDateInfo = {}) => {
   const eligibleToRelease = reconciliation.eligibleUnreleased;
   const cashAdvanceDeduction = reconciliation.deductions;
   const remaining = reconciliation.remaining;
-  const status = releases.length ? getAggregateStatus(row, releases) : row.commission_status || 'Pending';
+  const status = releases.length ? getAggregateStatus(row, reconciliation) : row.commission_status || 'Pending';
 
   return {
     id: row.lot_project_commission_id,
@@ -761,23 +758,13 @@ const recomputeCommissionFromReleases = async (connection, commissionId, lotProj
   const settings = await getProjectReleaseSettings(connection, lotProjectId);
   const releaseDateInfo = getReleaseDateWarning(settings);
   const releases = releaseRows.map((release) => mapReleaseRow(release, getPaymentPercent(commission), releaseDateInfo, commission));
-  const released = roundMoney(
-    releases
-      .filter((release) => release.status === 'Released')
-      .reduce((sum, release) => sum + toNumber(release.netAmount), 0)
-  );
-  const gross = toNumber(commission.gross_commission_amount);
-  const cancellationSettled = releases.some((release) =>
-    ['Earned on Cancellation', 'Forfeited on Cancellation'].includes(release.status)
-  );
-  const remaining = cancellationSettled
-    ? roundMoney(
-        releases
-          .filter((release) => release.status === 'Earned on Cancellation')
-          .reduce((sum, release) => sum + toNumber(release.netAmount), 0)
-      )
-    : Math.max(gross - released, 0);
-  const nextStatus = getAggregateStatus(commission, releases);
+  const reconciliation = reconcileCommission({
+    grossCommission: toNumber(commission.gross_commission_amount),
+    releases,
+    fallbackReleased: toNumber(commission.released_commission_amount),
+  });
+  const { released, remaining } = reconciliation;
+  const nextStatus = releases.length ? getAggregateStatus(commission, reconciliation) : commission.commission_status || 'Pending';
 
   await connection.query(
     `

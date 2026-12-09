@@ -1,4 +1,5 @@
 import { provisionNetworkCompanyProfit } from '../../../services/networkCompanyProfit.service.js';
+import { allocateCommissionReleaseAmounts } from '../../../services/commissionReconciliation.service.js';
 import { columnExists, tableExists } from '../_shared/lotProject.shared.js';
 import { isExternalGroupRole, validateSellerReportingChain } from '../../System/sellerHierarchyRules.js';
 import { traceSellerReportingChain } from '../../../services/sellerReportingChain.service.js';
@@ -481,6 +482,11 @@ const insertCommissionReleaseRows = async (
 ) => {
   if (!(await tableExists(connection, 'lot_project_commission_releases'))) return;
 
+  const grossAmounts = allocateCommissionReleaseAmounts(
+    grossCommission,
+    COMMISSION_RELEASE_STAGES.map((stage) => stage.percent)
+  );
+
   await connection.query(
     `DELETE FROM lot_project_commission_releases WHERE lot_project_commission_id = ?`,
     [commissionId]
@@ -500,8 +506,8 @@ const insertCommissionReleaseRows = async (
         scheduled_release_date
       ) VALUES ${COMMISSION_RELEASE_STAGES.map(() => '(?, ?, ?, ?, ?, 0, ?, ?, ?)').join(', ')}
     `,
-    COMMISSION_RELEASE_STAGES.flatMap((stage) => {
-      const gross = roundCommissionMoney(grossCommission * (stage.percent / 100));
+    COMMISSION_RELEASE_STAGES.flatMap((stage, index) => {
+      const gross = grossAmounts[index];
       const preserved = normalizePreservedReleaseState(
         stage,
         paymentPercent,
