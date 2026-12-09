@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { FiAlertCircle, FiColumns, FiList, FiLock } from 'react-icons/fi'
 import {
-  formatSnapshotValue, humanizeKey, isEmptyValue, isPlainObject, parseSnapshotValue, sameValue,
-  savedSnapshotChangeSummary, snapshotFieldLabel, SNAPSHOT_NOT_CAPTURED,
+  formatSnapshotValue, humanizeKey, isEmptyValue, isPlainObject, isTechnicalReviewField, parseSnapshotValue, sameReviewFieldValue,
+  reviewComparisonSnapshots, savedSnapshotChangeSummary, snapshotFieldLabel, SNAPSHOT_NOT_CAPTURED,
 } from '../../utils/reviewSnapshotFormat'
 import ReviewSnapshotDiff from './ReviewSnapshotDiff'
 import { REVIEW_FORM_TEMPLATES } from '../../utils/reviewFormTemplates'
@@ -10,12 +10,12 @@ export { REVIEW_FORM_TEMPLATES } from '../../utils/reviewFormTemplates'
 import { getSavedReviewRevisions } from '../../utils/reviewRevisionHistory'
 
 
-const neverShow = (key, hide) => hide?.(key) || /password|passcode|token|secret|otp|authorization|cookie|private.key|verification.code|_normalized|Normalized/i.test(key)
+const neverShow = (key, hide) => hide?.(key) || isTechnicalReviewField(key)
 const asObj = (value) => { const parsed = parseSnapshotValue(value); return isPlainObject(parsed) ? parsed : {} }
 
 const entryValue = (obj, key) => Object.hasOwn(obj, key) ? obj[key] : undefined
 const displayValue = (key, value, opts) => {
-  if (value === undefined) return SNAPSHOT_NOT_CAPTURED
+  if (value === undefined) return opts.missingLabel || SNAPSHOT_NOT_CAPTURED
   return formatSnapshotValue(key, value, opts)
 }
 
@@ -26,13 +26,13 @@ const HistoricalField = ({ field, side, changed, opts, before, after, hide }) =>
     return <div className={`col-span-full rounded-xl border p-3 ${changed ? 'border-amber-300 bg-amber-50' : 'border-slate-200'}`}>
       <p className="mb-3 text-xs font-bold text-slate-600">{field.label}</p>
       <dl className="grid gap-2 sm:grid-cols-2">{Object.entries(value).filter(([key]) => !neverShow(key, hide)).map(([key, item]) =>
-        <div key={key} className="min-w-0"><dt className="text-xs text-slate-500">{opts.labelFor(key)}</dt><dd className="break-words text-sm font-semibold">{displayValue(key,item,opts)}</dd></div>)}</dl>
+        <div key={key} className="min-w-0"><dt className="text-xs text-slate-500">{opts.labelFor(key)}</dt><dd className="break-words text-sm font-semibold">{displayValue(key,item,{...opts,snapshot:value})}</dd></div>)}</dl>
     </div>
   }
   if (Array.isArray(value) && value.some(isPlainObject)) {
     return <div className={`col-span-full rounded-xl border p-3 ${changed ? 'border-amber-300 bg-amber-50' : 'border-slate-200'}`}>
       <p className="mb-2 text-xs font-bold text-slate-600">{field.label} ({value.length})</p>
-      <div className="max-h-64 space-y-2 overflow-y-auto">{value.slice(0, 50).map((item,index) => <div key={index} className="rounded-lg bg-slate-50 p-2"><dl className="grid gap-2 sm:grid-cols-2">{(isPlainObject(item) ? Object.entries(item) : [['value',item]]).filter(([key])=>!neverShow(key,hide)).map(([key,v]) => <div key={key}><dt className="text-xs text-slate-500">{opts.labelFor(key)}</dt><dd className="break-words text-xs font-semibold">{displayValue(key,v,opts)}</dd></div>)}</dl></div>)}{value.length > 50 ? <p className="mt-2 text-xs font-semibold text-amber-700">Showing the first 50 saved entries. No values have been changed.</p> : null}</div>
+      <div className="max-h-64 space-y-2 overflow-y-auto">{value.slice(0, 50).map((item,index) => <div key={index} className="rounded-lg bg-slate-50 p-2"><dl className="grid gap-2 sm:grid-cols-2">{(isPlainObject(item) ? Object.entries(item) : [['value',item]]).filter(([key])=>!neverShow(key,hide)).map(([key,v]) => <div key={key}><dt className="text-xs text-slate-500">{opts.labelFor(key)}</dt><dd className="break-words text-xs font-semibold">{displayValue(key,v,{...opts,snapshot:item})}</dd></div>)}</dl></div>)}{value.length > 50 ? <p className="mt-2 text-xs font-semibold text-amber-700">Showing the first 50 saved entries. No values have been changed.</p> : null}</div>
     </div>
   }
   return <div className="min-w-0">
@@ -43,13 +43,13 @@ const HistoricalField = ({ field, side, changed, opts, before, after, hide }) =>
   </div>
 }
 
-export const buildReviewFormSections = ({ before, after, entityType, actionKey, labels = {}, isHiddenField }) => {
+export const buildReviewFormSections = ({ before, after, entityType, actionKey, labels = {}, isHiddenField, proposal = false }) => {
   const template = REVIEW_FORM_TEMPLATES[entityType] || { title: 'Record Details', sections: [] }
   // Keep only fields actually saved with meaningful data on either side.
   // Zero and false are retained; a value removed in After remains visible.
   const availableKeys = [...new Set([...Object.keys(before), ...Object.keys(after)])]
     .filter((key)=>!neverShow(key,isHiddenField) && (!isEmptyValue(before[key]) || !isEmptyValue(after[key])))
-  const expectedFields = actionKey === 'commission.release'
+  const expectedFields = !proposal && actionKey === 'commission.release'
     ? entityType === 'lot_project_commission'
       ? ['actualReleaseAmount', 'receiptId', 'receiptReference', 'receiptDate', 'receiptTotal']
       : entityType === 'lot_project_network_profit_release'
@@ -60,7 +60,7 @@ export const buildReviewFormSections = ({ before, after, entityType, actionKey, 
   const used = new Set()
   const sections = template.sections.map(([name, fields])=>({
     name,
-    fields: fields.filter(key => available.has(key) || (entityType === 'lot_project_payment' && ['unitId','accountReference','buyerName','paymentMethod','paymentDate','referenceId','paymentStatus','scheduleDescription','scheduleDueDate'].includes(key)))
+    fields: fields.filter(key => available.has(key) || (!proposal && entityType === 'lot_project_payment' && ['unitId','accountReference','buyerName','paymentMethod','paymentDate','referenceId','paymentStatus','scheduleDescription','scheduleDueDate'].includes(key)))
       .filter(key => !neverShow(key,isHiddenField)).map(key=>{ used.add(key); return {key,label:snapshotFieldLabel(key, labels)} }),
   })).filter(group=>group.fields.length)
   const remaining = availableKeys.filter(key=>!used.has(key)).map(key=>({key,label:snapshotFieldLabel(key, labels)}))
@@ -68,7 +68,7 @@ export const buildReviewFormSections = ({ before, after, entityType, actionKey, 
   return {title:template.title,sections}
 }
 
-const ReviewFormComparison = ({ beforeValue, afterValue, events = [], revision = 1, actionKey = null, entityType, lookups = {}, labels = {}, isHiddenField, fieldOrder = [], listRenderers = {} }) => {
+const ReviewFormComparison = ({ beforeValue, afterValue, events = [], revision = 1, actionKey = null, entityType, lookups = {}, labels = {}, isHiddenField, fieldOrder = [], listRenderers = {}, proposal = false }) => {
   const [mode,setMode] = useState('changes')
   const [mobileSide,setMobileSide] = useState('after')
   const [highlight,setHighlight] = useState(true)
@@ -78,33 +78,33 @@ const ReviewFormComparison = ({ beforeValue, afterValue, events = [], revision =
   const selectedBefore = chosen?.before
   const selectedAfter = chosen?.after
   // An operation marker is not a record field and has no meaningful Before.
-  const before = { ...asObj(selectedBefore) }
-  const after = { ...asObj(selectedAfter) }
+  const [before, after] = reviewComparisonSnapshots(asObj(selectedBefore), asObj(selectedAfter))
   const performed = after.statusTransitionAction || before.statusTransitionAction || chosen?.actionKey
   const displayAction = performed ? humanizeKey(String(performed).replaceAll('.', '_')) : null
-  const filterOperation = value => {
-    const { statusTransitionAction, ...fields } = asObj(value)
-    return value == null ? value : fields
-  }
-  const formBefore = filterOperation(selectedBefore)
-  const formAfter = filterOperation(selectedAfter)
   delete before.statusTransitionAction
   delete after.statusTransitionAction
+  const formBefore = selectedBefore == null ? selectedBefore : before
+  const formAfter = selectedAfter == null ? selectedAfter : after
   const hasBefore = selectedBefore != null && selectedBefore !== ''
   const hasAfter = selectedAfter != null && selectedAfter !== ''
-  const {title,sections} = buildReviewFormSections({before,after,entityType,actionKey:chosen?.actionKey,labels,isHiddenField})
+  const {title,sections} = buildReviewFormSections({before,after,entityType,actionKey:chosen?.actionKey,labels,isHiddenField,proposal})
   const opts = {lookups,labelFor:(key)=>snapshotFieldLabel(key, labels),isHidden:(key)=>neverShow(key,isHiddenField)}
   const comparable = (key) => Object.hasOwn(before,key) && Object.hasOwn(after,key)
   const comparison=savedSnapshotChangeSummary(before,after,key=>neverShow(key,isHiddenField))
   const count = comparison.changedFields
   const unavailable = !comparison.complete
+  const hasDirectoryLabels = Object.values(lookups).some(values => values && Object.keys(values).length)
   const renderSide = (side) => <div className="min-w-0 space-y-4 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4">
-    <h4 className="flex items-center gap-2 border-b border-slate-100 pb-2 text-sm font-black text-slate-900">{side==='before'?'Before':'After'} <span className="ml-auto text-xs font-semibold text-slate-500">Read Only</span></h4>
+    <h4 className="flex items-center gap-2 border-b border-slate-100 pb-2 text-sm font-black text-slate-900">{proposal ? (side === 'before' ? 'Saved Before' : 'Proposed Values') : (side === 'before' ? 'Before' : 'After')} <span className="ml-auto text-xs font-semibold text-slate-500">Read Only</span></h4>
     {side==='before'&&!hasBefore ? <p className="rounded-xl bg-slate-50 p-3 text-sm font-semibold text-slate-600">No previous values were saved with this review</p> : side==='after'&&!hasAfter ? <p className="rounded-xl bg-slate-50 p-3 text-sm font-semibold text-slate-600">No after-values were saved with this review</p> : sections.length ? sections.map(section=><section key={section.name} className="space-y-3">
       <h5 className="text-xs font-black uppercase tracking-wide text-slate-500">{section.name}</h5>
-      <dl className="grid gap-3 sm:grid-cols-2">{section.fields.map(field=><HistoricalField key={field.key} field={field} side={side} changed={highlight&&comparable(field.key)&&!sameValue(entryValue(before,field.key),entryValue(after,field.key))} before={entryValue(before,field.key)} after={entryValue(after,field.key)} opts={{...opts,snapshot:side==='before'?before:after}} hide={isHiddenField}/>)}</dl>
+      <dl className="grid gap-3 sm:grid-cols-2">{section.fields.map(field=><HistoricalField key={field.key} field={field} side={side} changed={highlight&&comparable(field.key)&&!sameReviewFieldValue(field.key,entryValue(before,field.key),entryValue(after,field.key))} before={entryValue(before,field.key)} after={entryValue(after,field.key)} opts={{...opts,snapshot:side==='before'?before:after,missingLabel:proposal?'Not included in request':undefined}} hide={isHiddenField}/>)}</dl>
     </section>) : <p className="text-sm text-slate-500">No form values were saved with this review.</p>}
   </div>
+  if (proposal) return <section className="grid gap-3 md:grid-cols-2" aria-label="Approval Proposal">
+    {hasBefore && renderSide('before')}
+    <div className={hasBefore ? undefined : 'md:col-span-2'}>{renderSide('after')}</div>
+  </section>
   return <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white" aria-label="Before and After">
     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
       <div><h3 className="text-base font-black text-slate-900">Before &amp; After</h3><p className="text-xs font-semibold text-slate-500">{title} · {count===0&&unavailable?'Historical comparison unavailable':`${count} changed ${count===1?'field':'fields'}${unavailable?' · Some historical values unavailable':''}`}</p></div>
@@ -130,13 +130,14 @@ const ReviewFormComparison = ({ beforeValue, afterValue, events = [], revision =
         </div>
         {mode==='forms' ? <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600"><input type="checkbox" checked={highlight} onChange={(event)=>setHighlight(event.target.checked)}/> Highlight Changes</label> : null}
       </div>
-      {mode==='changes' ? <ReviewSnapshotDiff beforeValue={formBefore} afterValue={formAfter} lookups={lookups} labels={labels} strictSavedComparison isHiddenField={key=>key === 'statusTransitionAction' || isHiddenField?.(key)} fieldOrder={fieldOrder} listRenderers={listRenderers} mode="changes"/> : <>
+      {mode==='changes' ? <ReviewSnapshotDiff beforeValue={formBefore} afterValue={formAfter} lookups={lookups} labels={labels} strictSavedComparison isHiddenField={key=>neverShow(key,isHiddenField)} fieldOrder={fieldOrder} listRenderers={listRenderers} mode="changes"/> : <>
         <div className="flex gap-2 sm:hidden" aria-label="Choose comparison side">
           {['before','after'].map(side=><button key={side} type="button" onClick={()=>setMobileSide(side)} className={`flex-1 rounded-lg border px-3 py-2 text-sm font-bold ${mobileSide===side?'border-blue-400 bg-blue-50 text-blue-700':'border-slate-200 text-slate-700'}`}>{side==='before'?'Before':'After'}</button>)}
         </div>
         <div className="grid gap-3 sm:grid-cols-2"><div className={mobileSide==='after'?'hidden sm:block':'block'}>{renderSide('before')}</div><div className={mobileSide==='before'?'hidden sm:block':'block'}>{renderSide('after')}</div></div>
       </>}
       {sections.some(group=>group.fields.some(field=>!comparable(field.key))) ? <p className="flex items-center gap-2 text-xs font-semibold text-amber-800"><FiAlertCircle/> Some fields were not recorded on one side of this review. They have not been filled in from live data.</p> : null}
+      {hasDirectoryLabels && <p className="text-xs text-slate-500">When only an ID was saved, its name may come from the current directory.</p>}
     </div>
   </section>
 }

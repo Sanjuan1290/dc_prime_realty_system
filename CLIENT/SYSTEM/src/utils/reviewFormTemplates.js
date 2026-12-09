@@ -34,12 +34,14 @@ export const REVIEW_FORM_TEMPLATES = Object.freeze({
   ] },
   lot_project_commission: { title: 'Commission Details', sections: [
     ['Seller', ['sellerName','commissionRole','sellerDisplayName']],
-    ['Commission', ['commissionId','commissionRate','commissionBaseAmount','grossCommissionAmount','releasedCommissionAmount','commissionStatus']],
+    ['Commission', ['commissionId','commissionRate','commissionBaseAmount','grossCommissionAmount','releasedCommissionAmount','released','netRemaining','commissionStatus']],
     ['Release', ['releaseId','releaseStage','releasePercent','grossReleaseAmount','deductionAmount','actualReleaseAmount','actualReleaseDate','releaseEntryMode','releasedByUserId','status']],
     ['Receipt', ['receiptId','receiptReference','receiptDate','receiptTotal','paymentMethod','bankName','bankAccountNumber','witnessName','receiptStatus']],
   ] },
   lot_project_settings: { title: 'Project Settings', sections: [
-    ['General Settings', ['name','status','reservationFee','annualInterestRate','legalMiscRate','companyName','companyEmail','reservationContactName','reservationContactEmail']],
+    ['Project Settings', ['name','status','reservationFee','annualInterestRate','legalMiscRate']],
+    ['Release & Notifications', ['releaseDayOne','releaseDayTwo','paymentEntryEmailNotificationEnabled']],
+    ['Company & Reservation Contacts', ['companyName','companyEmail','companyContactNumber','reservationContactName','reservationContactEmail','reservationContactNumber']],
   ] },
   lot_project_account: {title:'Buyer Account',sections:[
     ['Reservation Information',['account_reference','account_status','buyer_name_snapshot','reservation_date','reservation_fee','listingId','accountId']],

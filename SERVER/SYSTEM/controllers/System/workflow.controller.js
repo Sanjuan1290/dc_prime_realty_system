@@ -157,21 +157,21 @@ const notificationVisibilityWhere = (actor, { reviewAlias = 'nr' } = {}) => {
 // Returns names for ids found in review snapshots so the Review Center can show
 // "Bailen Project" or "Juan Dela Cruz" instead of raw keys and numbers.
 const ID_LOOKUP_RULES = [
-  { kind: 'project', test: (key) => /^(projectId|lotProjectId|lot_project_id|project_id)$/.test(key) },
-  { kind: 'listing', test: (key) => /^(listingId|lot_project_listing_id|listing_id)$/.test(key) },
-  { kind: 'document', test: (key) => /^(documentId|document_id)$/.test(key) },
-  { kind: 'group', test: (key) => /^(groupId|sellerGroupId|seller_group_id|networkId)$/.test(key) },
-  { kind: 'seller', test: (key) => /(SellerId|seller_id)$/i.test(key) && !/user/i.test(key) },
-  { kind: 'user', test: (key) => /(^userId$|UserId$|user_id$)/.test(key) },
+  { kind: 'project', test: (key) => /^(?:lot)?projectid$/i.test(key) },
+  { kind: 'listing', test: (key) => /^(?:lotproject|source|destination)?listingids?$/i.test(key) },
+  { kind: 'document', test: (key) => /^documentid$/i.test(key) },
+  { kind: 'group', test: (key) => /^(?:sellergroup|group|network)id$/i.test(key) },
+  { kind: 'seller', test: (key) => /sellerid$/i.test(key) },
+  { kind: 'user', test: (key) => /userid$/i.test(key) },
 ];
 
 const collectSnapshotIds = (value, bucket) => {
   if (Array.isArray(value)) { value.forEach((item) => collectSnapshotIds(item, bucket)); return; }
   if (!value || typeof value !== 'object') return;
   for (const [key, item] of Object.entries(value)) {
-    const rule = ID_LOOKUP_RULES.find((entry) => entry.test(key));
+    const rule = ID_LOOKUP_RULES.find((entry) => entry.test(key.replaceAll('_', '')));
     if (rule) {
-      const ids = (Array.isArray(item) ? item : [item]).map(Number).filter((id) => Number.isInteger(id) && id > 0);
+      const ids = (Array.isArray(item) ? item : [item]).map(Number).filter((id) => Number.isSafeInteger(id) && id > 0);
       ids.forEach((id) => bucket[rule.kind].add(id));
     }
     if (item && typeof item === 'object') collectSnapshotIds(item, bucket);
@@ -184,10 +184,18 @@ const parseSnapshot = (value) => {
   try { return JSON.parse(value); } catch { return null; }
 };
 
-const buildReviewLookups = async (connection, review) => {
+const buildReviewLookups = async (connection, review, events = []) => {
   const bucket = { project: new Set(), listing: new Set(), document: new Set(), group: new Set(), seller: new Set(), user: new Set() };
   collectSnapshotIds(parseSnapshot(review.before_snapshot_json), bucket);
   collectSnapshotIds(parseSnapshot(review.after_snapshot_json), bucket);
+  for (const event of events) {
+    const metadata = parseSnapshot(event.metadata_json);
+    if (!metadata) continue;
+    for (const key of ['previousBeforeSnapshot','previousAfterSnapshot','nextBeforeSnapshot','nextAfterSnapshot',
+      'correctedBeforeSnapshot','correctedAfterSnapshot','headBeforeSnapshot']) {
+      collectSnapshotIds(parseSnapshot(metadata[key]), bucket);
+    }
+  }
   const lookups = { project: {}, listing: {}, document: {}, group: {}, seller: {}, user: {} };
   const load = async (kind, sql) => {
     const ids = [...bucket[kind]].slice(0, 200);
@@ -561,7 +569,7 @@ export const getOperationalReview = async (req, res) => {
     }));
     const displayReview = await enrichLegacyListingReviewSnapshots(db, review);
     const [lookups, location, proofFiles, commissionReleaseAuditEvidence, headEdit] = await Promise.all([
-      buildReviewLookups(db, displayReview),
+      buildReviewLookups(db, displayReview, events),
       resolveReviewRecordLocation(db, displayReview),
       liveReviewProofs(db, displayReview),
       getCommissionReleaseAuditEvidence(db, review).catch(() => null),
@@ -922,7 +930,10 @@ export const listProtectedChangeRequests = async (req,res) => {
     });
     const total = filters.priority ? priorityCounts[filters.priority] : Number(countRows[0]?.total || 0);
     const totalPages = Math.max(1, Math.ceil(total / limit));
-    return res.json({ data, priorityCounts, actionOptions: reviewActionOptions, pagination: { page, limit, total, totalPages, hasNext: page < totalPages, hasPrev: page > 1 } });
+    const lookups = decisionQueue ? await buildReviewLookups(db, {
+      after_snapshot_json: data.map(row => parseSnapshot(row.request_payload_json)),
+    }) : undefined;
+    return res.json({ data, lookups, priorityCounts, actionOptions: reviewActionOptions, pagination: { page, limit, total, totalPages, hasNext: page < totalPages, hasPrev: page > 1 } });
   } catch(error) { return res.status(500).json({ message:errorMessage(error) }); }
 };
 

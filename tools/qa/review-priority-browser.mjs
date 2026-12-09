@@ -18,7 +18,11 @@ const requests = [];
 const records = new Map();
 const events = [];
 const approval = {protected_change_request_id:6,request_number:'APR-00000006',priority:'high',automatic_priority:'normal',
-  status:'pending',entity_label:'Protected listing',requested_by_name:'QA Staff',reason:'Review supporting evidence.'};
+  status:'pending',entity_label:'Protected payment',entity_type:'lot_project_payment',action_key:'payment.edit',
+  action_label:'Payment correction',requested_by_name:'QA Staff',reason:'Review supporting evidence.',
+  request_payload_json:{action:'edit',actorId:2,reason:'Review supporting evidence.',proposed:{amount:'4680.00',method:'bank_transfer',referenceId:'QA_0001'}}};
+const oldRelease = {listingId:60064,unitId:'LA-1806',commissionId:120001,releaseId:120004,receiptId:null,
+  releaseStage:'4th Release',releasedByUserId:null,actualReleaseDate:null,status:'Eligible'};
 const priorityHistory = [{protected_change_priority_event_id:12,actor_role:'operations_head',actor_name:'QA Head',
   previous_priority:'normal',new_priority:'high',reason:'Review supporting evidence.',created_at:'2026-12-03T01:00:00Z'}];
 const getPriorityActions = (role, priority) => role==='operations_head' ? (priority==='normal' ? ['high'] : [])
@@ -60,6 +64,14 @@ const server = await createServer({
       }
       if(path==='/workflow/reviews/1') return respond({data:{...record,events,viewer:{canAct:true,priorityActions:getPriorityActions(role,record.priority)},
         correctionAssignees:[{id:12,role:'system_admin',name:'QA Admin'}]}});
+      if(path==='/workflow/reviews/2') return respond({data:{...record,operational_review_id:2,review_number:'REV-00330032',
+        entity_type:'lot_project_commission',department:'accounting',action_key:'commission.release',action_label:'Commission release',
+        entity_label:'LA-1806 — 4th Release',viewer:{canAct:true},
+        before_snapshot_json:oldRelease,
+        after_snapshot_json:{...oldRelease,status:'Released',receiptId:60013,releasedByUserId:19,actualReleaseDate:'2026-11-24'},
+        lookups:{user:{19:'QA Accountant'},listing:{60064:'Current unit code'}},
+        commissionReleaseAuditEvidence:{actualReleaseAmount:4680,receiptReference:'CASH-REF-60013',paymentMethod:'cash'},
+      }});
       if(path==='/workflow/reviews/1/priority' && req.method==='PATCH') {
         let raw = '';
         req.on('data',chunk=>{raw+=chunk});
@@ -138,6 +150,16 @@ try {
       assert.deepEqual(writes,[{priority:'high',expectedPriority:'normal',reason:'Contact the reviewer today.'}]);
       await page.getByRole('button',{name:'View Review History'}).click();
       await page.getByRole('dialog',{name:'Review History'}).getByText('NORMAL → HIGH').waitFor();
+      await page.goto(root);
+      await page.getByRole('button',{name:'Pre-Approval Requests (APR)',exact:true}).click();
+      await page.getByRole('button',{name:'Inspect',exact:true}).click();
+      const proposal = page.getByRole('region',{name:'Approval Proposal'});
+      await proposal.getByRole('heading',{name:/Proposed Values/}).waitFor();
+      await proposal.getByText('₱4,680.00',{exact:true}).waitFor();
+      await proposal.getByText('Bank Transfer',{exact:true}).waitFor();
+      await proposal.getByText('QA_0001',{exact:true}).waitFor();
+      assert.equal(await proposal.getByRole('heading',{name:/Saved Before/}).count(),0);
+      assert.equal(await proposal.getByText('Actor ID',{exact:true}).count(),0);
     } else if(role==='operations_staff') {
       await page.getByRole('button',{name:'My APR Requests',exact:true}).click();
       const from = page.getByLabel('Submitted from (PHT)',{exact:true});
@@ -166,6 +188,17 @@ try {
       assert.equal(await finding.getByRole('button',{name:'Report Issue',exact:true}).isDisabled(),true);
       await finding.getByLabel('Audit Case severity').selectOption('low');
       assert.equal(await finding.getByRole('button',{name:'Report Issue',exact:true}).isEnabled(),true);
+      await page.goto(root+'/reviews/2');
+      const comparison = page.getByRole('region',{name:'Before and After'});
+      const releaseActor = comparison.getByRole('row').filter({hasText:'Released By'});
+      await releaseActor.getByText('QA Accountant',{exact:true}).waitFor();
+      assert.equal(await releaseActor.getByText('Released By User ID',{exact:true}).count(),0);
+      await comparison.getByText('ID #60013',{exact:true}).waitFor();
+      assert.equal(await comparison.getByText('₱4,680.00',{exact:true}).count(),0);
+      await page.getByText('₱4,680.00',{exact:true}).waitFor();
+      await comparison.getByRole('button',{name:'Full Form Comparison'}).click();
+      assert.equal(await comparison.getByText('Released By',{exact:true}).count(),2);
+      assert.equal(await comparison.getByText('Current unit code',{exact:true}).count(),0);
     } else if(role==='super_admin') {
       await page.getByRole('button',{name:'APR Priorities',exact:true}).click();
       await page.getByRole('button',{name:'Change priority',exact:true}).click();

@@ -6,32 +6,24 @@ import { FiAlertTriangle, FiArrowLeft, FiEye, FiFileText, FiLock } from 'react-i
 import { useFetch } from '../../utils/useFetch'
 import PaymentProofReviewFiles from './PaymentProofReviewFiles'
 import ReviewSignedReceiptFile from './ReviewSignedReceiptFile'
+import { formatSnapshotValue, isTechnicalReviewField, snapshotFieldLabel } from '../../utils/reviewSnapshotFormat'
 
 const LABELS = {
-  id:'Record Number', paymentId:'Payment Record', projectId:'Project', listingId:'Unit', accountId:'Buyer Account',
+  id:'Record ID', paymentId:'Payment Record ID', projectId:'Project', listingId:'Listing Record ID', accountId:'Buyer Account ID',
   buyerName:'Buyer Name', unitCode:'Unit', accountReference:'Account Reference', relatedSoaEntry:'Related SOA Entry', email:'Email', contactNo:'Phone Number', buyerType:'Buyer Type',
   status:'Status', submittedAt:'Submitted On', reviewedAt:'Reviewed On', rejectionReason:'Reason',
   reference:'Import Reference', filename:'File Name', totalRows:'Total Rows', importedRows:'Imported',
   removedRows:'Removed', importedAt:'Imported On', stage:'Release Stage', percent:'Release Percent',
   amount:'Amount', releaseDate:'Released On', payee:'Paid To', paymentMethod:'Payment Method',
   paymentReference:'Payment Reference', network:'Network', networkId:'Network', memberCount:'Members Imported',
-  firstName:'First Name', middleName:'Middle Name', lastName:'Last Name', buyerName:'Buyer Name',
+  firstName:'First Name', middleName:'Middle Name', lastName:'Last Name',
   presentAddress:'Present Address', permanentAddress:'Permanent Address', birthDate:'Date of Birth',
   birthPlace:'Place of Birth', civilStatus:'Civil Status', nationality:'Nationality',
   occupationPositionTitle:'Occupation', monthlyIncome:'Monthly Income', spouse:'Spouse', coBuyers:'Co-buyers',
 }
-const safeKey = (key) => !/password|secret|token|cookie|authorization|accountnumber|tinno|private|otp|passcode|signature/i.test(key)
-const pretty = (key) => LABELS[key] || key.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/_/g,' ').replace(/^./, s=>s.toUpperCase())
-const value = (v, key = '') => {
-  if (v === null || v === undefined || v === '') return 'Not Set'
-  if (key === 'amount' && Number.isFinite(Number(v))) return Number(v).toLocaleString('en-PH', { style: 'currency', currency: 'PHP' })
-  if (key === 'paymentId') return `#${v}`
-  if (key === 'paymentType') return String(v).replace(/_/g,' ').replace(/^./, char => char.toUpperCase())
-  if (typeof v === 'boolean') return v ? 'Yes':'No'
-  if (typeof v === 'number') return v.toLocaleString('en-PH')
-  if (typeof v === 'object') return null
-  return String(v).replace(/_/g,' ')
-}
+const safeKey = (key) => !isTechnicalReviewField(key) && !/accountnumber|tinno|private|signature/i.test(key)
+const pretty = (key) => snapshotFieldLabel(key,LABELS)
+const value = (v, key = '') => formatSnapshotValue(key, v)
 const Fields = ({ fields = {} }) => <dl className="grid gap-3 sm:grid-cols-2">
   {Object.entries(fields).filter(([key])=>safeKey(key)).map(([key,v])=>typeof v === 'object' && v!==null ?
     <div key={key} className="sm:col-span-2 rounded-xl border p-3"><dt className="mb-2 text-xs font-black text-slate-500">{pretty(key)}</dt>{Array.isArray(v) ? <div className="space-y-2">{v.slice(0,30).map((item,i)=><div key={i} className="rounded-lg bg-slate-50 p-2">{typeof item === 'object' ? <Fields fields={item} /> : <span className="text-sm">{value(item)}</span>}</div>)}{v.length>30?<p className="text-xs text-amber-700">Only the first 30 entries are shown.</p>:null}</div>:<Fields fields={v}/>}</div>

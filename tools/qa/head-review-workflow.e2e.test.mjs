@@ -123,6 +123,13 @@ try {
   const [[evidence]]=await db.query("SELECT metadata_json FROM operational_review_events WHERE operational_review_id=? AND event_type='head_edited_and_confirmed'",[selected]);
   const metadata=typeof evidence.metadata_json==='string'?JSON.parse(evidence.metadata_json):evidence.metadata_json;
   assert.ok(metadata.changedFields.includes('documentRequirements'));
+  await db.query(`UPDATE operational_review_events
+    SET metadata_json=JSON_SET(metadata_json,'$.previousAfterSnapshot.reviewed_by_user_id',?)
+    WHERE operational_review_id=? AND event_type='head_edited_and_confirmed'`,[staff2.id,selected]);
+  const reviewed = await send(workflow.getOperationalReview,auditor,{params:{id:selected}});
+  assert.equal(reviewed.statusCode,200,reviewed.body?.message);
+  const [[historicalReviewer]] = await db.query("SELECT TRIM(CONCAT_WS(' ',first_name,middle_name,last_name)) name FROM users WHERE id=?",[staff2.id]);
+  assert.equal(reviewed.body.data.lookups.user[staff2.id],historicalReviewer.name);
   const [[dedupe]]=await db.query("SELECT COUNT(*) total,COUNT(DISTINCT user_id) recipients FROM internal_notifications WHERE operational_review_id=? AND notification_type='audit_review_required'",[selected]);
   assert.ok(dedupe.total>0);
   assert.equal(dedupe.total,dedupe.recipients);

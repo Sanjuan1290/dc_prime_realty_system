@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { FiArrowRight, FiSearch, FiShield, FiUsers } from 'react-icons/fi'
+import { formatSnapshotValue } from '../../utils/reviewSnapshotFormat'
 
 // Uses only values persisted in the historical Review snapshots. Live seller,
 // Network or commission lookups would rewrite the meaning of older evidence.
@@ -9,7 +10,9 @@ const parse = (value) => {
   try { return JSON.parse(value) || {} } catch { return {} }
 }
 const label = (value) => value === null || value === undefined || value === '' ? 'Not Recorded' : String(value)
-const money = (value) => Number.isFinite(Number(value)) ? new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(Number(value)) : 'Not Recorded'
+const savedMoney = value => value == null || value === '' ? 'Not Recorded' : formatSnapshotValue('amount', value)
+const savedRate = value => value == null || value === '' ? 'Not Recorded' : formatSnapshotValue('commissionRate', value)
+const seller = (name, id) => name || (id ? `Seller #${id}` : 'Not Recorded')
 const ROLE = {sales_agent:'Sales Agent',unit_manager:'Unit Manager',sales_director:'Sales Director',division_manager:'Division Manager',external_group:'External Network'}
 const displayRole = (role) => ROLE[String(role || '')] || label(role)
 const panel = 'rounded-xl border border-slate-200 bg-slate-50 p-3'
@@ -39,20 +42,26 @@ const ManagerSummary = ({ before, after }) => {
 const SellerChangeSummary = ({ before, after }) => {
   const oldRows = Array.isArray(before.hierarchy) ? before.hierarchy : []
   const newRows = Array.isArray(after.hierarchy) ? after.hierarchy : []
-  const max = Math.max(oldRows.length,newRows.length)
+  const roleKey = row => row.role || row.commission_role || ''
+  const matchingRows = [...new Set([...oldRows, ...newRows].map(roleKey))].flatMap(role => {
+    const previous = oldRows.filter(row => roleKey(row) === role)
+    const next = newRows.filter(row => roleKey(row) === role)
+    return Array.from({length:Math.max(previous.length,next.length)},(_,index) => ({
+      key:`${role}:${index}`, before:previous[index], after:next[index],
+    }))
+  })
   return <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5" aria-label="Assigned seller change history">
     <div className="mb-3 flex items-center gap-2"><FiArrowRight aria-hidden="true" className="text-blue-600"/><h3 className="font-black">Assigned Seller Changed — Before &amp; After</h3></div>
     <div className="grid gap-3 sm:grid-cols-2">
-      <div className={panel}><p className="text-xs font-semibold text-slate-500">Before · Assigned Seller</p><p className="mt-2 font-bold">{label(before.assignedSellerName || before.assignedSellerId)}</p></div>
-      <div className={panel}><p className="text-xs font-semibold text-slate-500">After · Assigned Seller</p><p className="mt-2 font-bold">{label(after.assignedSellerName || after.assignedSellerId)}</p></div>
+      <div className={panel}><p className="text-xs font-semibold text-slate-500">Before · Assigned Seller</p><p className="mt-2 font-bold">{seller(before.assignedSellerName, before.assignedSellerId)}</p></div>
+      <div className={panel}><p className="text-xs font-semibold text-slate-500">After · Assigned Seller</p><p className="mt-2 font-bold">{seller(after.assignedSellerName, after.assignedSellerId)}</p></div>
     </div>
     <h4 className="mb-2 mt-4 font-bold">Commission Distribution</h4>
-    <div className="overflow-x-auto"><table className="min-w-full text-left text-sm"><thead className="bg-slate-50"><tr className="border-b"><th className="p-2">Before</th><th className="p-2">After</th></tr></thead><tbody>{Array.from({length:max},(_,i)=>{
-      const a=oldRows[i],b=newRows[i]
-      const summary=x=>x ? <><p className="font-semibold">{label(x.sellerName || x.full_name || x.seller_display_name_snapshot || x.accreditedSellerId)}</p><p className="text-xs text-slate-500">{displayRole(x.role || x.commission_role)} · {label(x.rate ?? x.commissionRate)}%</p><p className="text-xs">{money(x.grossCommission ?? x.grossCommissionAmount ?? x.gross_commission_amount)}</p></> : <span className="text-slate-500">Not Recorded</span>
-      return <tr key={i} className="border-b align-top"><td className="p-2">{summary(a)}</td><td className="p-2">{summary(b)}</td></tr>
+    <div className="overflow-x-auto"><table className="min-w-full text-left text-sm"><thead className="bg-slate-50"><tr className="border-b"><th className="p-2">Before</th><th className="p-2">After</th></tr></thead><tbody>{matchingRows.map(row=>{
+      const summary=x=>x ? <><p className="font-semibold">{seller(x.sellerName || x.full_name || x.seller_display_name_snapshot, x.accreditedSellerId || x.accredited_seller_id)}</p><p className="text-xs text-slate-500">{displayRole(roleKey(x))} · {savedRate(x.rate ?? x.commissionRate ?? x.commission_rate)}</p><p className="text-xs">{savedMoney(x.grossCommission ?? x.grossCommissionAmount ?? x.gross_commission_amount)}</p></> : <span className="text-slate-500">Not Recorded</span>
+      return <tr key={row.key} className="border-b align-top"><td className="p-2">{summary(row.before)}</td><td className="p-2">{summary(row.after)}</td></tr>
     })}</tbody></table></div>
-    {!max ? <p className="mt-3 text-sm text-slate-500">Individual commission values were not recorded in this review.</p>:null}
+    {!matchingRows.length ? <p className="mt-3 text-sm text-slate-500">Individual commission values were not recorded in this review.</p>:null}
     <p className="mt-3 text-xs text-slate-500">Amounts shown are saved historical values; they are not recalculated.</p>
   </section>
 }

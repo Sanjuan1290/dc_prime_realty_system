@@ -6,18 +6,17 @@ import {
   formatSnapshotValue,
   isEmptyValue,
   isPlainObject,
+  isTechnicalReviewField,
   matchSnapshotRecords,
   parseSnapshotValue,
   RECORD_STATE_STYLES,
-  sameValue,
+  sameReviewFieldValue,
   snapshotFieldLabel,
 } from '../../utils/reviewSnapshotFormat'
 
-const defaultIsHidden = (key) => /(_normalized|Normalized)$/.test(String(key))
-
 const makeContext = ({ lookups, labels, isHiddenField, fieldOrder }) => {
   const labelFor = (key) => snapshotFieldLabel(key, labels)
-  const isHidden = isHiddenField || defaultIsHidden
+  const isHidden = key => isTechnicalReviewField(key) || isHiddenField?.(key)
   const order = Array.isArray(fieldOrder) ? fieldOrder : []
   const orderOf = (key) => { const index = order.indexOf(key); return index === -1 ? order.length : index }
   return {
@@ -71,7 +70,7 @@ const ValueCell = ({ ctx, field, value, snapshot, tone }) => {
 
 const FieldTable = ({ ctx, rows, showUnchanged, strictSavedComparison = false }) => {
   const comparable = row => !strictSavedComparison || (row.before !== undefined && row.after !== undefined)
-  const visible = showUnchanged ? rows : rows.filter((row) => comparable(row) && !sameValue(row.before, row.after))
+  const visible = showUnchanged ? rows : rows.filter((row) => comparable(row) && !sameReviewFieldValue(row.key, row.before, row.after))
   if (!visible.length) return null
   return <div className="overflow-x-auto">
     <table className="w-full min-w-[520px] text-left text-sm">
@@ -84,7 +83,7 @@ const FieldTable = ({ ctx, rows, showUnchanged, strictSavedComparison = false })
       </thead>
       <tbody className="divide-y divide-slate-100">
         {visible.map((row) => {
-          const changed = !sameValue(row.before, row.after)
+          const changed = !sameReviewFieldValue(row.key, row.before, row.after)
           return <tr key={row.path.join('.')} className={changed ? 'bg-amber-50/40' : ''}>
             <td className="py-2.5 pr-3 align-top text-sm font-semibold text-slate-600">{pathLabel(ctx, row.path)}</td>
             <td className="py-2.5 pr-3 align-top"><ValueCell ctx={ctx} field={row.key} value={row.before} snapshot={row.beforeSnapshot} tone={changed ? 'before' : 'plain'} /></td>
@@ -98,7 +97,7 @@ const FieldTable = ({ ctx, rows, showUnchanged, strictSavedComparison = false })
 
 const recordTitle = (ctx, record, idKey, fallbackIndex) => {
   if (!record) return `Item ${fallbackIndex + 1}`
-  if (idKey && record[idKey] != null) return ctx.format(idKey, record[idKey])
+  if (idKey && record[idKey] != null) return ctx.format(idKey, record[idKey], record)
   const named = ['name', 'label', 'title', 'unitCode', 'email'].find((key) => record[key])
   return named ? String(record[named]) : `Item ${fallbackIndex + 1}`
 }
@@ -149,8 +148,8 @@ const ReviewSnapshotDiff = ({ beforeValue, afterValue, lookups = {}, mode = 'cha
   const showUnchanged = mode === 'full'
   const rows = flattenRows(ctx, before, after)
   const fieldRows = rows.filter((row) => row.type === 'field')
-  const listRows = rows.filter((row) => row.type === 'list' && (showUnchanged || ((!strictSavedComparison || (row.beforeRecorded && row.afterRecorded)) && !sameValue(row.before, row.after))))
-  const changedFieldCount = fieldRows.filter((row) => (!strictSavedComparison || (row.before !== undefined && row.after !== undefined)) && !sameValue(row.before, row.after)).length
+  const listRows = rows.filter((row) => row.type === 'list' && (showUnchanged || ((!strictSavedComparison || (row.beforeRecorded && row.afterRecorded)) && !sameReviewFieldValue(row.key, row.before, row.after))))
+  const changedFieldCount = fieldRows.filter((row) => (!strictSavedComparison || (row.before !== undefined && row.after !== undefined)) && !sameReviewFieldValue(row.key, row.before, row.after)).length
   const isNewRecord = !parseSnapshotValue(beforeValue)
 
   if (!showUnchanged && !changedFieldCount && !listRows.length) {

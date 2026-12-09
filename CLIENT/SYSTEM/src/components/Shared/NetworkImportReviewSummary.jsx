@@ -1,6 +1,6 @@
 // A review is a historical record. Show only fields that were actually saved
 // by the importer; never infer warning reasons or recalculate the stored counts.
-const countOf = (value) => Number.isFinite(Number(value)) ? Number(value).toLocaleString('en-PH', { maximumFractionDigits: 0 }) : '—'
+const countOf = (value) => value != null && value !== '' && Number.isFinite(Number(value)) ? Number(value).toLocaleString('en-PH', { maximumFractionDigits: 0 }) : 'Not recorded'
 const asCount = (value) => Number.isFinite(Number(value)) ? Number(value) : 0
 
 export default function NetworkImportReviewSummary({ after = {}, before = {} }) {
@@ -27,7 +27,7 @@ export default function NetworkImportReviewSummary({ after = {}, before = {} }) 
   return <div className="mb-5 overflow-hidden rounded-xl border border-blue-200 bg-blue-50/40">
     <div className="border-b border-blue-100 px-4 py-3">
       <p className="font-black text-slate-900">Network member import summary</p>
-      <p className="mt-1 text-sm text-slate-600">{countOf(imported)} member(s) imported into {network}. These figures are counts of people or spreadsheet rows, not money.</p>
+      <p className="mt-1 text-sm text-slate-600">{imported == null ? `Import into ${network}` : `${countOf(imported)} members imported into ${network}`}</p>
     </div>
     <div className="grid gap-2 p-3 sm:grid-cols-2 lg:grid-cols-4">
       {cards.map(({ label, value }) => <div key={label} className="rounded-lg border border-slate-200 bg-white p-3">
@@ -44,7 +44,7 @@ export default function NetworkImportReviewSummary({ after = {}, before = {} }) 
     </div> : null}
     {items.length > 0 ? <details className="border-t border-blue-100 bg-white px-4 py-3">
       <summary className="cursor-pointer text-sm font-bold text-blue-800">Show imported members ({items.length})</summary>
-      <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[460px] text-left text-sm"><thead><tr className="border-b text-xs text-slate-500"><th className="py-2">Spreadsheet row</th><th className="py-2">Member email</th><th className="py-2">Import action</th></tr></thead><tbody>{items.map((item, index) => <tr key={`${item?.email || index}-${index}`} className="border-b border-slate-100"><td className="py-2">{item?.row ?? '—'}</td><td className="break-all py-2">{item?.email || '—'}</td><td className="py-2">{{ create: 'Created', update: 'Updated', transfer: 'Transferred' }[item?.action] || 'Imported'}</td></tr>)}</tbody></table></div>
+      <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[460px] text-left text-sm"><thead><tr className="border-b text-xs text-slate-500"><th className="py-2">Spreadsheet row</th><th className="py-2">Member</th><th className="py-2">Import action</th></tr></thead><tbody>{items.map((item, index) => <tr key={`${item?.email || index}-${index}`} className="border-b border-slate-100"><td className="py-2">{item?.row ?? '—'}</td><td className="break-all py-2">{item?.name || item?.fullName || item?.email || 'Not recorded'}</td><td className="py-2">{{ create: 'Created', update: 'Updated', transfer: 'Transferred' }[item?.action] || item?.action || 'Not recorded'}</td></tr>)}</tbody></table></div>
       {items.length === 100 ? <p className="mt-2 text-xs text-slate-500">The review stores up to the first 100 imported member details.</p> : null}
     </details> : null}
   </div>
