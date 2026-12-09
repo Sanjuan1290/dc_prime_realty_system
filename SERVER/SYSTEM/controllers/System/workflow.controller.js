@@ -245,7 +245,12 @@ export const listOperationalReviews = async (req, res) => {
        LEFT JOIN users claimant ON claimant.id=r.claimed_by_user_id
        LEFT JOIN users head ON head.id=r.head_reviewed_by_user_id
        LEFT JOIN users auditor ON auditor.id=r.auditor_reviewed_by_user_id
-       LEFT JOIN audit_cases audit_case ON audit_case.audit_case_id=(SELECT MAX(ac.audit_case_id) FROM audit_cases ac WHERE ac.operational_review_id=r.operational_review_id)
+       LEFT JOIN (
+         SELECT operational_review_id, MAX(audit_case_id) AS latest_case_id
+         FROM audit_cases
+         GROUP BY operational_review_id
+       ) latest_case ON latest_case.operational_review_id=r.operational_review_id
+       LEFT JOIN audit_cases audit_case ON audit_case.audit_case_id=latest_case.latest_case_id
        WHERE ${access.sql}${statusSql}${selection}
        ORDER BY ${order} LIMIT ? OFFSET ?`,
       [...queue.params, ...params, ...(filters.priority ? [filters.priority] : []), limit, offset]

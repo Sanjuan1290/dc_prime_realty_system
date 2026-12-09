@@ -257,12 +257,18 @@ export async function checkPriorityAcceptance({
     assert.equal((await revPriority(superAdmin,minor.reviewId,'normal','low')).statusCode,200);
     const ids = [older.reviewId,newer.reviewId,normal.reviewId,minor.reviewId];
     await db.query("UPDATE operational_reviews SET created_at='2026-11-21' WHERE operational_review_id=?",[older.reviewId]);
+    if(viewer!==auditor) {
+      await db.query(`INSERT INTO audit_cases(operational_review_id,opened_by_auditor_user_id,case_number,finding,status,severity)
+        VALUES (?,?,?,'Historical finding','closed','high')`,[older.reviewId,auditor.id,`QA-OLD-${older.reviewId}`]);
+    }
+    let latestCaseNumber;
     for (const id of ids) {
       const submitted = await promote(id);
       assert.equal(submitted.statusCode,200,submitted.body?.message);
       if(viewer!==auditor) {
         const issue = await send(workflow.openAuditCase,auditor,{params:{id},body:{finding:'Separate severity review.',assigneeId:viewer.id,severity:'low'}});
         assert.equal(issue.statusCode,201,issue.body?.message);
+        if(id===older.reviewId) latestCaseNumber=issue.body.data.caseNumber;
       }
     }
     await inspectQueue(revList,viewer,{search:prefix},ids,'operational_review_id');
@@ -270,7 +276,14 @@ export async function checkPriorityAcceptance({
       const cases = await revList(auditor,{scope:'cases',search:prefix,priority:'high',limit:1});
       assert.equal(cases.body.data[0].case_severity,'low');
       assert.equal(cases.body.data[0].priority,'high');
-      assert.ok(cases.body.data[0].case_number);
+      assert.equal(cases.body.data[0].case_number,latestCaseNumber);
+    } else {
+      const queue = await revList(auditor,{context:'review_queue',search:prefix,page:1,limit:1});
+      assert.equal(queue.statusCode,200,queue.body?.message);
+      assert.equal(queue.body.pagination.total,4);
+      assert.equal(queue.body.data[0].operational_review_id,older.reviewId);
+      assert.equal(queue.body.data[0].case_number,null);
+      assert.equal(queue.body.data[0].case_severity,null);
     }
   }
   const narrowing = await revList(auditor,{search:'QA-RECEIPT-7',priority:'high',status:'pending_auditor_review',

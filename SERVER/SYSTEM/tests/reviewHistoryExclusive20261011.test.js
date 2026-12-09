@@ -96,4 +96,15 @@ test('Queue remains unchanged, and filtering History by status operates before p
   assert.deepEqual(queries[1].params, [...queue.params, ...history.params, ...queue.params, 'closed', 10, 0])
 })
 
+test('Auditor queue joins the latest case using column comparisons supported by TiDB', async () => {
+  const { listOperationalReviews, queries, respond } = setup()
+  const { res, result } = respond()
+  await listOperationalReviews({ query: { context: 'review_queue', page: '1', limit: '1' }, authUser: roles.auditor }, res)
+  assert.equal(result().status, 200)
+  const sql = queries[1].sql
+  assert.match(sql, /SELECT operational_review_id, MAX\(audit_case_id\) AS latest_case_id\s+FROM audit_cases\s+GROUP BY operational_review_id/)
+  assert.match(sql, /LEFT JOIN audit_cases audit_case ON audit_case\.audit_case_id=latest_case\.latest_case_id/)
+  assert.doesNotMatch(sql, /\bON\b[^\r\n]*\(\s*SELECT\b/i)
+})
+
 test("Role history uses a separate account-aware query without previous queue rows", ()=>{const client=read('CLIENT/SYSTEM/src/pages/System/ReviewCenter.jsx');assert.ok(client.includes("['history','Review History']"));assert.ok(client.includes("params.set('scope','history')"));assert.ok(client.includes("['workflow-reviews',actor.id,actor.role,params.toString()]"));assert.ok(!client.includes('placeholderData:'))});
