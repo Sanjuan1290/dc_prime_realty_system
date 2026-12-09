@@ -234,6 +234,7 @@ export const confirmAssignedSellerChange=async(req,res)=>{
     const proposal=await buildProposal(connection,req,{lock:true});const {reason,payload}=getRequestData(req,proposal);
     if(!(await tableExists(connection,'lot_project_assigned_seller_changes')))throw sellerChangeError('Apply the Phase 7 database migration before using this feature.',500);
     let approvalType='department_head',approvalId=null,headUserId=actor.id;
+    let approvalPriority = null;
     if(isOwnerAdministrator(actor)){
       const verificationId=Number(req.body?.verificationId||0),code=String(req.body?.code||'');
       if(!verificationId||!/^\d{6}$/.test(code))throw sellerChangeError('Enter the 6-digit email verification code.',400);
@@ -254,6 +255,7 @@ export const confirmAssignedSellerChange=async(req,res)=>{
       approvalId=Number(req.body?.approvalRequestId||0);
       const approved=await consumeProtectedChange(connection,{requestId:approvalId,actor,actionKey:REVIEW_ACTION,entityType:'lot_project_commission_account',entityId:proposal.listing.lot_project_account_id,payload});
       headUserId=approved.reviewed_by_head_user_id;approvalType='head_approval';
+      approvalPriority = approved.priority;
     }
     // Company Profit entries are owned by the specific buyer account. Only untouched
     // staged rows may be discarded and reprovisioned for the replacement Network.
@@ -283,7 +285,7 @@ export const confirmAssignedSellerChange=async(req,res)=>{
         assignedSellerId:proposal.listing.assigned_accredited_seller_id,assignedSellerName:proposal.listing.current_seller_name,hierarchy:proposal.previous,networkProfit:proposal.evidence.profitAccounts},
       afterSnapshot:{projectSlug:req.params.projectSlug,listingId:proposal.listing.lot_project_listing_id,accountId:proposal.listing.lot_project_account_id,
         assignedSellerId:proposal.newSellerId,assignedSellerName:proposal.preview.assignedSeller.full_name,hierarchy:proposal.next,companyProfitRate:proposal.preview.companyProfitRate,changeId:saved.insertId},
-      headPreApprovedByUserId:headUserId});
+      headPreApprovedByUserId:headUserId,approvalPriority});
     await writeAuditLog(connection,req,{action:'update',module:'Commissions',entityType:'lot_project_account',entityId:String(proposal.listing.lot_project_account_id),
       entityLabel:proposal.listing.account_reference,title:'Changed assigned seller',description:`Assigned seller updated for unit ${proposal.listing.lot_project_listing_unit_id}.`,
       metadata:{changeId:saved.insertId,reason,oldSellerId:proposal.listing.assigned_accredited_seller_id,newSellerId:proposal.newSellerId,

@@ -163,10 +163,10 @@ test('Review Center retains status and correction controls in the compact layout
   assert.match(page, /ReviewInformationDialog/);
   assert.match(page, /setAction\('no-issue'\)/);
   assert.match(page, /Super Admin direct entry/);
-  assert.match(page, /Correct &amp; Confirm/);
+  assert.doesNotMatch(page, /Correct &amp; Confirm/);
   assert.match(page, /resolve-with-notes/);
   assert.match(page, /canApplyAuditCorrection/);
-  assert.match(page, /Approval Queue/);
+  assert.match(page, /Operational Review Queue/);
 });
 
 

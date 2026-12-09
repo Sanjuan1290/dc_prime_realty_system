@@ -159,7 +159,7 @@ test('Review Center preserves Batches 1-3 endpoints and adds Batch 4 protected-c
   assert.ok(workflowRouter.includes('/protected-changes'));
   assert.ok(!workflowRouter.includes('/audit-cases/:caseId/correction-applied'), 'generic correction acknowledgement route must stay removed; domain controllers apply exact corrections');
   assert.doesNotMatch(reviewCenterUi, /Internal Notifications/);
-  assert.match(reviewCenterUi, /Approval Queue/);
+  assert.match(reviewCenterUi, /Operational Review Queue/);
   assert.match(systemLayout, /Review Center/);
 });
 

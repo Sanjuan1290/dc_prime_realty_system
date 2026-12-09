@@ -2,6 +2,7 @@ import { buildReviewPayloadHash } from './operationalReview.service.js';
 import { createInternalNotifications, notifyDepartmentHeads } from './internalNotification.service.js';
 import { DEPARTMENT_HEAD_ROLE } from '../config/permissions.js';
 import {writeAuditLog} from '../controllers/System/auditLogs.controller.js';
+import { automaticReviewPriority } from '../config/reviewPriorities.js';
 
 const requestNumber=(id)=>`APR-${String(id).padStart(8,'0')}`;
 const json=(value)=>JSON.stringify(value ?? null);
@@ -27,7 +28,8 @@ export const createProtectedChangeRequest=async(connection,{actor,actionKey,depa
   const [existing]=await connection.query("SELECT protected_change_request_id,request_number,status FROM protected_change_requests WHERE requested_by_user_id=? AND action_key=? AND entity_type=? AND entity_id=? AND request_payload_hash=? AND status IN ('pending','approved') AND expires_at>NOW() ORDER BY protected_change_request_id DESC LIMIT 1 FOR UPDATE",[actor.id,actionKey,entityType,String(entityId),payloadHash]);
   if(existing[0])return {requestId:Number(existing[0].protected_change_request_id),requestNumber:existing[0].request_number,status:existing[0].status,reused:true};
   const approvedExpiresHours = Math.max(1, Math.min(168, Number(expiresHours) || 24));
-  const [result]=await connection.query(`INSERT INTO protected_change_requests(action_key,department,lot_project_id,entity_type,entity_id,entity_label,requested_by_user_id,request_payload_json,request_payload_hash,reason,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,DATE_ADD(NOW(), INTERVAL ? HOUR))`,[actionKey,department,projectId||null,entityType,String(entityId),entityLabel,actor.id,json(payload),payloadHash,cleanReason,approvedExpiresHours]);
+  const priority = automaticReviewPriority(actionKey);
+  const [result]=await connection.query(`INSERT INTO protected_change_requests(action_key,department,lot_project_id,entity_type,entity_id,entity_label,requested_by_user_id,request_payload_json,request_payload_hash,reason,expires_at,automatic_priority,priority) VALUES(?,?,?,?,?,?,?,?,?,?,DATE_ADD(NOW(), INTERVAL ? HOUR),?,?)`,[actionKey,department,projectId||null,entityType,String(entityId),entityLabel,actor.id,json(payload),payloadHash,cleanReason,approvedExpiresHours,priority,priority]);
   const id=Number(result.insertId),number=requestNumber(id); await connection.query('UPDATE protected_change_requests SET request_number=? WHERE protected_change_request_id=?',[number,id]);
   const [[expiry]] = await connection.query('SELECT expires_at AS expiresAt FROM protected_change_requests WHERE protected_change_request_id=?',[id]);
   const expiresAt = expiry?.expiresAt || null;
@@ -58,6 +60,7 @@ export const consumeProtectedChange=async(connection,{requestId,actor,actionKey,
   const row=await getProtectedChangeForUpdate(connection,requestId); if(!row)throw Object.assign(new Error('Approval request not found.'),{statusCode:404});
   if(row.status!=='approved')throw Object.assign(new Error('Department Head approval is required before this change can be applied.'),{statusCode:409,code:'HEAD_APPROVAL_REQUIRED'});
   if(Number(row.requested_by_user_id)!==Number(actor?.id))throw Object.assign(new Error('This approval belongs to a different requester.'),{statusCode:403});
+  if(Number(row.reviewed_by_head_user_id)===Number(actor.id))throw Object.assign(new Error('This request requires independent Head approval.'),{statusCode:403});
   if(row.action_key!==actionKey||row.entity_type!==entityType||String(row.entity_id)!==String(entityId))throw Object.assign(new Error('This approval does not match the requested record/action.'),{statusCode:409});
   const hash=buildReviewPayloadHash(payload); if(hash!==row.request_payload_hash)throw Object.assign(new Error('The proposed change no longer matches what the Head approved. Request approval again.'),{statusCode:409,code:'APPROVED_PAYLOAD_CHANGED'});
   const [[expiry]] = await connection.query('SELECT (expires_at <= NOW()) AS expired FROM protected_change_requests WHERE protected_change_request_id=?',[row.protected_change_request_id]);

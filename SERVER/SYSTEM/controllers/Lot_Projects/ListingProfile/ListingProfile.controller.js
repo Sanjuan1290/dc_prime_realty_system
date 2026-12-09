@@ -1311,7 +1311,7 @@ export const adjustLotProjectListingCommission = async (req, res) => {
         entityId,
         payload,
       });
-      authorization = { type: 'head_approval', approvalRequestId, headPreApprovedByUserId: approval.reviewed_by_head_user_id };
+      authorization = { type: 'head_approval', approvalRequestId, headPreApprovedByUserId: approval.reviewed_by_head_user_id, approvalPriority: approval.priority };
     }
 
     const rateByCommission = new Map(adjustment.rates.map((row) => [row.commissionId, row.rate]));
@@ -1425,6 +1425,7 @@ export const adjustLotProjectListingCommission = async (req, res) => {
         beforeSnapshot: { projectSlug: req.params.projectSlug, listingId: context.listing.lot_project_listing_id, accountId: entityId, groupRate: Number(context.currentRows.reduce((sum,row)=>sum+Number(row.rate||0),0).toFixed(4)), hierarchy: context.currentRows },
         afterSnapshot: { projectSlug: req.params.projectSlug, listingId: context.listing.lot_project_listing_id, accountId: entityId, groupRate: adjustment.groupRate, hierarchy: updatedRows },
         headPreApprovedByUserId: authorization.headPreApprovedByUserId || null,
+        approvalPriority: authorization.approvalPriority,
       });
     }
 

@@ -11,6 +11,35 @@ const VALUE_LABELS = Object.freeze({
   fully_paid: 'Fully Paid',
 })
 
+const FIELD_DEFINITIONS = Object.freeze({
+  commissionid: { label: 'Commission Record ID', type: 'id' },
+  lotprojectcommissionid: { label: 'Commission Record ID', type: 'id' },
+  releaseid: { label: 'Release Record ID', type: 'id' },
+  lotprojectcommissionreleaseid: { label: 'Release Record ID', type: 'id' },
+  receiptid: { label: 'Receipt Record ID', type: 'id' },
+  lotprojectcommissionreceiptid: { label: 'Receipt Record ID', type: 'id' },
+  accountid: { label: 'Account ID', type: 'id' },
+  paymentid: { label: 'Payment ID', type: 'id' },
+  referenceid: { label: 'Payment Reference', type: 'text' },
+  referencenumber: { label: 'Receipt Reference', type: 'text' },
+  receiptreference: { label: 'Receipt Reference', type: 'text' },
+  unitid: { type: 'text' },
+  unitids: { type: 'text' },
+  oldunitids: { type: 'text' },
+  accountnumber: { label: 'Account Number', type: 'masked' },
+  accountno: { label: 'Account Number', type: 'masked' },
+  bankaccountnumber: { label: 'Bank Account Number', type: 'masked' },
+  bankaccountno: { label: 'Bank Account Number', type: 'masked' },
+  receipttotal: { label: 'Receipt Total', type: 'currency' },
+  actualreleaseamount: { label: 'Actual Release Amount', type: 'currency' },
+  grossreleaseamount: { label: 'Gross Release Amount', type: 'currency' },
+  deductionamount: { label: 'Release Deductions', type: 'currency' },
+  buyermonthlyincome: { label: 'Monthly Income', type: 'currency' },
+})
+
+const fieldDefinition = key => FIELD_DEFINITIONS[String(key).replaceAll('_', '').toLowerCase()]
+export const SNAPSHOT_NOT_CAPTURED = 'Not captured in original review snapshot'
+
 const LOOKUP_RULES = [
   { kind: 'project', test: (key) => /^(projectId|lotProjectId|lot_project_id|project_id)$/.test(key) },
   { kind: 'listing', test: (key) => /^(listingId|listingIds|lot_project_listing_id|listing_id)$/.test(key) },
@@ -47,16 +76,18 @@ export const parseSnapshotValue = (value) => {
   try { return JSON.parse(value) } catch { return null }
 }
 
-// "divisionManagerRate" -> "Division Manager Rate", "lot_project_id" -> "Lot Project"
 export const humanizeKey = (key = '') => {
   const words = String(key)
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .replace(/[._-]+/g, ' ')
     .trim()
     .toLowerCase()
-  const cleaned = words.replace(/\bids?\b$/, '').trim() || words
-  return cleaned.replace(/\b\w/g, (char) => char.toUpperCase())
+  return words.replace(/\bids?\b/g, (word) => word === 'ids' ? 'IDs' : 'ID')
+    .replace(/\b[a-z]/g, (char) => char.toUpperCase())
 }
+
+export const snapshotFieldLabel = (key, labels = {}) =>
+  (Object.hasOwn(labels, key) ? labels[key] : null) || fieldDefinition(key)?.label || humanizeKey(key)
 
 const trimNumber = (value, max = 4) => Number(value).toLocaleString('en-PH', { minimumFractionDigits: 0, maximumFractionDigits: max })
 const peso = (value) => `₱${Number(value).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
@@ -66,6 +97,11 @@ const peso = (value) => `₱${Number(value).toLocaleString('en-PH', { minimumFra
 // guessing from generic words such as "total" or "paymentCount".
 export const snapshotNumericType = (key) => {
   const name = String(key || '')
+  const explicitType = fieldDefinition(name)?.type
+  if (explicitType) return explicitType
+  if (/(?:^|_)(?:bank_?)?account_?(?:number|no)$|BankAccount(?:Number|No)$/i.test(name)) return 'masked'
+  if (/^(id|ids)$|(?:Id|ID|_id)s?$/.test(name)) return 'id'
+  if (/(reference|phone|contact|mobile|postal|zip|licen[cs]e|prc|tin|account|receipt)(?:_?(?:number|no|code))?$|(?:code|_no|No)$/i.test(name)) return 'text'
   if (/(price_?per_?sqm|PricePerSqm)$/i.test(name)) return 'currency'
   if (/(rate|percent|percentage|share)$/i.test(name)) return 'percent'
   if (/(count|rows?|members|warnings?|errors?|ready|created|updated|transferred)$/i.test(name)
@@ -79,11 +115,12 @@ export const snapshotNumericType = (key) => {
 const lookupName = (key, value, lookups = {}) => {
   const rule = LOOKUP_RULES.find((entry) => entry.test(key))
   if (!rule) return null
-  return lookups?.[rule.kind]?.[String(value)] || `#${value}`
+  return lookups?.[rule.kind]?.[String(value)] || null
 }
 
-export const formatSnapshotValue = (key, value, { lookups = {}, labelFor = humanizeKey, isHidden = () => false, snapshot = null } = {}) => {
-  if (isEmptyValue(value)) return 'Not set'
+export const formatSnapshotValue = (key, value, { lookups = {}, labelFor = snapshotFieldLabel, isHidden = () => false, snapshot = null } = {}) => {
+  if (value === undefined) return SNAPSHOT_NOT_CAPTURED
+  if (isEmptyValue(value)) return 'Not Set'
   if (/^(scheduleId|soaRowId|lot_project_payment_schedule_id)$/.test(key)) {
     const description = String(snapshot?.scheduleDescription || '').trim()
     if (!description) return `Schedule ID #${value}`
@@ -91,10 +128,6 @@ export const formatSnapshotValue = (key, value, { lookups = {}, labelFor = human
       ? formatPhilippineCalendarDate(snapshot.scheduleDueDate, { style: 'medium' })
       : ''
     return dueDate ? `${description} · Due ${dueDate}` : description
-  }
-  if (/(?:^|_)(?:bank_?)?account_?number$|^(?:bank)?AccountNumber$/i.test(String(key))) {
-    const digits = String(value).replace(/\s+/g, '')
-    return digits.length > 4 ? `••••${digits.slice(-4)}` : '••••'
   }
   if (/^(is[A-Z_]|has[A-Z_])/.test(String(key)) && [0, 1, '0', '1'].includes(value)) return Number(value) === 1 ? 'Yes' : 'No'
   if (typeof value === 'boolean') return value ? 'Yes' : 'No'
@@ -108,21 +141,26 @@ export const formatSnapshotValue = (key, value, { lookups = {}, labelFor = human
       .map(([childKey, childValue]) => `${labelFor(childKey)}: ${formatSnapshotValue(childKey, childValue, { lookups, labelFor, isHidden, snapshot: value })}`)
       .join('; ')
   }
+  const type = snapshotNumericType(key)
+  if (type === 'masked') {
+    if (/^not applicable(?: \(cash\))?$/i.test(String(value).trim())) return 'Not Applicable'
+    const digits = String(value).replace(/\s+/g, '')
+    return digits.length > 4 ? `••••${digits.slice(-4)}` : '••••'
+  }
+  if (type === 'text') return String(value)
   const numeric = typeof value === 'number' || (typeof value === 'string' && /^-?\d+(\.\d+)?$/.test(value.trim()))
   if (numeric) {
-    // Do not strip leading zeros from identifiers like a licence, PRC, TIN,
-    // phone number, ZIP code, account code, or a human-issued reference.
-    if (typeof value === 'string' && /^0\d+$/.test(value) && /(license|prc|tin|phone|contact|mobile|postal|zip|code|reference|account)/i.test(key)) return value
     const name = lookupName(key, value, lookups)
     if (name) return name
-    const type = snapshotNumericType(key)
+    if (type === 'id') return `ID #${value}`
     if (type === 'percent') return `${trimNumber(value)}%`
     if (type === 'currency') return peso(value)
     return trimNumber(value, type === 'count' ? 0 : 4)
   }
   const text = String(value)
   if (key === 'paymentType' && text.toLowerCase() === 'reservation') return 'Reservation Payment'
-  if (VALUE_LABELS[text]) return VALUE_LABELS[text]
+  if (/^(payment_?method|release_?entry_?mode)$/i.test(key) && /^[a-z_]+$/.test(text)) return humanizeKey(text)
+  if (Object.hasOwn(VALUE_LABELS, text)) return VALUE_LABELS[text]
   if (/(At|_at|Date|_date)$/.test(key) && !Number.isNaN(Date.parse(text))) {
     return text.length > 10
       ? formatPhilippineDateTime(text, { fallback: text, timeZoneLabel: true })

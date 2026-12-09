@@ -1,3 +1,4 @@
+import { beginHeadReviewTransaction, commitHeadReviewTransaction } from '../../../services/headReviewEdit.service.js';
 import { isOwnerAdministrator } from '../../../config/permissions.js';
 import bcrypt from 'bcrypt';
 import {
@@ -800,7 +801,7 @@ export const correctReservationUnit = async (req, res) => {
     if (reason.length < 5) return res.status(400).json({ message: 'A clear correction reason is required.' })
 
     await ensureCorrectionSchema(connection)
-    await connection.beginTransaction()
+    if (!(await beginHeadReviewTransaction(connection, req, res))) return;
 
     // Resolve the source, then lock both inventory rows in stable ID order so
     // simultaneous reservation/correction requests cannot claim the same unit.
@@ -868,7 +869,8 @@ export const correctReservationUnit = async (req, res) => {
       }
       await assertEntityNotReviewLocked(connection, { actor: req.authUser, entityType: 'lot_project_reservation', entityId, allowReviewId })
 
-      if (!correctionAuthorization && actor?.role === 'sales_head') {
+      if (!correctionAuthorization && actor?.role === 'sales_head' &&
+          !(req.headEdit && Number(req.body.approvalRequestId || req.body.approval_request_id || 0))) {
         correctionAuthorization = { authorizationType: 'department_head', headPreApprovedByUserId: actor.id }
       }
       if (!correctionAuthorization && isOwnerAdministrator(actor)) {
@@ -903,7 +905,7 @@ export const correctReservationUnit = async (req, res) => {
           entityId,
           payload,
         })
-        correctionAuthorization = { authorizationType: 'head_approval', approvalRequestId, headPreApprovedByUserId: approval.reviewed_by_head_user_id }
+        correctionAuthorization = { authorizationType: 'head_approval', approvalRequestId, headPreApprovedByUserId: approval.reviewed_by_head_user_id, approvalPriority: approval.priority }
       }
     }
     const before = buildBeforeSnapshot(source, bundle)
@@ -1206,6 +1208,7 @@ export const correctReservationUnit = async (req, res) => {
     } else if (returnedReview) {
       workflow = await resubmitReturnedOperationalReview(connection, {
         review: returnedReview,
+        approvalPriority: correctionAuthorization?.approvalPriority,
         actor: req.authUser,
         department: 'sales',
         projectId: project.lot_project_id,
@@ -1216,6 +1219,7 @@ export const correctReservationUnit = async (req, res) => {
       })
     } else {
       workflow = await createOperationalReview(connection, {
+        headEdit: req.headEdit,
         actor: req.authUser,
         actionKey: safety.controlledEligible ? 'reservation.controlled_correction' : 'reservation.correct_unit',
         department: 'sales',
@@ -1227,10 +1231,11 @@ export const correctReservationUnit = async (req, res) => {
         afterSnapshot: { ...after, projectSlug: clean(req.params.projectSlug), listingId: destinationId, sourceListingId: sourceId, correctionId: Number(correctionResult.insertId) },
         // Any Head approval (controlled or not) goes straight to the Auditor; no second Head review.
         headPreApprovedByUserId: correctionAuthorization?.headPreApprovedByUserId || null,
+        approvalPriority: correctionAuthorization?.approvalPriority,
       })
     }
 
-    await connection.commit()
+    await commitHeadReviewTransaction(connection, req);
     return res.json({
       success: true,
       message: `${safety.controlledEligible ? 'Controlled reservation correction' : 'Reservation correction'} completed from ${source.lot_project_listing_unit_id} to ${destination.lot_project_listing_unit_id}. No cancellation or Buyer Account History entry was created.`,

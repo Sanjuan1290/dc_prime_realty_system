@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { FiAlertCircle, FiColumns, FiList, FiLock } from 'react-icons/fi'
 import {
   formatSnapshotValue, humanizeKey, isEmptyValue, isPlainObject, parseSnapshotValue, sameValue,
-  savedSnapshotChangeSummary,
+  savedSnapshotChangeSummary, snapshotFieldLabel, SNAPSHOT_NOT_CAPTURED,
 } from '../../utils/reviewSnapshotFormat'
 import ReviewSnapshotDiff from './ReviewSnapshotDiff'
 import { REVIEW_FORM_TEMPLATES } from '../../utils/reviewFormTemplates'
@@ -15,8 +15,7 @@ const asObj = (value) => { const parsed = parseSnapshotValue(value); return isPl
 
 const entryValue = (obj, key) => Object.hasOwn(obj, key) ? obj[key] : undefined
 const displayValue = (key, value, opts) => {
-  if (value === undefined) return 'Not Recorded'
-  if (value === null || value === '') return 'Not Set'
+  if (value === undefined) return SNAPSHOT_NOT_CAPTURED
   return formatSnapshotValue(key, value, opts)
 }
 
@@ -44,20 +43,27 @@ const HistoricalField = ({ field, side, changed, opts, before, after, hide }) =>
   </div>
 }
 
-export const buildReviewFormSections = ({ before, after, entityType, labels = {}, isHiddenField }) => {
+export const buildReviewFormSections = ({ before, after, entityType, actionKey, labels = {}, isHiddenField }) => {
   const template = REVIEW_FORM_TEMPLATES[entityType] || { title: 'Record Details', sections: [] }
   // Keep only fields actually saved with meaningful data on either side.
   // Zero and false are retained; a value removed in After remains visible.
   const availableKeys = [...new Set([...Object.keys(before), ...Object.keys(after)])]
     .filter((key)=>!neverShow(key,isHiddenField) && (!isEmptyValue(before[key]) || !isEmptyValue(after[key])))
-  const available = new Set(availableKeys)
+  const expectedFields = actionKey === 'commission.release'
+    ? entityType === 'lot_project_commission'
+      ? ['actualReleaseAmount', 'receiptId', 'receiptReference', 'receiptDate', 'receiptTotal']
+      : entityType === 'lot_project_network_profit_release'
+        ? ['actualReleaseAmount', 'paymentReference', 'receiptDate']
+        : []
+    : []
+  const available = new Set([...availableKeys, ...expectedFields])
   const used = new Set()
   const sections = template.sections.map(([name, fields])=>({
     name,
     fields: fields.filter(key => available.has(key) || (entityType === 'lot_project_payment' && ['unitId','accountReference','buyerName','paymentMethod','paymentDate','referenceId','paymentStatus','scheduleDescription','scheduleDueDate'].includes(key)))
-      .filter(key => !neverShow(key,isHiddenField)).map(key=>{ used.add(key); return {key,label:labels[key]||humanizeKey(key)} }),
+      .filter(key => !neverShow(key,isHiddenField)).map(key=>{ used.add(key); return {key,label:snapshotFieldLabel(key, labels)} }),
   })).filter(group=>group.fields.length)
-  const remaining = availableKeys.filter(key=>!used.has(key)).map(key=>({key,label:labels[key]||humanizeKey(key)}))
+  const remaining = availableKeys.filter(key=>!used.has(key)).map(key=>({key,label:snapshotFieldLabel(key, labels)}))
   if (remaining.length) sections.push({name:template.sections.length ? 'Other Saved Details' : 'Record Details',fields:remaining})
   return {title:template.title,sections}
 }
@@ -86,8 +92,8 @@ const ReviewFormComparison = ({ beforeValue, afterValue, events = [], revision =
   delete after.statusTransitionAction
   const hasBefore = selectedBefore != null && selectedBefore !== ''
   const hasAfter = selectedAfter != null && selectedAfter !== ''
-  const {title,sections} = buildReviewFormSections({before,after,entityType,labels,isHiddenField})
-  const opts = {lookups,labelFor:(key)=>labels[key]||humanizeKey(key),isHidden:(key)=>neverShow(key,isHiddenField)}
+  const {title,sections} = buildReviewFormSections({before,after,entityType,actionKey:chosen?.actionKey,labels,isHiddenField})
+  const opts = {lookups,labelFor:(key)=>snapshotFieldLabel(key, labels),isHidden:(key)=>neverShow(key,isHiddenField)}
   const comparable = (key) => Object.hasOwn(before,key) && Object.hasOwn(after,key)
   const comparison=savedSnapshotChangeSummary(before,after,key=>neverShow(key,isHiddenField))
   const count = comparison.changedFields

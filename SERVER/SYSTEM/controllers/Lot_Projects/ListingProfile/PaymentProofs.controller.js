@@ -1,3 +1,4 @@
+import { beginHeadReviewTransaction, commitHeadReviewTransaction } from '../../../services/headReviewEdit.service.js';
 import { isOwnerAdministrator } from '../../../config/permissions.js';
 import {
   db,
@@ -412,7 +413,7 @@ export const saveLotProjectPaymentProofs = async (req, res) => {
     }
 
     const paymentId = Number(context.payment.lot_project_payment_id);
-    await connection.beginTransaction();
+    if (!(await beginHeadReviewTransaction(connection, req, res))) return;
     await connection.query(
       `SELECT lot_project_payment_id FROM lot_project_payments WHERE lot_project_payment_id = ? AND lot_project_id = ? LIMIT 1 FOR UPDATE`,
       [paymentId, context.project.lot_project_id]
@@ -538,6 +539,7 @@ export const saveLotProjectPaymentProofs = async (req, res) => {
       });
     } else {
       workflow = await createOperationalReview(connection, {
+        headEdit: req.headEdit,
         actor: req.authUser,
         actionKey: 'payment_proof.verify',
         department: 'accounting',
@@ -550,7 +552,7 @@ export const saveLotProjectPaymentProofs = async (req, res) => {
       });
     }
 
-    await connection.commit();
+    await commitHeadReviewTransaction(connection, req);
     return res.status(201).json({ success: true, message: `${insertedIds.length} payment proof file(s) uploaded successfully.`, proofIds: insertedIds, review: workflow });
   } catch (error) {
     try { await connection.rollback(); } catch {}
@@ -676,7 +678,7 @@ export const deleteLotProjectPaymentProof = async (req, res) => {
     if (!proofId) return res.status(400).json({ message: 'Payment proof id is required.' });
 
     const paymentId = Number(context.payment.lot_project_payment_id);
-    await connection.beginTransaction();
+    if (!(await beginHeadReviewTransaction(connection, req, res))) return;
     transactionStarted = true;
     await connection.query(
       `SELECT lot_project_payment_id FROM lot_project_payments WHERE lot_project_payment_id = ? AND lot_project_id = ? LIMIT 1 FOR UPDATE`,
@@ -771,6 +773,7 @@ export const deleteLotProjectPaymentProof = async (req, res) => {
       });
     } else {
       workflow = await createOperationalReview(connection, {
+        headEdit: req.headEdit,
         actor: req.authUser,
         actionKey: 'payment_proof.verify',
         department: 'accounting',
@@ -783,7 +786,7 @@ export const deleteLotProjectPaymentProof = async (req, res) => {
       });
     }
 
-    await connection.commit();
+    await commitHeadReviewTransaction(connection, req);
     transactionStarted = false;
 
     return res.json({

@@ -27,7 +27,7 @@ test('Head and Auditor can track reviews after their action without keeping them
   assert.match(controller, /canActorOpenReview[\s\S]*reviewHistoryWhere\(actor\)/)
 })
 
-test("Review Center separates queues from history with server pagination", ()=>{const center=read('CLIENT/SYSTEM/src/pages/System/ReviewCenter.jsx');for(const value of ['Review Queue','Correction Queue','Approval Queue',"params.set('scope','history')",'<Pagination'])assert.ok(center.includes(value),value)});
+test("Review Center separates queues from history with server pagination", ()=>{const center=read('CLIENT/SYSTEM/src/pages/System/ReviewCenter.jsx');for(const value of ['Review Queue','Correction Queue','Operational Review Queue',"params.set('scope','history')",'<Pagination'])assert.ok(center.includes(value),value)});
 
 test('completed transitions stay visible instead of producing stale workflow errors', () => {
   const center = read('CLIENT/SYSTEM/src/pages/System/ReviewCenter.jsx')

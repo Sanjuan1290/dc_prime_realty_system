@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import * as filters from '../services/reviewQueueFilters.service.js'
 
 const read = (relativePath) => readFileSync(new URL(`../../../${relativePath}`, import.meta.url), 'utf8')
 const source = read('SERVER/SYSTEM/controllers/System/workflow.controller.js')
@@ -32,7 +33,7 @@ function extractBlock(start, end) {
   return source.slice(a, b)
 }
 
-const makeFunctions = new Function('DEPARTMENT_STAFF_ROLES', 'DEPARTMENT_HEAD_ROLE', 'getRoleDepartment', 'db', 'pageValues', 'getReviewActionLabel', 'errorMessage', `
+const makeFunctions = new Function('DEPARTMENT_STAFF_ROLES', 'DEPARTMENT_HEAD_ROLE', 'getRoleDepartment', 'db', 'pageValues', 'getReviewActionLabel', 'errorMessage', ...Object.keys(filters), `
   ${extractBlock('const reviewQueueWhere =', 'const canActorOpenReview =')}
   ${extractBlock('const AUDIT_STAGE_STATUSES =', '// Internal Notifications shown')}
   ${extractBlock('export const listOperationalReviews =', 'export const getReviewCenterSummary =').replace('export const listOperationalReviews =', 'const listOperationalReviews =')}
@@ -45,10 +46,10 @@ function setup() {
   const queries = []
   const db = { async query(sql, params) {
     queries.push({ sql, params })
-    if (/SELECT COUNT\(\*\) total FROM operational_reviews/.test(sql)) return [[{ total: 2 }]]
+    if (/SELECT COUNT\(\*\) total,.* FROM operational_reviews/.test(sql)) return [[{ total: 2 }]]
     return [[{ operational_review_id: 1, action_key: 'network.create', needs_my_action: 0 }]]
   } }
-  const fns = makeFunctions(['operations_staff', 'marketing_staff', 'sales_staff', 'accounting_staff'], departmentHeads, getRoleDepartment, db, pageValues, (action) => action, (e) => e.message)
+  const fns = makeFunctions(['operations_staff', 'marketing_staff', 'sales_staff', 'accounting_staff'], departmentHeads, getRoleDepartment, db, pageValues, (action) => action, (e) => e.message, ...Object.values(filters))
   const respond = () => {
     let status = 200
     let body

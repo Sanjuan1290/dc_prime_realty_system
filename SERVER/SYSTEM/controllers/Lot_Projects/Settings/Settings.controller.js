@@ -1,3 +1,4 @@
+import { beginHeadReviewTransaction, commitHeadReviewTransaction } from '../../../services/headReviewEdit.service.js';
 import { isOwnerAdministrator } from '../../../config/permissions.js';
 import bcrypt from 'bcrypt';
 import {
@@ -411,10 +412,11 @@ export const updateLotProjectSettings = async (req, res) => {
     const approvalRequestId = Number(req.body.approvalRequestId || req.body.approval_request_id || 0);
     const auditCaseId = Number(req.body.auditCaseId || req.body.audit_case_id || 0);
 
-    await connection.beginTransaction();
+    if (!(await beginHeadReviewTransaction(connection, req, res))) return;
 
     let authorizationType = '';
     let headPreApprovedByUserId = null;
+    let approvalPriority = null;
     let auditCase = null;
     let verificationId = null;
 
@@ -428,10 +430,10 @@ export const updateLotProjectSettings = async (req, res) => {
       });
       if (!auditCase) throw Object.assign(new Error('A valid Auditor-approved case is required for this controlled project-settings correction.'), { statusCode: 409, code: 'AUDIT_CASE_REQUIRED' });
       authorizationType = 'audit_case';
-    } else if (currentUser.role === 'operations_head') {
+    } else if (currentUser.role === 'operations_head' && !(req.headEdit && approvalRequestId)) {
       authorizationType = 'department_head';
       headPreApprovedByUserId = currentUser.id;
-    } else if (currentUser.role === 'operations_staff') {
+    } else if (currentUser.role === 'operations_staff' || (req.headEdit && currentUser.role === 'operations_head')) {
       if (!approvalRequestId) throw Object.assign(new Error('Operations Head approval is required before this settings change can be saved.'), { statusCode: 409, code: 'HEAD_APPROVAL_REQUIRED' });
       const approval = await consumeProtectedChange(connection, {
         requestId: approvalRequestId,
@@ -443,6 +445,7 @@ export const updateLotProjectSettings = async (req, res) => {
       });
       authorizationType = 'head_approval';
       headPreApprovedByUserId = Number(approval.reviewed_by_head_user_id || 0) || null;
+      approvalPriority = approval.priority;
     } else if (isOwnerAdministrator(currentUser)) {
       if (!(await tableExists(connection, 'destructive_action_verifications'))) {
         throw Object.assign(new Error('Sensitive-action verification table is missing. Apply the latest database schema first.'), { statusCode: 500 });
@@ -527,6 +530,7 @@ export const updateLotProjectSettings = async (req, res) => {
       });
     } else {
       review = await createOperationalReview(connection, {
+        headEdit: req.headEdit,
         actor: currentUser,
         actionKey: PROJECT_SETTINGS_REVIEW_ACTION,
         department: PROJECT_SETTINGS_DEPARTMENT,
@@ -537,6 +541,7 @@ export const updateLotProjectSettings = async (req, res) => {
         beforeSnapshot: before,
         afterSnapshot: after,
         headPreApprovedByUserId,
+        approvalPriority,
       });
     }
 
@@ -571,7 +576,7 @@ export const updateLotProjectSettings = async (req, res) => {
       },
     });
 
-    await connection.commit();
+    await commitHeadReviewTransaction(connection, req);
     const settings = await getOrCreateSettingsRow(connection, project);
     return res.json({
       success: true,

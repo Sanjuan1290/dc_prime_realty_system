@@ -1,4 +1,5 @@
 import { makeCommissionCashReference } from '../../../services/commissionCashReference.js';
+import { buildCompanyProfitReleaseSnapshots } from '../../../services/commissionReleaseReviewSnapshot.service.js';
 import {
   db, getProjectBySlug, getAuthenticatedUser, tableExists, todayDateOnly, getErrorMessage,
 } from '../_shared/lotProject.shared.js';
@@ -211,11 +212,10 @@ export const releaseNetworkCompanyProfit = async (req, res) => {
       actor: req.authUser, actionKey: 'commission.release', department: 'accounting',
       projectId: project.lot_project_id, entityType: 'lot_project_network_profit_release', entityId: releaseId,
       entityLabel: `${profit.unit} — Network Company Profit ${release.release_stage}`,
-      beforeSnapshot: { status: 'Pending', unitCode: profit.unit, network: profit.network_name_snapshot,
-        payee: profit.payee_name_snapshot, amount: Number(release.release_amount), stage: release.release_stage },
-      afterSnapshot: { status: 'Released', unitCode: profit.unit, network: profit.network_name_snapshot,
-        payee: profit.payee_name_snapshot, amount: Number(release.release_amount), stage: release.release_stage,
-        releaseDate: date, paymentMethod: method, paymentReference: reference, receiptDate: receiptDetails.receiptDate },
+      ...buildCompanyProfitReleaseSnapshots({
+        release, profit, projectSlug: project.lot_project_slug || req.params.projectSlug,
+        date, actorId: actor.id, paymentMethod: method, paymentReference: reference, receipt: receiptDetails,
+      }),
     });
     await connection.commit(); inTransaction = false;
     return res.json({ success: true, message: `${release.release_stage} Company Profit released successfully.`,

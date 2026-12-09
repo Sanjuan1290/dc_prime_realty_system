@@ -5,7 +5,7 @@ import { DEPARTMENT_HEAD_ROLE, DEPARTMENT_STAFF_ROLES, getRoleDepartment } from 
 import {
   createOperationalReview, resubmitReturnedOperationalReview,
   assertEntityNotReviewLocked, getOperationalReviewForUpdate,
-  appendReviewEvent, canActorSeeReview,
+  appendReviewEvent, canActorSeeReview, confirmDepartmentHeadReview,
 } from '../services/operationalReview.service.js';
 import { createInternalNotifications, notifyAuditors, REVIEW_ACTION_NOTIFICATION_STAGES, activeNotificationSql } from '../services/internalNotification.service.js';
 
@@ -18,7 +18,7 @@ const loadHandlers = (db, auditWrites = []) => {
     .replace(/^export const /gm, 'const ');
   const names = {
     db, DEPARTMENT_HEAD_ROLE, DEPARTMENT_STAFF_ROLES, getRoleDepartment,
-    getOperationalReviewForUpdate, appendReviewEvent, canActorSeeReview,
+    getOperationalReviewForUpdate, appendReviewEvent, canActorSeeReview, confirmDepartmentHeadReview,
     createInternalNotifications, notifyAuditors, REVIEW_ACTION_NOTIFICATION_STAGES, activeNotificationSql,
     writeAuditLog: async (_db, _req, entry) => { auditWrites.push(entry); },
   };
@@ -69,6 +69,7 @@ const makeDB = () => {
         state.events.push({ reviewId: params[0], eventType: params[1], actorId: params[4], message: params[6], metadata: params[7] });
         return [{ insertId: state.events.length }];
       }
+      if (/INSERT INTO audit_logs/.test(sql)) return [{ insertId: 10 }];
       if (/INSERT INTO internal_notifications/.test(sql)) {
         for (let i = 0; i < params.length; i += 7) {
           state.notifications.push({ recipient: params[i], type: params[i+1], reviewId: params[i+5] });
@@ -145,7 +146,7 @@ test('Head confirms corrected record -> Auditor only, with an audit trail', asyn
   assert.equal(env.state.notifications.at(-1).recipient, env.auditor.id);
   assert.equal(env.state.notifications.at(-1).type, 'audit_review_required');
   assert.ok(env.state.events.some((e) => e.eventType === 'head_confirmed'));
-  assert.ok(auditWrites.some((e) => e.action === 'approve'));
+  assert.ok(env.state.queries.some(({ sql, params }) => /INSERT INTO audit_logs/.test(sql) && params[4] === 'approve'));
 });
 
 test('Open Audit Case never blocks editing and captures changed values in case history', async () => {

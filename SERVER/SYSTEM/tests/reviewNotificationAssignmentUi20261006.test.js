@@ -31,7 +31,7 @@ test('review details never render raw JSON blocks and use user-facing Network ra
   const comparison = read('CLIENT/SYSTEM/src/components/Shared/ReviewFormComparison.jsx')
   assert.match(center, /<ReviewFormComparison/)
   assert.match(comparison, /neverShow/)
-  assert.match(comparison, /Not Recorded/)
+  assert.match(comparison, /SNAPSHOT_NOT_CAPTURED/)
   assert.doesNotMatch(center, /<pre/)
   assert.doesNotMatch(center, /JSON\.stringify\(value, null, 2\)/)
 })

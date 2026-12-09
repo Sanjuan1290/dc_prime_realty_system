@@ -497,7 +497,7 @@ const SellerGroupDetails = ({ expectedGroupType }) => {
 
   return (
     <main className="flex flex-col gap-5">
-      <ReviewReturnLink role={portalRole} reviewId={reviewView?workflowReviewId:dismissedReviewId} />
+      <ReviewReturnLink role={portalRole} reviewId={reviewView || searchParams.has('headReviewRevision') ? workflowReviewId : dismissedReviewId} />
       <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
         <div className="flex items-start gap-3">
           <PageHeader

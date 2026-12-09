@@ -120,7 +120,7 @@ test('all registered review features keep a read-only before-after view with tru
     assert.ok(def.entityType && def.department && def.label,`registered action ${key}`);
   }
   assert.match(center, /<ReviewFormComparison/);
-  assert.match(src('CLIENT/SYSTEM/src/components/Shared/ReviewFormComparison.jsx'),/Not Recorded/);
+  assert.match(src('CLIENT/SYSTEM/src/components/Shared/ReviewFormComparison.jsx'),/SNAPSHOT_NOT_CAPTURED/);
   assert.match(center, /snapshotRecoveredFromAuditLog/);
   assert.match(workflow, /enrichLegacyListingReviewSnapshots\(db, review\)/);
   assert.match(diff, /This does not prove the record was unchanged/);

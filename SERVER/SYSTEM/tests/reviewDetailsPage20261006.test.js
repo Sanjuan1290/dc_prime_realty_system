@@ -27,7 +27,7 @@ test('Dedicated review workspace shows form-based history and compact changes on
   assert.match(form, /Full Form Comparison/)
   assert.match(form, /Changed Fields Only/)
   assert.match(form, /<ReviewSnapshotDiff/)
-  assert.match(form, /Not Recorded/)
+  assert.match(form, /SNAPSHOT_NOT_CAPTURED/)
   // Snapshots are rendered as labelled fields, never as raw JSON text.
   assert.doesNotMatch(center, /JSON\.stringify\(value, null, 2\)/)
   assert.match(center, /Back to Review Center/)
@@ -36,12 +36,12 @@ test('Dedicated review workspace shows form-based history and compact changes on
 test('Dedicated review page preserves Head, Auditor and correction actions', () => {
   const center = read('CLIENT/SYSTEM/src/pages/System/ReviewCenter.jsx')
   for (const label of [
-    'Confirm — No Mistake',
+    'Confirm &amp; Submit to Auditor',
     'Return for Correction',
     'Report Issue',
     'Verified & Closed',
     'Resolved by',
-    'Correct &amp; Confirm',
+    'View Record',
     'Correct &amp; Resubmit',
     'Submit Correction Details for Recheck',
   ]) assert.match(center, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))

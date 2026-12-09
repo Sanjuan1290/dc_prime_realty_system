@@ -1,4 +1,5 @@
 import { makeCommissionCashReference } from '../../../services/commissionCashReference.js';
+import { buildSellerCommissionReleaseSnapshots } from '../../../services/commissionReleaseReviewSnapshot.service.js';
 import { validateReleaseReceiptDetails } from '../../../services/releaseReceiptDetails.js';
 import {
   db,
@@ -16,6 +17,7 @@ import {
   allocateCommissionReleaseAmounts,
   isCommissionFullyReleased,
   reconcileCommission,
+  roundFinancialMoney,
 } from '../../../services/commissionReconciliation.service.js';
 import { buildAccountContext } from '../../../services/accountContext.service.js';
 import { assertEntityNotReviewLocked, createOperationalReview } from '../../../services/operationalReview.service.js';
@@ -979,6 +981,10 @@ export const loadLiveSellerReleaseForBatch = async (connection, { stage, commiss
             c.accredited_seller_id,
             c.sale_owner_accredited_seller_id,
             c.commission_rate_type,
+            c.commission_rate,
+            c.commission_base_amount,
+            c.gross_commission_amount,
+            c.seller_display_name_snapshot,
             c.payment_percent,
             l.lot_project_listing_unit_id,
             cp.buyer_full_name,
@@ -1147,6 +1153,11 @@ export const updateLotProjectCommission = async (req, res) => {
             c.lot_project_listing_id,
             c.commission_role,
             c.payment_percent,
+            c.commission_rate,
+            c.commission_base_amount,
+            c.gross_commission_amount,
+            c.seller_display_name_snapshot,
+            c.lot_project_account_id,
             l.lot_project_listing_unit_id,
             cp.buyer_full_name,
             cp.soa_starting_date,
@@ -1505,6 +1516,7 @@ export const updateLotProjectCommission = async (req, res) => {
       await syncReleaseStatuses(connection, [release]);
       const data = await recomputeCommissionFromReleases(connection, commissionId, project.lot_project_id);
 
+      let releaseSnapshots;
       if (action === 'release_stage') {
         const receiptDetails = validateReleaseReceiptDetails(rawReceipt, actualReleaseDate, todayDateOnly(), releasePaymentMethod);
         const [contextRows] = await connection.query(
@@ -1563,6 +1575,12 @@ export const updateLotProjectCommission = async (req, res) => {
           lot_project_commission_receipt_id, lot_project_commission_release_id, release_amount
         ) VALUES (?, ?, ?)`, [receiptInsert.insertId, releaseId, releaseAmount]);
 
+        releaseSnapshots = buildSellerCommissionReleaseSnapshots({
+          release, projectSlug: slug, sellerName: commissionContext.seller_name,
+          actualReleaseDate, releasedByUserId, releaseEntryMode, historicalReleaseNote,
+          receipt: receiptDetails, receiptId: receiptInsert.insertId, paymentMethod: releasePaymentMethod,
+        });
+
         await writeAuditLog(connection, req, {
           action: 'release',
           module: 'Commissions',
@@ -1600,15 +1618,17 @@ export const updateLotProjectCommission = async (req, res) => {
           entityType: 'lot_project_commission',
           entityId: commissionId,
           entityLabel: `${release.lot_project_listing_unit_id || `Commission #${commissionId}`} — ${release.release_stage || 'Commission stage'}`,
-          beforeSnapshot: beforeReviewSnapshot,
-          afterSnapshot: {
-            ...beforeReviewSnapshot,
-            status: nextStatus,
-            actualReleaseDate: actualReleaseDate || null,
-            releasedByUserId: releasedByUserId || null,
-            releaseEntryMode,
-            historicalReleaseNote: historicalReleaseNote || null,
-          },
+          ...(releaseSnapshots || {
+            beforeSnapshot: beforeReviewSnapshot,
+            afterSnapshot: {
+              ...beforeReviewSnapshot,
+              status: nextStatus,
+              actualReleaseDate: actualReleaseDate || null,
+              releasedByUserId: releasedByUserId || null,
+              releaseEntryMode,
+              historicalReleaseNote: historicalReleaseNote || null,
+            },
+          }),
         });
       }
 
@@ -1654,6 +1674,13 @@ export const updateLotProjectCommission = async (req, res) => {
       status: commission.commission_status || null,
       released: toNumber(commission.released_commission_amount),
       netRemaining: toNumber(commission.net_remaining_commission_amount),
+      ...(action === 'release' ? {
+        accountId: commission.lot_project_account_id,
+        commissionRate: toNumber(commission.commission_rate),
+        commissionBaseAmount: toNumber(commission.commission_base_amount),
+        grossCommissionAmount: toNumber(commission.gross_commission_amount),
+        actualReleaseAmount: null,
+      } : {}),
     } : null;
 
     const gross = toNumber(commission.gross_commission_amount);
@@ -1762,6 +1789,7 @@ export const updateLotProjectCommission = async (req, res) => {
           status: nextStatus,
           released: nextReleased,
           netRemaining: nextRemaining,
+          ...(action === 'release' ? { actualReleaseAmount: roundFinancialMoney(nextReleased - currentReleased) } : {}),
         },
       });
     }

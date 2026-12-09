@@ -1,6 +1,7 @@
 import { consumeDoubleCheckToken, requestDoubleCheck } from './doubleCheck'
 import { getRenderStartupError, getRetryAfterSeconds } from '../../../shared/upstreamAvailability.js'
 import { AvailabilityError, createApiCircuit } from '../../../shared/apiCircuit.js'
+import { attachHeadReviewEdit } from './headReviewEditRequest.js'
 
 const DEFAULT_API_BASE_URL = '/api/v1'
 const DEFAULT_TIMEOUT_MS = 75_000
@@ -245,6 +246,9 @@ export const requestApi = async (
 
   try {
     controller = new AbortController()
+    if (MUTATING_METHODS.has(method) && typeof window !== 'undefined') {
+      options.body = attachHeadReviewEdit(mutationPath, options.body, window.location)
+    }
     const setTimer = typeof window !== 'undefined' ? window.setTimeout.bind(window) : setTimeout
     timeoutId = setTimer(() => controller.abort(), timeoutMs)
 

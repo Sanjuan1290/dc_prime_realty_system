@@ -1,3 +1,4 @@
+import { beginHeadReviewTransaction, commitHeadReviewTransaction } from '../../../services/headReviewEdit.service.js';
 import { isOwnerAdministrator } from '../../../config/permissions.js';
 import {
   db,
@@ -266,7 +267,7 @@ export const updateLotProjectListingDocumentRequirements = async (req, res) => {
 
     const cleanDocuments = [...documentMap.values()];
 
-    await connection.beginTransaction();
+    if (!(await beginHeadReviewTransaction(connection, req, res))) return;
 
     const savedBefore = await captureListingReviewSnapshot(connection, listing.lot_project_listing_id);
 
@@ -283,7 +284,7 @@ export const updateLotProjectListingDocumentRequirements = async (req, res) => {
       if (!auditCase) {
         throw Object.assign(new Error('This administrative document-requirement change requires an Auditor-approved correction case.'), { statusCode: 403, code: 'AUDIT_CORRECTION_REQUIRED' });
       }
-    } else {
+    } else if (!req.headEdit) {
       returnedReview = await getReturnedOperationalReviewForActor(connection, {
         actor: req.authUser,
         actionKey: 'listing.documents.update',
@@ -291,6 +292,9 @@ export const updateLotProjectListingDocumentRequirements = async (req, res) => {
         entityId: listing.lot_project_listing_id,
         reviewId: req.body?.reviewId,
       });
+      if (req.body?.reviewId && !returnedReview) {
+        throw Object.assign(new Error('This returned document review is unavailable to this account.'), { statusCode: 409, code: 'RETURNED_REVIEW_NOT_AVAILABLE' });
+      }
     }
     await assertEntityNotReviewLocked(connection, {
       actor: req.authUser,
@@ -382,6 +386,7 @@ export const updateLotProjectListingDocumentRequirements = async (req, res) => {
       });
     } else {
       workflow = await createOperationalReview(connection, {
+        headEdit: req.headEdit,
         actor: req.authUser,
         actionKey: 'listing.documents.update',
         department: 'operations',
@@ -397,7 +402,7 @@ export const updateLotProjectListingDocumentRequirements = async (req, res) => {
     await writeAuditLog(connection,req,{action:'update',module:'Documents',entityType:'lot_project_listing',
       entityId:String(listing.lot_project_listing_id),entityLabel:listing.lot_project_listing_unit_id,
       title:'Updated listing document requirements',metadata:{before:beforeSnapshot,after:afterSnapshot,reviewId:workflow?.reviewId}});
-    await connection.commit();
+    await commitHeadReviewTransaction(connection, req);
 
     return res.json({
       success: true,
@@ -407,7 +412,7 @@ export const updateLotProjectListingDocumentRequirements = async (req, res) => {
     });
   } catch (error) {
     await connection.rollback();
-    return res.status(error?.statusCode || 500).json({ message: getErrorMessage(error) });
+    return res.status(error?.statusCode || 500).json({ code: error?.code, message: getErrorMessage(error) });
   } finally {
     connection.release();
   }

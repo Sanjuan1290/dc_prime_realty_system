@@ -1,4 +1,5 @@
 import { makeCommissionCashReference } from '../../../services/commissionCashReference.js';
+import { buildCompanyProfitReleaseSnapshots, buildSellerCommissionReleaseSnapshots } from '../../../services/commissionReleaseReviewSnapshot.service.js';
 // Batch milestone release is deliberately implemented beside (not in place of)
 // the individual workflows. All recipients are re-read and locked before writes.
 // This module delegates the financial work to the same individual release handlers
@@ -152,14 +153,11 @@ export const releaseAllInHouseMilestone = async (req, res) => {
       await createOperationalReview(connection,{actor:req.authUser,actionKey:'commission.release',department:'accounting',
         projectId:project.lot_project_id,entityType:'lot_project_commission',entityId:seller.commissionId,
         entityLabel:`${profit.unit} — ${seller.sellerName} — ${stage}`,
-        beforeSnapshot:{projectSlug:clean(req.params.projectSlug),commissionId:seller.commissionId,
-          listingId:seller.lot_project_listing_id,unitId:profit.unit,buyerName:release.buyer_full_name,
-          releaseId,releaseStage:stage,status:release.release_status,actualReleaseDate:null,
-          releasedByUserId:null,releaseEntryMode:'live',receiptId:null,batchId},
-        afterSnapshot:{projectSlug:clean(req.params.projectSlug),commissionId:seller.commissionId,
-          listingId:seller.lot_project_listing_id,unitId:profit.unit,buyerName:release.buyer_full_name,
-          releaseId,releaseStage:stage,status:'Released',actualReleaseDate:today,
-          releasedByUserId:actor.id,releaseEntryMode:'live',receiptId:insert.insertId,batchId}});
+        ...buildSellerCommissionReleaseSnapshots({
+          release, projectSlug: project.lot_project_slug || clean(req.params.projectSlug),
+          sellerName: seller.sellerName, actualReleaseDate: today, releasedByUserId: actor.id,
+          releaseEntryMode: 'live', receipt, receiptId: insert.insertId, paymentMethod, batchId,
+        })});
       released.push({type:'seller',commissionId:seller.commissionId,releaseId,receiptId:insert.insertId,amount:netAmount});
     }
     if (company.release_status === 'Pending') {
@@ -191,12 +189,10 @@ export const releaseAllInHouseMilestone = async (req, res) => {
       await createOperationalReview(connection,{actor:req.authUser,actionKey:'commission.release',department:'accounting',
         projectId:project.lot_project_id,entityType:'lot_project_network_profit_release',entityId:company.id,
         entityLabel:`${profit.unit} — Company Profit — ${stage}`,
-        beforeSnapshot:{status:'Pending',unitCode:profit.unit,network:profit.network_name_snapshot,
-          payee:profit.payee_name_snapshot,amount:Number(company.release_amount),stage,batchId,
-          releaseDate:null,paymentMethod:null,paymentReference:null,receiptDate:null},
-        afterSnapshot:{status:'Released',unitCode:profit.unit,network:profit.network_name_snapshot,
-          payee:profit.payee_name_snapshot,amount:Number(company.release_amount),stage,batchId,
-          releaseDate:today,paymentMethod,paymentReference:receipt.referenceNumber,receiptDate:receipt.receiptDate}});
+        ...buildCompanyProfitReleaseSnapshots({
+          release: company, profit, projectSlug: project.lot_project_slug || clean(req.params.projectSlug),
+          date: today, actorId: actor.id, paymentMethod, paymentReference: receipt.referenceNumber, receipt, batchId,
+        })});
       released.push({type:'company',profitId,releaseId:company.id,amount:Number(company.release_amount)});
     }
     // The individual handler's status sync and full reconciliation also covers

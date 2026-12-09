@@ -6,6 +6,7 @@ import {getBulkReviewRows,getBulkReviewRowDetails,reviewBulkRows,getBulkApproval
 import {
   listOperationalReviews,getReviewCenterSummary,getOperationalReview,getOperationalReviewProofContent,getOperationalReviewRecordPreview,getOperationalReviewSignedReceiptContent,claimOperationalReview,confirmHeadReview,returnReviewForCorrection,resubmitManualReviewCorrection,auditorVerifyReview,listInternalNotifications,markInternalNotificationRead,markAllInternalNotificationsRead,openAuditCase,respondToAuditCase,reassignAuditCaseResponder,resolveAuditCase,resolveAuditCaseByAdmin,getAuditCase,listProtectedChangeRequests,reviewProtectedChangeRequest,
 } from '../../controllers/System/workflow.controller.js';
+import { changeOperationalReviewPriority, changeProtectedRequestPriority, listProtectedRequestPriorityHistory } from '../../controllers/System/workflow.controller.js';
 
 const router=express.Router();
 const REVIEW_CENTER_ROLES = new Set([
@@ -24,6 +25,7 @@ router.use(authenticateUser);
 router.get('/reviews',requireReviewCenterRole,requirePermission(PERMISSIONS.WORKFLOW_REVIEW_CENTER_VIEW),listOperationalReviews);
 router.get('/summary',requireReviewCenterRole,requirePermission(PERMISSIONS.WORKFLOW_REVIEW_CENTER_VIEW),getReviewCenterSummary);
 router.get('/reviews/:id',requireReviewCenterRole,requirePermission(PERMISSIONS.WORKFLOW_REVIEW_CENTER_VIEW),getOperationalReview);
+router.patch('/reviews/:id/priority',requireReviewCenterRole,requirePermission(PERMISSIONS.WORKFLOW_REVIEW_CENTER_VIEW),changeOperationalReviewPriority);
 router.get('/reviews/:id/bulk-rows',requireReviewCenterRole,requirePermission(PERMISSIONS.WORKFLOW_REVIEW_CENTER_VIEW),getBulkReviewRows);
 router.get('/reviews/:id/bulk-rows/:rowId',requireReviewCenterRole,requirePermission(PERMISSIONS.WORKFLOW_REVIEW_CENTER_VIEW),getBulkReviewRowDetails);
 router.post('/reviews/:id/bulk-rows/decision',requireReviewCenterRole,requirePermission(PERMISSIONS.WORKFLOW_AUDIT_REVIEW),reviewBulkRows);
@@ -43,6 +45,8 @@ router.post('/audit-cases/:caseId/head-response',requireReviewCenterRole,require
 router.post('/audit-cases/:caseId/reassign-responder',requireReviewCenterRole,requirePermission(PERMISSIONS.WORKFLOW_REVIEW_CENTER_VIEW),reassignAuditCaseResponder);
 router.post('/audit-cases/:caseId/resolve',requireReviewCenterRole,requirePermission(PERMISSIONS.WORKFLOW_AUDIT_CASE_RESOLVE),resolveAuditCase);
 router.get('/protected-changes',requireReviewCenterRole,requirePermission(PERMISSIONS.WORKFLOW_REVIEW_CENTER_VIEW),listProtectedChangeRequests);
+router.get('/protected-changes/:requestId/priority-history',requireReviewCenterRole,requirePermission(PERMISSIONS.WORKFLOW_REVIEW_CENTER_VIEW),listProtectedRequestPriorityHistory);
+router.patch('/protected-changes/:requestId/priority',requireReviewCenterRole,requirePermission(PERMISSIONS.WORKFLOW_REVIEW_CENTER_VIEW),changeProtectedRequestPriority);
 router.get('/protected-changes/:requestId/bulk-rows',requireReviewCenterRole,requirePermission(PERMISSIONS.WORKFLOW_REVIEW_CENTER_VIEW),getBulkApprovalRows);
 router.post('/protected-changes/:requestId/review',requireReviewCenterRole,requirePermission(PERMISSIONS.WORKFLOW_DEPARTMENT_APPROVE_PROTECTED_CHANGE),reviewProtectedChangeRequest);
 router.get('/notifications',requirePermission(PERMISSIONS.WORKFLOW_REVIEW_CENTER_VIEW),listInternalNotifications);

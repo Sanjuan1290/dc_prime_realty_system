@@ -2,7 +2,11 @@ import { db } from '../../db/connect.js';
 import { DEPARTMENT_HEAD_ROLE, DEPARTMENT_STAFF_ROLES, getRoleDepartment, PERMISSIONS, roleHasPermission } from '../../config/permissions.js';
 import { writeAuditLog } from './auditLogs.controller.js';
 import { activeNotificationSql, createInternalNotifications, notifyDepartmentHeads, notifyAuditors, REVIEW_ACTION_NOTIFICATION_STAGES } from '../../services/internalNotification.service.js';
-import { appendReviewEvent, canActorSeeReview, getOperationalReviewForUpdate } from '../../services/operationalReview.service.js';
+import { appendReviewEvent, canActorSeeReview, confirmDepartmentHeadReview, getOperationalReviewForUpdate } from '../../services/operationalReview.service.js';
+import { getHeadReviewEditContext } from '../../services/headReviewEdit.service.js';
+import { AUDIT_CASE_SEVERITIES } from '../../config/reviewPriorities.js';
+import { priorityActionsFor, protectedRequestAccess, validatePriorityChange } from '../../services/reviewPriority.service.js';
+import { priorityCountColumns, priorityCountsFrom, priorityOrder, priorityRank, reviewActionOptions, reviewQueueFilters } from '../../services/reviewQueueFilters.service.js';
 import { approveProtectedChange } from '../../services/protectedChange.service.js';
 import { notifyCorrectionOwners, resolveAuditCaseWithNotes, findNoEditAuditResolution } from '../../services/auditCaseWorkflow.service.js';
 import { getAuditCorrectionRole, canApplyAuditCaseCorrection } from '../../services/auditCaseAuthorization.service.js';
@@ -12,6 +16,7 @@ import { getReviewExtraRecord, isExtraRecordPreview } from '../../services/revie
 import { countWorkflowSummaryNotifications } from '../../services/workflowSummaryNotifications.service.js';
 import { markVisibleInternalNotificationsRead } from '../../services/internalNotificationRead.service.js';
 import { enrichLegacyListingReviewSnapshots } from '../../services/legacyListingReviewSnapshot.service.js';
+import { getCommissionReleaseAuditEvidence } from '../../services/commissionReleaseReviewSnapshot.service.js';
 import { sendAuthenticatedAssetContent } from '../../services/secureCloudinary.service.js';
 import {assertBulkReviewComplete} from '../../services/bulkListingReview.service.js';
 
@@ -31,7 +36,13 @@ const logWorkflowSummaryError = (stage, error, actor) => console.error('[workflo
 const reviewQueueWhere = (actor, { alias = 'r' } = {}) => {
   const role = String(actor?.role || '');
   const actorId = Number(actor?.id || 0);
-  if (role === 'auditor') return { sql: `${alias}.status IN ('pending_auditor_review','pending_auditor_recheck') AND ${alias}.initiated_by_user_id<>?`, params: [actorId] };
+  if (role === 'auditor') return {
+    sql: `${alias}.status IN ('pending_auditor_review','pending_auditor_recheck') AND ${alias}.initiated_by_user_id<>?
+      AND COALESCE(${alias}.head_reviewed_by_user_id,0)<>?
+      AND NOT EXISTS (SELECT 1 FROM audit_cases own_correction WHERE own_correction.operational_review_id=${alias}.operational_review_id
+        AND own_correction.status='pending_auditor_recheck' AND own_correction.system_admin_user_id=?)`,
+    params: [actorId, actorId, actorId],
+  };
   if (['system_admin','super_admin'].includes(role)) return {
     sql: `${alias}.status='correction_required' AND EXISTS (SELECT 1 FROM audit_cases assigned_case WHERE assigned_case.operational_review_id=${alias}.operational_review_id AND assigned_case.status='pending_system_admin_correction' AND (assigned_case.assigned_responder_user_id IS NULL OR assigned_case.assigned_responder_user_id=?))`, params: [actorId],
   };
@@ -39,17 +50,25 @@ const reviewQueueWhere = (actor, { alias = 'r' } = {}) => {
   const department = getRoleDepartment(actor);
   if (!department || DEPARTMENT_HEAD_ROLE[department] !== role) return { sql: '1=0', params: [] };
   return {
-    sql: `${alias}.department=? AND ${alias}.status='pending_head_review'
+    sql: `${alias}.department=? AND ${alias}.status='pending_head_review' AND ${alias}.initiated_by_user_id<>?
       AND (${alias}.lot_project_id IS NULL OR COALESCE(?,0)=1 OR EXISTS (SELECT 1 FROM user_project_access wupa WHERE wupa.user_id=? AND wupa.lot_project_id=${alias}.lot_project_id))`,
-    params: [department, Number(actor?.all_projects_access || actor?.admin_all_projects || 0), actorId],
+    params: [department, actorId, Number(actor?.all_projects_access || actor?.admin_all_projects || 0), actorId],
   };
 };
 
 const canActorOpenReview = async (connection, actor, review) => {
   if (!actor || !review) return false;
-  if (actor.role === 'auditor') return ['pending_auditor_review','pending_auditor_recheck'].includes(review.status)
-    && Number(review.initiated_by_user_id)!==Number(actor.id)
-    && roleHasPermission(actor,review.status==='pending_auditor_recheck'?PERMISSIONS.WORKFLOW_AUDIT_CORRECTION_VERIFY:PERMISSIONS.WORKFLOW_AUDIT_REVIEW);
+  if (actor.role === 'auditor') {
+    if (!['pending_auditor_review','pending_auditor_recheck'].includes(review.status)
+      || [review.initiated_by_user_id, review.head_reviewed_by_user_id].map(Number).includes(Number(actor.id))
+      || !roleHasPermission(actor,review.status==='pending_auditor_recheck'?PERMISSIONS.WORKFLOW_AUDIT_CORRECTION_VERIFY:PERMISSIONS.WORKFLOW_AUDIT_REVIEW)) return false;
+    if (review.status !== 'pending_auditor_recheck') return true;
+    const [rows] = await connection.query(
+      "SELECT 1 FROM audit_cases WHERE operational_review_id=? AND status='pending_auditor_recheck' AND system_admin_user_id=? LIMIT 1",
+      [review.operational_review_id, actor.id]
+    );
+    return !rows.length;
+  }
   if (['system_admin','super_admin'].includes(actor.role)) {
     if(review.status!=='correction_required')return false;
     const [cases]=await connection.query("SELECT * FROM audit_cases WHERE operational_review_id=? AND status='pending_system_admin_correction' ORDER BY audit_case_id DESC LIMIT 1",[review.operational_review_id]);
@@ -59,7 +78,9 @@ const canActorOpenReview = async (connection, actor, review) => {
     && Number(review.initiated_by_user_id) === Number(actor.id) && await canActorSeeReview(connection, actor, review);
   const department = getRoleDepartment(actor);
   return Boolean(department && DEPARTMENT_HEAD_ROLE[department] === actor.role && review.department === department
-    && review.status === 'pending_head_review' && await canActorSeeReview(connection, actor, review));
+    && review.status === 'pending_head_review' && Number(review.initiated_by_user_id) !== Number(actor.id)
+    && roleHasPermission(actor, PERMISSIONS.WORKFLOW_DEPARTMENT_REVIEW)
+    && await canActorSeeReview(connection, actor, review));
 };
 
 // Read-only access. Anyone who could act on a Review at any stage, or who took
@@ -187,7 +208,8 @@ export const listOperationalReviews = async (req, res) => {
   try {
     const { page, limit } = pageValues(req.query);
     const offset = (page - 1) * limit;
-    const scope = ['history','cases'].includes(String(req.query.scope)) ? String(req.query.scope) : 'queue';
+    const staffSubmissions = req.query.scope === 'submissions' && DEPARTMENT_STAFF_ROLES.includes(req.authUser.role);
+    const scope = staffSubmissions ? 'submissions' : ['history','cases'].includes(String(req.query.scope)) ? String(req.query.scope) : 'queue';
     const queue = reviewQueueWhere(req.authUser);
     // History means visible reviews that do NOT currently need this user's action.
     // Apply the exclusion in SQL *before* counting and paginating, otherwise
@@ -195,38 +217,41 @@ export const listOperationalReviews = async (req, res) => {
     const history = ['history','cases'].includes(scope) ? reviewHistoryWhere(req.authUser) : null;
     const access = history
       ? scope==='cases' ? history : { sql: `(${history.sql}) AND NOT (${queue.sql})`, params: [...history.params, ...queue.params] }
-      : queue;
-    const statuses = String(req.query.status || '').trim().split(',').map((v) => v.trim()).filter(Boolean);
-    const params = [...access.params];
-    let statusSql = '';
-    if (statuses.length) { statusSql = ` AND r.status IN (${statuses.map(() => '?').join(',')})`; params.push(...statuses); }
+      : staffSubmissions ? reviewHistoryWhere(req.authUser) : queue;
+    const filters = reviewQueueFilters(req.query);
+    const params = [...access.params, ...filters.params];
+    let statusSql = filters.sql;
     if(scope==='cases')statusSql+=" AND EXISTS(SELECT 1 FROM audit_cases c WHERE c.operational_review_id=r.operational_review_id AND c.status NOT IN ('closed','finding_invalid'))";
     if(req.query.context==='review_queue')statusSql+=" AND r.status='pending_auditor_review'";
     if(req.query.category==='bulk')statusSql+=" AND r.entity_type='lot_project_listing_bulk_batch'";
     if(req.query.category==='individual')statusSql+=" AND r.entity_type<>'lot_project_listing_bulk_batch' AND NOT EXISTS(SELECT 1 FROM lot_project_listing_bulk_rows br WHERE br.operational_review_id=r.operational_review_id)";
     if(req.query.category==='progress')statusSql+=" AND (r.status='pending_auditor_recheck' OR EXISTS(SELECT 1 FROM lot_project_listing_bulk_batches b INNER JOIN lot_project_listing_bulk_rows br ON br.batch_id=b.batch_id WHERE b.operational_review_id=r.operational_review_id AND br.review_status<>'pending'))";
     if(req.query.assigned==='me'&&['system_admin','super_admin'].includes(req.authUser.role)){statusSql+=' AND EXISTS(SELECT 1 FROM audit_cases c WHERE c.operational_review_id=r.operational_review_id AND (c.assigned_responder_user_id=? OR c.assigned_responder_user_id IS NULL))';params.push(req.authUser.id)}
-    const search=String(req.query.search||'').trim().slice(0,200);
-    if(search){statusSql+=` AND (r.review_number LIKE ? OR r.entity_label LIKE ? OR r.entity_id LIKE ? OR EXISTS(SELECT 1 FROM lot_projects lp WHERE lp.lot_project_id=r.lot_project_id AND lp.lot_project_name LIKE ?) OR EXISTS(SELECT 1 FROM users u WHERE u.id=r.initiated_by_user_id AND CONCAT_WS(' ',u.first_name,u.middle_name,u.last_name) LIKE ?) OR EXISTS(SELECT 1 FROM lot_project_listing_bulk_batches b INNER JOIN lot_project_listing_bulk_rows br ON br.batch_id=b.batch_id WHERE b.operational_review_id=r.operational_review_id AND JSON_UNQUOTE(JSON_EXTRACT(br.after_snapshot_json,'$.unitCode')) LIKE ?))`;params.push(...Array(6).fill('%'+search+'%'))}
-    const [countRows] = await db.query(`SELECT COUNT(*) total FROM operational_reviews r WHERE ${access.sql}${statusSql}`, params);
+    const [countRows] = await db.query(`SELECT COUNT(*) total, ${priorityCountColumns('r')} FROM operational_reviews r WHERE ${access.sql}${statusSql}`, params);
+    const priorityCounts = priorityCountsFrom(countRows[0]);
+    const selection = filters.priority ? ' AND r.priority=?' : '';
+    const order = ['queue', 'cases'].includes(scope) ? priorityOrder('r') + ',r.operational_review_id ASC' : 'r.updated_at DESC,r.operational_review_id DESC';
     const [rows] = await db.query(
       `SELECT r.*, p.lot_project_name, (CASE WHEN ${queue.sql} THEN 1 ELSE 0 END) needs_my_action,
               COALESCE((SELECT b.changed_count FROM lot_project_listing_bulk_batches b WHERE b.operational_review_id=r.operational_review_id),1) AS affected_records,
               TRIM(CONCAT_WS(' ', initiator.first_name,initiator.middle_name,initiator.last_name)) initiated_by_name,
               TRIM(CONCAT_WS(' ', claimant.first_name,claimant.middle_name,claimant.last_name)) claimed_by_name,
               TRIM(CONCAT_WS(' ', head.first_name,head.middle_name,head.last_name)) head_reviewed_by_name,
-              TRIM(CONCAT_WS(' ', auditor.first_name,auditor.middle_name,auditor.last_name)) auditor_reviewed_by_name
+              TRIM(CONCAT_WS(' ', auditor.first_name,auditor.middle_name,auditor.last_name)) auditor_reviewed_by_name,
+              audit_case.case_number, audit_case.severity AS case_severity
        FROM operational_reviews r
        LEFT JOIN lot_projects p ON p.lot_project_id=r.lot_project_id
        LEFT JOIN users initiator ON initiator.id=r.initiated_by_user_id
        LEFT JOIN users claimant ON claimant.id=r.claimed_by_user_id
        LEFT JOIN users head ON head.id=r.head_reviewed_by_user_id
        LEFT JOIN users auditor ON auditor.id=r.auditor_reviewed_by_user_id
-       WHERE ${access.sql}${statusSql}
-       ORDER BY r.updated_at DESC,r.operational_review_id DESC LIMIT ? OFFSET ?`,
-      [...queue.params, ...params, limit, offset]
+       LEFT JOIN audit_cases audit_case ON audit_case.audit_case_id=(SELECT MAX(ac.audit_case_id) FROM audit_cases ac WHERE ac.operational_review_id=r.operational_review_id)
+       WHERE ${access.sql}${statusSql}${selection}
+       ORDER BY ${order} LIMIT ? OFFSET ?`,
+      [...queue.params, ...params, ...(filters.priority ? [filters.priority] : []), limit, offset]
     );
-    return res.json({ data: rows.map((row) => ({ ...row, action_label: getReviewActionLabel(row.action_key), needs_my_action: Number(row.needs_my_action || 0) === 1 })), scope, pagination: { page, limit, total: Number(countRows[0]?.total || 0), totalPages: Math.max(1,Math.ceil(Number(countRows[0]?.total || 0)/limit)) } });
+    const total = filters.priority ? priorityCounts[filters.priority] : Number(countRows[0]?.total || 0);
+    return res.json({ data: rows.map((row) => ({ ...row, action_label: getReviewActionLabel(row.action_key), needs_my_action: Number(row.needs_my_action || 0) === 1 })), scope, priorityCounts, actionOptions: reviewActionOptions, pagination: { page, limit, total, totalPages: Math.max(1,Math.ceil(total/limit)) } });
   } catch (error) { return res.status(500).json({ message: errorMessage(error) }); }
 };
 
@@ -252,8 +277,8 @@ export const getReviewCenterSummary = async (req, res) => {
     let protectedParams = [actor.id];
     const actorDepartment = getRoleDepartment(actor);
     if (DEPARTMENT_STAFF_ROLES.includes(actor.role)) {
-      // Staff use Review Center only for their own returned corrections/history.
-      // Protected approvals are handled in the source workflow and are not a Staff tab.
+      // Staff track their APR history separately. An approval is handled in
+      // the source workflow and doesn't add a Review Center task.
       protectedSql = '1=0';
       protectedParams = [];
     } else if (actorDepartment && DEPARTMENT_HEAD_ROLE[actorDepartment] === actor.role) {
@@ -289,9 +314,10 @@ export const getReviewCenterSummary = async (req, res) => {
       ? Math.max(0, unreadNotifications - unreadActionNotifications)
       : 0;
     const visible=reviewHistoryWhere(actor);
+    const auditTaskScope = actor.role === 'auditor' ? access : visible;
     const [[taskCounts]]=await db.query(`SELECT COUNT(*) AS pendingReviewTasks,COALESCE(SUM(COALESCE(b.changed_count,1)),0) AS affectedRecords
       FROM operational_reviews r LEFT JOIN lot_project_listing_bulk_batches b ON b.operational_review_id=r.operational_review_id
-      WHERE r.status='pending_auditor_review' AND ${visible.sql}`,visible.params);
+      WHERE r.status='pending_auditor_review' AND ${auditTaskScope.sql}`,auditTaskScope.params);
     const caseWhere=['system_admin','super_admin'].includes(actor.role)?' AND (c.assigned_responder_user_id=? OR c.assigned_responder_user_id IS NULL)':'';
     const [[caseCounts]]=await db.query(`SELECT COALESCE(SUM(c.status NOT IN ('closed','finding_invalid')),0) AS openAuditCases,
       COALESCE(SUM(c.status='pending_system_admin_correction'),0) AS assignedCorrections,
@@ -524,20 +550,29 @@ export const getOperationalReview = async (req, res) => {
     const actionKeys = Object.keys(REVIEW_ACTIONS).sort((a, b) => b.length - a.length);
     const readableEvents = events.map((event) => ({
       ...event,
-      message: event.message
+      message: event.message && event.event_type !== 'priority_changed'
         ? actionKeys.reduce((text, key) => text.split(key).join(getReviewActionLabel(key)), String(event.message))
         : event.message,
     }));
     const displayReview = await enrichLegacyListingReviewSnapshots(db, review);
-    const [lookups, location, proofFiles] = await Promise.all([buildReviewLookups(db, displayReview), resolveReviewRecordLocation(db, displayReview), liveReviewProofs(db, displayReview)]);
+    const [lookups, location, proofFiles, commissionReleaseAuditEvidence, headEdit] = await Promise.all([
+      buildReviewLookups(db, displayReview),
+      resolveReviewRecordLocation(db, displayReview),
+      liveReviewProofs(db, displayReview),
+      getCommissionReleaseAuditEvidence(db, review).catch(() => null),
+      canAct ? getHeadReviewEditContext(db, req.authUser, review).catch(() => null) : null,
+    ]);
     const [correctionAssignees]=req.authUser.role==='auditor' ? await db.query("SELECT id,role,TRIM(CONCAT_WS(' ',first_name,last_name)) AS name FROM users WHERE role IN ('system_admin','super_admin') AND status='active' AND COALESCE(can_login,1)=1 ORDER BY CASE WHEN role='system_admin' THEN 0 ELSE 1 END,id") : [[]];
-    return res.json({ data: { ...displayReview, action_label: getReviewActionLabel(displayReview.action_key), events: readableEvents, auditCase, correctionAssignees, lookups, proofFiles, ...location, viewer: { canAct, readOnly: !canAct } } });
+    const priorityActions = DEPARTMENT_HEAD_ROLE[getRoleDepartment(req.authUser)] === req.authUser.role
+      && !(await canActorSeeReview(db, req.authUser, review)) ? [] : priorityActionsFor(req.authUser, review.priority);
+    return res.json({ data: { ...displayReview, action_label: getReviewActionLabel(displayReview.action_key), events: readableEvents, auditCase, correctionAssignees, lookups, proofFiles, commissionReleaseAuditEvidence, headEdit, ...location, viewer: { canAct, readOnly: !canAct, priorityActions } } });
   } catch (error) { return res.status(500).json({ message: errorMessage(error) }); }
 };
 
 const assertHeadForReview = async (connection, actor, review) => {
   const expected = DEPARTMENT_HEAD_ROLE[review.department];
   if (actor?.role !== expected) throw Object.assign(new Error(`Only the ${review.department} Head can perform this department review.`), { statusCode: 403 });
+  if (Number(actor.id) === Number(review.initiated_by_user_id)) throw Object.assign(new Error('An independent Head must review this transaction.'), { statusCode: 403 });
   if (!(await canActorSeeReview(connection, actor, review))) throw Object.assign(new Error('This review is outside your project scope.'), { statusCode: 403 });
 };
 
@@ -565,11 +600,7 @@ export const confirmHeadReview = async (req, res) => {
     if (!review) throw Object.assign(new Error('Review not found.'), { statusCode: 404 });
     await assertHeadForReview(connection, req.authUser, review);
     if (review.status !== 'pending_head_review') throw Object.assign(new Error('This review is no longer pending Head confirmation.'), { statusCode: 409 });
-    const withApprovalType = Object.prototype.hasOwnProperty.call(review, 'approval_type');
-    await connection.query(`UPDATE operational_reviews SET status='pending_auditor_review',claimed_by_user_id=?,claimed_at=NOW(),head_reviewed_by_user_id=?,head_reviewed_at=NOW()${withApprovalType ? ",approval_type='head_confirmed'" : ''} WHERE operational_review_id=?`, [req.authUser.id,req.authUser.id,review.operational_review_id]);
-    await appendReviewEvent(connection, { reviewId: review.operational_review_id, eventType: 'head_confirmed', actor: req.authUser, fromStatus: review.status, toStatus: 'pending_auditor_review', message: String(req.body?.note || 'Head confirmed no mistake.').slice(0,1000) });
-    await notifyAuditors(connection, { reviewId: review.operational_review_id, title: `Audit review required · ${review.entity_label || review.entity_type}`, message: `${review.review_number} was confirmed by the ${review.department} Head.` });
-    await writeAuditLog(connection, req, { action:'approve',module:'Review Center',entityType:'operational_review',entityId:String(review.operational_review_id),entityLabel:review.review_number,title:'Department Head confirmed review',description:`${review.review_number} moved to Auditor review.`,metadata:{department:review.department,action_key:review.action_key} });
+    await confirmDepartmentHeadReview(connection, { req, review, note: String(req.body?.note || 'Head confirmed the saved change.').slice(0, 1000) });
     await connection.commit();
     return res.json({ message: 'Confirmed. The Auditor has been notified. You can view this review in History.' });
   } catch (error) { try { await connection.rollback(); } catch {} return res.status(error.statusCode || 500).json({ code:error.code,message:errorMessage(error) }); } finally { connection.release(); }
@@ -706,7 +737,7 @@ export const returnCorrectedAuditCase = async (req,res) => {
   if(!review||review.status!=='pending_auditor_recheck')throw Object.assign(new Error('This review is not awaiting correction verification.'),{statusCode:409});
   const [cases]=await connection.query("SELECT * FROM audit_cases WHERE operational_review_id=? AND status='pending_auditor_recheck' ORDER BY audit_case_id DESC LIMIT 1 FOR UPDATE",[review.operational_review_id]);
   const item=cases[0];if(!item)throw Object.assign(new Error('Correction case not found.'),{statusCode:409});
-  if([review.initiated_by_user_id,item.system_admin_user_id].map(Number).includes(Number(req.authUser.id)))throw Object.assign(new Error('You cannot verify your own record or correction.'),{statusCode:403});
+  if([review.initiated_by_user_id,review.head_reviewed_by_user_id,item.system_admin_user_id].map(Number).includes(Number(req.authUser.id)))throw Object.assign(new Error('You cannot verify your own record or correction.'),{statusCode:403});
   await connection.query("UPDATE audit_cases SET status='pending_system_admin_correction',correction_applied_at=NULL,auditor_resolution=?,auditor_resolved_by_user_id=?,auditor_resolved_at=NOW() WHERE audit_case_id=?",[comments,req.authUser.id,item.audit_case_id]);
   await connection.query("UPDATE operational_reviews SET status='correction_required' WHERE operational_review_id=?",[review.operational_review_id]);
   await connection.query("UPDATE lot_project_listing_bulk_rows SET review_status='correction_required' WHERE operational_review_id=?",[review.operational_review_id]);
@@ -725,7 +756,7 @@ export const auditorVerifyReview = async (req, res) => {
     const review = await getOperationalReviewForUpdate(connection, req.params.id);
     if (!review) throw Object.assign(new Error('Review not found.'), { statusCode: 404 });
     if (!['pending_auditor_review','pending_auditor_recheck'].includes(review.status)) throw Object.assign(new Error('This review is not awaiting Auditor verification.'), { statusCode: 409 });
-    if(Number(review.initiated_by_user_id)===Number(req.authUser.id))throw Object.assign(new Error('An independent Auditor must verify this record.'),{statusCode:403});
+    if([review.initiated_by_user_id,review.head_reviewed_by_user_id].map(Number).includes(Number(req.authUser.id)))throw Object.assign(new Error('An independent Auditor must verify this record.'),{statusCode:403});
     if(review.status==='pending_auditor_recheck'){
       if(!roleHasPermission(req.authUser,PERMISSIONS.WORKFLOW_AUDIT_CORRECTION_VERIFY))throw Object.assign(new Error('You do not have permission to verify controlled corrections.'),{statusCode:403});
       await verifyCorrectedCase(connection,req,review);
@@ -786,24 +817,28 @@ export const openAuditCase = async (req,res) => {
     if(req.authUser?.role!=='auditor') return res.status(403).json({message:'Only an Auditor can open an Audit Case.'});
     const finding=String(req.body?.finding||'').trim();
     if(finding.length<5) return res.status(400).json({message:'Describe the audit finding before opening a case.'});
+    const severity = req.body?.severity ?? null;
+    if (severity !== null && !AUDIT_CASE_SEVERITIES.includes(severity)) {
+      return res.status(400).json({ message: 'Choose a valid Audit Case severity.' });
+    }
     await connection.beginTransaction();
     const review=await getOperationalReviewForUpdate(connection,req.params.id);
     if(!review) throw Object.assign(new Error('Review not found.'),{statusCode:404});
     if(review.status!=='pending_auditor_review') throw Object.assign(new Error('An Audit Case can be opened only while the review is pending Auditor review.'),{statusCode:409});
     if(review.entity_type==='lot_project_listing_bulk_batch')throw Object.assign(new Error('Report the issue against its affected listing inside the batch.'),{statusCode:400});
-    if(Number(review.initiated_by_user_id)===Number(req.authUser.id))throw Object.assign(new Error('An independent Auditor must review this record.'),{statusCode:403});
+    if([review.initiated_by_user_id,review.head_reviewed_by_user_id].map(Number).includes(Number(req.authUser.id)))throw Object.assign(new Error('An independent Auditor must review this record.'),{statusCode:403});
     const [eligibleAdmins]=await connection.query("SELECT id FROM users WHERE role IN ('system_admin','super_admin') AND status='active' AND COALESCE(can_login,1)=1 ORDER BY CASE WHEN role='system_admin' THEN 0 ELSE 1 END,id");
     const assigneeId=Number(req.body?.assigneeId || eligibleAdmins[0]?.id || 0);
     if(!eligibleAdmins.some(user=>Number(user.id)===assigneeId))throw Object.assign(new Error('Select an active System Admin or Super Admin to apply the correction.'),{statusCode:400});
     const [existing]=await connection.query("SELECT audit_case_id,case_number FROM audit_cases WHERE operational_review_id=? AND status NOT IN ('closed','finding_invalid') LIMIT 1 FOR UPDATE",[review.operational_review_id]);
     if(existing[0]) throw Object.assign(new Error(`${existing[0].case_number||'An Audit Case'} is already open for this review.`),{statusCode:409});
-    const [result]=await connection.query("INSERT INTO audit_cases (operational_review_id,opened_by_auditor_user_id,finding,status) VALUES (?,?,?,'pending_system_admin_correction')",[review.operational_review_id,req.authUser.id,finding]);
+    const [result]=await connection.query("INSERT INTO audit_cases (operational_review_id,opened_by_auditor_user_id,finding,status,severity) VALUES (?,?,?,'pending_system_admin_correction',?)",[review.operational_review_id,req.authUser.id,finding,severity]);
     const caseId=Number(result.insertId); const number=caseNumber(caseId);
     await connection.query('UPDATE audit_cases SET case_number=?,assigned_responder_user_id=? WHERE audit_case_id=?',[number,assigneeId,caseId]);
     await connection.query("UPDATE operational_reviews SET status='correction_required',auditor_reviewed_by_user_id=?,auditor_reviewed_at=NOW() WHERE operational_review_id=?",[req.authUser.id,review.operational_review_id]);
-    await appendReviewEvent(connection,{reviewId:review.operational_review_id,eventType:'audit_case_opened',actor:req.authUser,fromStatus:review.status,toStatus:'correction_required',message:finding,metadata:{auditCaseId:caseId,caseNumber:number,correctionRole:getAuditCorrectionRole(review)}});
+    await appendReviewEvent(connection,{reviewId:review.operational_review_id,eventType:'audit_case_opened',actor:req.authUser,fromStatus:review.status,toStatus:'correction_required',message:finding,metadata:{auditCaseId:caseId,caseNumber:number,severity,correctionRole:getAuditCorrectionRole(review)}});
     await notifyCorrectionOwners(connection,review,{audit_case_id:caseId,case_number:number,finding,assigned_responder_user_id:assigneeId});
-    await writeAuditLog(connection,req,{action:'create',module:'Audit Cases',entityType:'audit_case',entityId:String(caseId),entityLabel:number,title:'Opened Audit Case',description:`${number} opened for ${review.review_number}.`,metadata:{finding,reviewId:review.operational_review_id}});
+    await writeAuditLog(connection,req,{action:'create',module:'Audit Cases',entityType:'audit_case',entityId:String(caseId),entityLabel:number,title:'Opened Audit Case',description:`${number} opened for ${review.review_number}.`,metadata:{finding,severity,reviewId:review.operational_review_id}});
     await connection.commit();
     return res.status(201).json({message:'Finding sent to the correction queue.',data:{auditCaseId:caseId,caseNumber:number,status:'pending_system_admin_correction'}});
   }catch(error){try{await connection.rollback()}catch{} return res.status(error.statusCode||500).json({code:error.code,message:errorMessage(error)});}finally{connection.release();}
@@ -844,18 +879,114 @@ export const getAuditCase = async (req,res) => {
 };
 
 export const listProtectedChangeRequests = async (req,res) => {
-  try{
-    const actor=req.authUser||{}; const {page,limit}=pageValues(req.query); const offset=(page-1)*limit;
-    let where='1=0',params=[];
-    const department=getRoleDepartment(actor);
-    if(DEPARTMENT_HEAD_ROLE[department]===actor.role){where="p.department=? AND (p.lot_project_id IS NULL OR COALESCE(?,0)=1 OR EXISTS(SELECT 1 FROM user_project_access upa WHERE upa.user_id=? AND upa.lot_project_id=p.lot_project_id))";params=[department,Number(actor.all_projects_access||actor.admin_all_projects||0),actor.id];}
-    const requestedStatuses=String(req.query.status||'').trim().split(',').filter(Boolean);if(requestedStatuses.length){where+=` AND p.status IN (${requestedStatuses.map(()=>'?').join(',')})`;params.push(...requestedStatuses);}
-    const search=String(req.query.search||'').trim().slice(0,200);if(search){where+=' AND (p.request_number LIKE ? OR p.entity_label LIKE ? OR p.reason LIKE ?)';params.push('%'+search+'%','%'+search+'%','%'+search+'%')}
-    const [countRows]=await db.query(`SELECT COUNT(*) total FROM protected_change_requests p WHERE ${where}`,params);
-    const [rows]=await db.query(`SELECT p.*,TRIM(CONCAT_WS(' ',u.first_name,u.middle_name,u.last_name)) requested_by_name,TRIM(CONCAT_WS(' ',h.first_name,h.middle_name,h.last_name)) reviewed_by_head_name,lp.lot_project_name FROM protected_change_requests p LEFT JOIN users u ON u.id=p.requested_by_user_id LEFT JOIN users h ON h.id=p.reviewed_by_head_user_id LEFT JOIN lot_projects lp ON lp.lot_project_id=p.lot_project_id WHERE ${where} ORDER BY p.created_at DESC,p.protected_change_request_id DESC LIMIT ? OFFSET ?`,[...params,limit,offset]);
-    const compactRows=rows.map(row=>row.entity_type==='lot_project_listing_bulk_batch'?{...row,affected_records:(parseSnapshot(row.request_payload_json)?.rows||[]).length,request_payload_json:undefined}:row);
-    const total=Number(countRows[0]?.total||0); const totalPages=Math.max(1,Math.ceil(total/limit)); return res.json({data:compactRows,pagination:{page,limit,total,totalPages,hasNext:page<totalPages,hasPrev:page>1}});
-  }catch(error){return res.status(500).json({message:errorMessage(error)});}
+  try {
+    const actor = req.authUser || {};
+    const { page, limit } = pageValues(req.query);
+    const { sql, params, decisionQueue } = protectedRequestAccess(actor);
+    const statusColumn = !decisionQueue
+      ? "CASE WHEN p.status IN ('pending','approved') AND p.expires_at<=NOW() THEN 'expired' ELSE p.status END"
+      : 'p.status';
+    const ownRequests = DEPARTMENT_STAFF_ROLES.includes(actor.role);
+    const filters = reviewQueueFilters(req.query, { approval: true, statusColumn, searchApprovalReason: decisionQueue || ownRequests });
+    const bindings = [...params, ...filters.params];
+    const [countRows] = await db.query(`SELECT COUNT(*) total, ${priorityCountColumns('p')} FROM protected_change_requests p WHERE ${sql}${filters.sql}`, bindings);
+    const priorityCounts = priorityCountsFrom(countRows[0]);
+    const fields = decisionQueue ? 'p.*'
+      : `p.protected_change_request_id,p.request_number,p.action_key,p.entity_label,${statusColumn} AS status,
+         p.reviewed_at,p.expires_at,p.created_at,p.used_at,p.priority,p.automatic_priority${ownRequests ? ',p.reason,p.head_note' : ''}`;
+    const selection = filters.priority ? ' AND p.priority=?' : '';
+    const pending = `(${statusColumn}='pending')`;
+    const order = `${pending} DESC,
+      CASE WHEN ${pending} THEN ${priorityRank('p')} END DESC,
+      CASE WHEN ${pending} THEN p.created_at END ASC,
+      CASE WHEN ${pending} THEN p.protected_change_request_id END ASC,
+      p.updated_at DESC,p.protected_change_request_id DESC`;
+    const [rows] = await db.query(
+      `SELECT ${fields},TRIM(CONCAT_WS(' ',u.first_name,u.middle_name,u.last_name)) requested_by_name,
+         TRIM(CONCAT_WS(' ',h.first_name,h.middle_name,h.last_name)) reviewed_by_head_name,lp.lot_project_name
+       FROM protected_change_requests p
+       LEFT JOIN users u ON u.id=p.requested_by_user_id LEFT JOIN users h ON h.id=p.reviewed_by_head_user_id
+       LEFT JOIN lot_projects lp ON lp.lot_project_id=p.lot_project_id
+       WHERE ${sql}${filters.sql}${selection} ORDER BY ${order} LIMIT ? OFFSET ?`,
+      [...bindings, ...(filters.priority ? [filters.priority] : []), limit, (page - 1) * limit]
+    );
+    const data = rows.map(row => {
+      const compact = row.entity_type === 'lot_project_listing_bulk_batch'
+        ? { ...row, affected_records: (parseSnapshot(row.request_payload_json)?.rows || []).length, request_payload_json: undefined } : row;
+      return { ...compact, action_label: getReviewActionLabel(row.action_key), priorityActions: priorityActionsFor(actor, row.priority, { approval: true }) };
+    });
+    const total = filters.priority ? priorityCounts[filters.priority] : Number(countRows[0]?.total || 0);
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    return res.json({ data, priorityCounts, actionOptions: reviewActionOptions, pagination: { page, limit, total, totalPages, hasNext: page < totalPages, hasPrev: page > 1 } });
+  } catch(error) { return res.status(500).json({ message:errorMessage(error) }); }
+};
+
+export const changeOperationalReviewPriority = async (req, res) => {
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+    const actor = req.authUser;
+    const review = await getOperationalReviewForUpdate(connection, req.params.id);
+    const head = DEPARTMENT_HEAD_ROLE[getRoleDepartment(actor)] === actor.role;
+    const visible = review && (head ? await canActorSeeReview(connection, actor, review)
+      : await canActorOpenReview(connection, actor, review) || await canActorViewReview(connection, actor, review));
+    if (!visible) throw Object.assign(new Error('You do not have access to this review.'), { statusCode: 403 });
+    const { priority, reason } = validatePriorityChange(actor, review.priority, req.body);
+    await connection.query('UPDATE operational_reviews SET priority=?,updated_at=updated_at WHERE operational_review_id=?', [priority, review.operational_review_id]);
+    await appendReviewEvent(connection, {
+      reviewId: review.operational_review_id, eventType: 'priority_changed', actor,
+      message: reason, metadata: { previousPriority: review.priority, priority },
+    });
+    await connection.commit();
+    return res.json({ message: 'Review priority updated.', data: { priority } });
+  } catch (error) {
+    await connection.rollback();
+    return res.status(error.statusCode || 500).json({ code: error.code, message: errorMessage(error) });
+  } finally { connection.release(); }
+};
+
+export const changeProtectedRequestPriority = async (req, res) => {
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+    const { sql, params } = protectedRequestAccess(req.authUser);
+    const [[request]] = await connection.query(
+      `SELECT p.protected_change_request_id,p.priority FROM protected_change_requests p
+       WHERE p.protected_change_request_id=? AND (${sql}) FOR UPDATE`, [req.params.requestId, ...params]
+    );
+    if (!request) throw Object.assign(new Error('You do not have access to this approval request.'), { statusCode: 403 });
+    const { priority, reason } = validatePriorityChange(req.authUser, request.priority, req.body, { approval: true });
+    await connection.query('UPDATE protected_change_requests SET priority=?,updated_at=updated_at WHERE protected_change_request_id=?', [priority, request.protected_change_request_id]);
+    await connection.query(
+      `INSERT INTO protected_change_priority_events (protected_change_request_id,actor_user_id,actor_role,previous_priority,new_priority,reason)
+       VALUES (?,?,?,?,?,?)`,
+      [request.protected_change_request_id, req.authUser.id, req.authUser.role, request.priority, priority, reason]
+    );
+    await connection.commit();
+    return res.json({ message: 'Approval request priority updated.', data: { priority } });
+  } catch (error) {
+    await connection.rollback();
+    return res.status(error.statusCode || 500).json({ code: error.code, message: errorMessage(error) });
+  } finally { connection.release(); }
+};
+
+export const listProtectedRequestPriorityHistory = async (req, res) => {
+  try {
+    const { sql, params } = protectedRequestAccess(req.authUser);
+    const [[request]] = await db.query(
+      `SELECT p.protected_change_request_id FROM protected_change_requests p WHERE p.protected_change_request_id=? AND (${sql})`,
+      [req.params.requestId, ...params]
+    );
+    if (!request) return res.status(403).json({ message: 'You do not have access to this approval request.' });
+    const { page, limit } = pageValues(req.query);
+    const [[count]] = await db.query('SELECT COUNT(*) total FROM protected_change_priority_events WHERE protected_change_request_id=?', [request.protected_change_request_id]);
+    const [data] = await db.query(
+      `SELECT e.*, TRIM(CONCAT_WS(' ',u.first_name,u.middle_name,u.last_name)) AS actor_name FROM protected_change_priority_events e
+       LEFT JOIN users u ON u.id=e.actor_user_id WHERE e.protected_change_request_id=?
+       ORDER BY e.protected_change_priority_event_id DESC LIMIT ? OFFSET ?`, [request.protected_change_request_id, limit, (page - 1) * limit]
+    );
+    return res.json({ data, pagination: { page, limit, total: Number(count.total) } });
+  } catch (error) { return res.status(500).json({ message: errorMessage(error) }); }
 };
 
 export const reviewProtectedChangeRequest = async (req,res) => {

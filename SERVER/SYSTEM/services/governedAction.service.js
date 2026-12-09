@@ -33,6 +33,7 @@ export const authorizeGovernedAction = async (connection, {
   payload,
   reason = '',
   approvalRequestId = null,
+  validateLinkedApproval = false,
   consume = true,
 }) => {
   const definition = assertRegisteredReviewAction(actionKey);
@@ -45,7 +46,8 @@ export const authorizeGovernedAction = async (connection, {
   if (actor.role === 'super_admin') {
     return { authorized: true, authorizationType: 'emergency_super_admin', headPreApprovedByUserId: null, department, entityType };
   }
-  if (actor.role === DEPARTMENT_HEAD_ROLE[department]) {
+  if (actor.role === DEPARTMENT_HEAD_ROLE[department] &&
+      !(validateLinkedApproval && definition.headApprovalBefore && approvalRequestId)) {
     return { authorized: true, authorizationType: 'department_head', headPreApprovedByUserId: actor.id, department, entityType };
   }
 
@@ -97,6 +99,7 @@ export const authorizeGovernedAction = async (connection, {
     authorizationType: 'head_approval',
     approvalRequestId: requestId,
     headPreApprovedByUserId: Number(approval.reviewed_by_head_user_id || 0) || null,
+    approvalPriority: approval.priority,
     department,
     entityType,
   };

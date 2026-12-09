@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 
 const ui = readFileSync(new URL('../../../CLIENT/SYSTEM/src/pages/System/ReviewCenter.jsx', import.meta.url), 'utf8');
 const controller = readFileSync(new URL('../controllers/System/workflow.controller.js', import.meta.url), 'utf8');
+const service = readFileSync(new URL('../services/operationalReview.service.js', import.meta.url), 'utf8');
 const router = readFileSync(new URL('../routers/System/workflow.routers.js', import.meta.url), 'utf8');
 const detail = ui.split('export const ReviewDetails =')[1].split('const ReviewCenter =')[0];
 
@@ -12,7 +13,8 @@ test('No standalone Claim Review control remains, while Head confirmation and co
   assert.match(detail, /setAction\('head-confirm'\)/);
   assert.match(detail, /onConfirm=\{\(\)=>mutation.mutate\(\{type:action==='head-confirm'\?'head-confirm':'audit-verify'\}\)\}/);
   assert.match(detail, /setAction\('return'\)/);
-  assert.match(detail, /const correctAndConfirm = \(\) =>/);
+  assert.doesNotMatch(detail, /Correct &amp; Confirm|headCorrection/);
+  assert.match(detail, /navigate\(headRecordLink \|\| recordLink\)/);
   assert.doesNotMatch(detail, /\/reviews\/\$\{reviewId\}\/claim/);
 });
 
@@ -41,8 +43,10 @@ test('Manual follow-up resubmission has a server route, original-staff guard, au
 
 test('Head confirmation and return do not require a separate claim; history retains the acting Head', () => {
   const confirmed = controller.split('export const confirmHeadReview =')[1].split('export const returnReviewForCorrection =')[0];
+  const transition = service.split('export const confirmDepartmentHeadReview =')[1].split('export const assertEntityNotReviewLocked =')[0];
   const returned = controller.split('export const returnReviewForCorrection =')[1].split('const MANUAL_RESUBMIT_ACTION_KEYS')[0];
-  for (const section of [confirmed, returned]) {
+  assert.match(confirmed, /confirmDepartmentHeadReview/);
+  for (const section of [transition, returned]) {
     assert.doesNotMatch(section, /Another Head already claimed/);
     assert.match(section, /head_reviewed_by_user_id=\?/);
     assert.match(section, /appendReviewEvent/);

@@ -1,3 +1,4 @@
+import { beginHeadReviewTransaction, commitHeadReviewTransaction } from '../../services/headReviewEdit.service.js';
 import { requestControl } from '../../utils/requestControl.js';
 import { isOwnerAdministrator } from '../../config/permissions.js';
 import { db } from '../../db/connect.js';
@@ -1950,7 +1951,7 @@ export const editUser = async (req, res) => {
       : null;
     const previousSellerGroupId = Number(dependencyState.seller?.seller_group_id || 0);
 
-    await connection.beginTransaction();
+    if (!(await beginHeadReviewTransaction(connection, req, res))) return;
 
     const existingAccreditedSellerId = Number(dependencyState.seller?.accredited_seller_id || 0) || null;
     const requestedReviewId = Number(req.body?.reviewId || req.body?.review_id || 0) || null;
@@ -2187,6 +2188,7 @@ export const editUser = async (req, res) => {
         });
       } else {
         workflow = await createOperationalReview(connection, {
+          headEdit: req.headEdit,
           actor: req.authUser,
           actionKey: 'seller.edit',
           department: 'marketing',
@@ -2200,7 +2202,7 @@ export const editUser = async (req, res) => {
       }
     }
 
-    await connection.commit();
+    await commitHeadReviewTransaction(connection, req);
 
     return res.json({ message: 'User updated successfully.', warnings: sellerIdentity.warnings, review: workflow });
   } catch (error) {

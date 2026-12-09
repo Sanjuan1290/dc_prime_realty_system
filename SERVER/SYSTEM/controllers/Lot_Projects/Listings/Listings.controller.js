@@ -1,3 +1,4 @@
+import { beginHeadReviewTransaction, commitHeadReviewTransaction } from '../../../services/headReviewEdit.service.js';
 import {captureListingReviewSnapshot} from '../../../services/listingReviewSnapshot.service.js';
 import { isOwnerAdministrator } from '../../../config/permissions.js';
 import {
@@ -1422,7 +1423,7 @@ export const updateLotProjectListing = async (req, res) => {
     const hasCancellationSettlementFields = hasReservationHistory
       && await columnExists(connection, 'lot_project_reservation_history', 'refund_amount');
 
-    await connection.beginTransaction();
+    if (!(await beginHeadReviewTransaction(connection, req, res))) return;
 
     const [existingRows] = await connection.query(
       `
@@ -1549,6 +1550,7 @@ export const updateLotProjectListing = async (req, res) => {
         }),
         reason: req.body.cancellationReason,
         approvalRequestId: req.body.approvalRequestId,
+        validateLinkedApproval: Boolean(req.headEdit),
       });
       if (!governance.authorized) {
         await connection.commit();
@@ -1602,6 +1604,7 @@ export const updateLotProjectListing = async (req, res) => {
         payload: buildProtectedListingEditPayload(req.body, existingListing, classificationChanged ? classification : undefined),
         reason: req.body.reason || req.body.editReason,
         approvalRequestId: req.body.approvalRequestId,
+        validateLinkedApproval: Boolean(req.headEdit),
       });
       if (!governance.authorized) {
         await connection.commit();
@@ -1640,7 +1643,7 @@ export const updateLotProjectListing = async (req, res) => {
         if (!inventoryAuditCase) {
           throw Object.assign(new Error('This administrative listing edit requires an Auditor-approved correction case for this record.'), { statusCode: 403, code: 'AUDIT_CORRECTION_REQUIRED' });
         }
-      } else {
+      } else if (!req.headEdit) {
         const returnedKeys = ['listing.edit', 'listing.documents.update', 'listing.create'];
         for (const actionKey of returnedKeys) {
           returnedInventoryReview = await getReturnedOperationalReviewForActor(connection, {
@@ -1651,6 +1654,9 @@ export const updateLotProjectListing = async (req, res) => {
             reviewId: req.body?.reviewId,
           });
           if (returnedInventoryReview) break;
+        }
+        if (req.body?.reviewId && !returnedInventoryReview) {
+          throw Object.assign(new Error('This returned listing review is unavailable to this account.'), { statusCode: 409, code: 'RETURNED_REVIEW_NOT_AVAILABLE' });
         }
       }
       await assertEntityNotReviewLocked(connection, {
@@ -2537,7 +2543,14 @@ export const updateLotProjectListing = async (req, res) => {
         lotAreaSqm: isProtectedListing ? Number(existingListing.lot_project_listing_area_sqm || 0) : lotAreaSqm,
         ...(isProtectedListing ? storedListingReviewFinancials(existingListing) : listingReviewFinancialsAfterEdit({ installmentPricePerSqm, cashPricePerSqm, installmentPricing, legalMiscRate, reservationFee, annualInterestRate })),
         statusTransitionAction,
-        refundAmount: req.body.refundAmount ?? null,
+        ...(cancellationSettlement ? {
+          refundType: cancellationSettlement.refundType,
+          refundAmount: cancellationSettlement.refundAmount,
+          refundDate: cancellationSettlement.refundDate,
+          refundReference: cancellationSettlement.refundReference,
+          discontinuedAmount: cancellationSettlement.discontinuedAmount,
+          settlementNotes: cancellationSettlement.settlementNotes,
+        } : {}),
         cancellationReason: req.body.cancellationReason || null,
         authorizationType: governance.authorizationType,
         approvalRequestId: governance.approvalRequestId || null,
@@ -2553,6 +2566,7 @@ export const updateLotProjectListing = async (req, res) => {
             metadata: { actionKey: governedActionKey },
           })
         : await createOperationalReview(connection, {
+            headEdit: req.headEdit,
             actor: req.authUser,
             actionKey: governedActionKey,
             department: governance.department,
@@ -2563,6 +2577,7 @@ export const updateLotProjectListing = async (req, res) => {
             beforeSnapshot: governedBeforeSnapshot,
             afterSnapshot: governedAfterSnapshot,
             headPreApprovedByUserId: governance.headPreApprovedByUserId,
+            approvalPriority: governance.approvalPriority,
           });
     }
 
@@ -2622,6 +2637,7 @@ export const updateLotProjectListing = async (req, res) => {
         });
       } else {
         inventoryReview = await createOperationalReview(connection, {
+          headEdit: req.headEdit,
           actor: req.authUser,
           actionKey: inventoryActionKey,
           department: 'operations',
@@ -2635,7 +2651,7 @@ export const updateLotProjectListing = async (req, res) => {
       }
     }
 
-    await connection.commit();
+    await commitHeadReviewTransaction(connection, req);
 
     return res.json({
       success: true,
@@ -3147,6 +3163,7 @@ export const deleteLotProjectListing = async (req, res) => {
         deleted: true,
       },
       headPreApprovedByUserId: deleteGovernance.headPreApprovedByUserId,
+      approvalPriority: deleteGovernance.approvalPriority,
     });
 
     await connection.commit();

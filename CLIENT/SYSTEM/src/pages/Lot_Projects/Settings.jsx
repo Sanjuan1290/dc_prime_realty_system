@@ -125,7 +125,7 @@ const Settings = () => {
 
   return (
     <main className="flex flex-col gap-6">
-      <ReviewReturnLink role={actorRole} reviewId={reviewView?reviewId:dismissedReviewId} />
+      <ReviewReturnLink role={actorRole} reviewId={reviewView || searchParams.has('headReviewRevision') ? reviewId : dismissedReviewId} />
       {alert ? (
         <StatusAlert
           type={alert.type}

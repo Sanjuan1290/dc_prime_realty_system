@@ -1,4 +1,4 @@
-const DISMISS_KEYS = ['reviewView','reviewId','reviewEntityType','reviewTargetId','auditCaseId','sellerId','accreditedSellerId','reviewTab','paymentId','proofId','scheduleId'];
+const DISMISS_KEYS = ['reviewView','reviewId','reviewEntityType','reviewTargetId','auditCaseId','sellerId','accreditedSellerId','reviewTab','paymentId','proofId','scheduleId','headReviewRevision','headRecordVersion','headReviewAction'];
 export const dismissReviewRecordQuery = (searchParams) => {
   const next = new URLSearchParams(searchParams);
   const id = Number(next.get('reviewId') || 0);

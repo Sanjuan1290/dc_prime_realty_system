@@ -37,7 +37,7 @@ test('invalid or missing date is displayed safely', () => {
 })
 
 test('Review Center delegates formatting to the shared timezone utility', () => {
-  assert.match(source, /import \{ formatPhilippineDateTime \} from '\.\.\/\.\.\/utils\/formatDateTime'/)
+  assert.match(source, /import \{[^}]*\bformatPhilippineDateTime\b[^}]*\} from '\.\.\/\.\.\/utils\/formatDateTime'/)
   assert.match(source, /const fmtDate = \(value\) => formatPhilippineDateTime\(value, \{ fallback: '—', timeZoneLabel: true \}\)/)
   const dialogs = fs.readFileSync(path.join(root, 'CLIENT/SYSTEM/src/components/Shared/ReviewDetailsDialogs.jsx'), 'utf8')
   assert.match(dialogs, /formatPhilippineDateTime\(value,\{fallback:'—',timeZoneLabel:true\}\)/)

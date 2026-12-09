@@ -32,7 +32,7 @@ test('role queues are action-specific and Staff receive only their own returned 
   assert.match(controller, /department=\?[\s\S]*pending_head_review/);
   assert.match(controller, /const canAct = await canActorOpenReview/);
   assert.match(controller, /canActorViewReview/);
-  assert.match(controller, /viewer: \{ canAct, readOnly: !canAct \}/);
+  assert.match(controller, /viewer: \{ canAct, readOnly: !canAct,/);
 });
 
 test('Staff recommended defaults include Review Center view but no reviewer permissions', () => {

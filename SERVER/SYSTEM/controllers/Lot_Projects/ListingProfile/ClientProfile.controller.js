@@ -1,3 +1,4 @@
+import { beginHeadReviewTransaction, commitHeadReviewTransaction } from '../../../services/headReviewEdit.service.js';
 import { isOwnerAdministrator } from '../../../config/permissions.js';
 import {
   db,
@@ -302,7 +303,7 @@ export const updateLotProjectClientProfile = async (req, res) => {
 
     const updateAssignments = columns.map((column) => `${column} = ?`);
 
-    await connection.beginTransaction();
+    if (!(await beginHeadReviewTransaction(connection, req, res))) return;
 
     // Lock the listing first, then follow current_account_id to the one buyer
     // profile that owns the current sale. Editing a buyer profile must never
@@ -508,6 +509,7 @@ export const updateLotProjectClientProfile = async (req, res) => {
       });
     } else {
       workflow = await createOperationalReview(connection, {
+        headEdit: req.headEdit,
         actor: req.authUser,
         actionKey: 'buyer_profile.edit',
         department: 'sales',
@@ -520,7 +522,7 @@ export const updateLotProjectClientProfile = async (req, res) => {
       });
     }
 
-    await connection.commit();
+    await commitHeadReviewTransaction(connection, req);
 
     return res.json({
       success: true,

@@ -353,7 +353,8 @@ export const applyBulkListingEdit = async (req, res) => {
 
     }
     const parentReview=await createBulkListingReview(connection,{actor:req.authUser,project,batchId,reason,changedCount:plan.changed.length,
-      changedFieldCount:savedChangedFieldCount,headPreApprovedByUserId:batchGovernance?.headPreApprovedByUserId||null});
+      changedFieldCount:savedChangedFieldCount,headPreApprovedByUserId:batchGovernance?.headPreApprovedByUserId||null,
+      approvalPriority:batchGovernance?.approvalPriority});
     await writeAuditLog(connection, req, { action: 'import', module: 'Listings', entityType: 'lot_project_listing_bulk_batch',
       entityId: String(batchId), entityLabel: `Bulk listing batch ${batchId}`, title: 'Bulk listing adjustment completed',
       description: `${plan.changed.length} listings updated. Reason: ${reason}`, metadata: { batchId, reason, changedCount: plan.changed.length },

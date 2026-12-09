@@ -82,6 +82,8 @@ function createScenario() {
     buildSettingsVerificationPayload: () => ({verified: true}),
     LOT_PROJECT_SETTINGS_ACTION: 'lot_project_settings_update',
     assertEntityNotReviewLocked: async () => {},
+    beginHeadReviewTransaction: async connection => { await connection.beginTransaction(); return true },
+    commitHeadReviewTransaction: async connection => connection.commit(),
     createOperationalReview: async (_connection, item) => {
       calls.push('review');
       assert.ok(inTransaction, 'review should be recorded inside the transaction')

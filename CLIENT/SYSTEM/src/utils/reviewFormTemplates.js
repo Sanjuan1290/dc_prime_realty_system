@@ -24,7 +24,7 @@ export const REVIEW_FORM_TEMPLATES = Object.freeze({
     ['Seller Assignment', ['assignedSellerId','assignedAccreditedSellerId','sellerName','saleChannel']],
   ] },
   lot_project_payment: { title: 'Payment Details', sections: [
-    ['Payment Information', ['paymentType','paymentMethod','paymentDate','amount','paymentAmount','referenceId','paymentStatus']],
+    ['Payment Information', ['paymentType','paymentMethod','paymentDate','amount','paymentAmount','referenceId','paymentStatus','status','bankName','accountNumber']],
     ['Buyer Account', ['unitId','accountReference','listingId','accountId','paymentId','buyerName']],
     ['Related SOA Entry', ['scheduleId','scheduleDescription','scheduleDueDate']],
   ] },
@@ -34,7 +34,9 @@ export const REVIEW_FORM_TEMPLATES = Object.freeze({
   ] },
   lot_project_commission: { title: 'Commission Details', sections: [
     ['Seller', ['sellerName','commissionRole','sellerDisplayName']],
-    ['Commission', ['commissionRate','commissionBaseAmount','grossCommissionAmount','releasedCommissionAmount','commissionStatus']],
+    ['Commission', ['commissionId','commissionRate','commissionBaseAmount','grossCommissionAmount','releasedCommissionAmount','commissionStatus']],
+    ['Release', ['releaseId','releaseStage','releasePercent','grossReleaseAmount','deductionAmount','actualReleaseAmount','actualReleaseDate','releaseEntryMode','releasedByUserId','status']],
+    ['Receipt', ['receiptId','receiptReference','receiptDate','receiptTotal','paymentMethod','bankName','bankAccountNumber','witnessName','receiptStatus']],
   ] },
   lot_project_settings: { title: 'Project Settings', sections: [
     ['General Settings', ['name','status','reservationFee','annualInterestRate','legalMiscRate','companyName','companyEmail','reservationContactName','reservationContactEmail']],
@@ -48,7 +50,8 @@ export const REVIEW_FORM_TEMPLATES = Object.freeze({
     ['Commission Distribution',['commissionRate','commissionBaseAmount','grossCommissionAmount','commissionDistribution','hierarchy']],
   ]},
   lot_project_cancellation: {title:'Cancellation Details',sections:[
-    ['Account & Cancellation',['account_reference','account_status','cancellation_reason','cancellation_status','refund_amount','settlementStatus']],
+    ['Account & Cancellation',['account_reference','account_status','cancellation_reason','cancellation_status','settlementStatus']],
+    ['Settlement',['refundType','refundAmount','refund_amount','refundDate','refundReference','discontinuedAmount','settlementNotes']],
   ]},
   lot_project_payment_proof: {title:'Payment Proof',sections:[
     ['Payment',['paymentId','paymentType','paymentMethod','amount','paymentDate','referenceId']],
@@ -75,7 +78,9 @@ export const REVIEW_FORM_TEMPLATES = Object.freeze({
     ['Imported Units',['entries','rows','units']],
   ]},
   lot_project_network_profit_release: {title:'Network Profit Release',sections:[
-    ['Network & Payment',['network','networkId','projectId','amount','stage','releaseDate','paymentReference']],
+    ['Network & Payment',['network','networkId','projectId','payee','grossProfitAmount','companyProfitRate','commissionBaseAmount']],
+    ['Release',['releaseId','stage','releasePercent','grossReleaseAmount','actualReleaseAmount','amount','releaseDate','releasedByUserId','status']],
+    ['Receipt',['paymentReference','receiptDate','paymentMethod','bankName','bankAccountNumber','witnessName']],
   ]},
 })
 

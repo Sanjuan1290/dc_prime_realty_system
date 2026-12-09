@@ -1,3 +1,4 @@
+import { beginHeadReviewTransaction, commitHeadReviewTransaction } from '../../../services/headReviewEdit.service.js';
 import { isOwnerAdministrator } from '../../../config/permissions.js';
 import {
   db,
@@ -271,7 +272,7 @@ export const saveLotProjectPaymentAcknowledgementSignedCopy = async (req, res) =
     }
 
     const paymentId = Number(context.payment.lot_project_payment_id);
-    await connection.beginTransaction();
+    if (!(await beginHeadReviewTransaction(connection, req, res))) return;
     await connection.query(
       `SELECT lot_project_payment_id FROM lot_project_payments WHERE lot_project_payment_id = ? AND lot_project_id = ? LIMIT 1 FOR UPDATE`,
       [paymentId, context.project.lot_project_id]
@@ -460,6 +461,7 @@ export const saveLotProjectPaymentAcknowledgementSignedCopy = async (req, res) =
       });
     } else {
       workflow = await createOperationalReview(connection, {
+        headEdit: req.headEdit,
         actor: req.authUser,
         actionKey: 'signed_receipt.upload',
         department: 'accounting',
@@ -472,7 +474,7 @@ export const saveLotProjectPaymentAcknowledgementSignedCopy = async (req, res) =
       });
     }
 
-    await connection.commit();
+    await commitHeadReviewTransaction(connection, req);
 
     const activeFile = await getActiveFile(connection, paymentId);
     return res.status(201).json({

@@ -163,9 +163,9 @@ export const notifyDepartmentHeads = async (connection, { department, projectId,
   return createInternalNotifications(connection, { userIds, type: 'department_review_required', title, message, reviewId });
 };
 
-export const notifyAuditors = async (connection, { reviewId, auditCaseId = null, type = 'audit_review_required', title, message }) => {
+export const notifyAuditors = async (connection, { reviewId, auditCaseId = null, type = 'audit_review_required', title, message, excludeUserIds = [] }) => {
   const userIds = await getEligibleRoleUserIds(connection, { role: 'auditor' });
-  return createInternalNotifications(connection, { userIds, type, title, message, reviewId, auditCaseId });
+  return createInternalNotifications(connection, { userIds: userIds.filter(id => !excludeUserIds.includes(Number(id))), type, title, message, reviewId, auditCaseId });
 };
 
 export const notifySystemAdmins = async (connection, { reviewId, auditCaseId = null, type = 'system_correction_required', title, message }) => {

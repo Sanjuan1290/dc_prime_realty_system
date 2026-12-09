@@ -35,7 +35,16 @@ export const ReviewInformationDialog=({fields,onClose})=><ReviewDialog title="Re
  <dl className="grid gap-4 sm:grid-cols-2">{fields.map(({label,value})=><div key={label} className="min-w-0"><dt className="text-xs font-semibold text-slate-500">{label}</dt><dd className="mt-1 break-words text-sm font-semibold text-slate-900">{value||'—'}</dd></div>)}</dl>
 </ReviewDialog>
 
+const priorityTransition = event => {
+ if(event.event_type !== 'priority_changed') return null
+ let data = event.metadata_json
+ if(typeof data === 'string') {
+  try { data = JSON.parse(data) } catch { return null }
+ }
+ return data?.previousPriority && data?.priority ? data.previousPriority.toUpperCase()+' → '+data.priority.toUpperCase() : null
+}
+
 export const ReviewHistoryDialog=({events=[],onClose})=><ReviewDialog title="Review History" onClose={onClose}>
- <ol className="space-y-4">{events.map(event=><li key={event.operational_review_event_id} className="border-l-2 border-blue-200 pl-3"><p className="font-bold text-slate-900">{readable(event.event_type)}</p><p className="mt-1 text-xs text-slate-500">{event.actor_name||ROLE_LABELS[event.actor_role]||'System'} · {date(event.created_at)}</p>{event.message&&<p className="mt-2 whitespace-pre-wrap break-words text-sm text-slate-700">{event.message}</p>}</li>)}</ol>
+ <ol className="space-y-4">{events.map(event=><li key={event.operational_review_event_id} className="border-l-2 border-blue-200 pl-3"><p className="font-bold text-slate-900">{priorityTransition(event) || readable(event.event_type)}</p><p className="mt-1 text-xs text-slate-500">{event.actor_name||ROLE_LABELS[event.actor_role]||'System'} · {date(event.created_at)}</p>{event.message&&<p className="mt-2 whitespace-pre-wrap break-words text-sm text-slate-700">{event.message}</p>}</li>)}</ol>
  {!events.length&&<p className="text-sm text-slate-500">No history entries.</p>}
 </ReviewDialog>

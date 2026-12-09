@@ -90,6 +90,8 @@ import {
 import { writeAuditLog } from '../../System/auditLogs.controller.js';
 import { isFullAccessAdministrator } from '../../../config/permissions.js';
 import { runTransactionWithRetry } from '../../../utils/transactionRetry.js';
+import { automaticReviewPriority, highestReviewPriority, reviewRevisionPriority } from '../../../config/reviewPriorities.js';
+import { assertHeadReviewEditCompleted, prepareHeadReviewEdit } from '../../../services/headReviewEdit.service.js';
 import { createPaymentStorageCode } from '../../../services/storageCodes.service.js';
 import { syncCommissionProgressForListing } from '../../../services/commissionProgress.service.js';
 import { appendReviewEvent, assertEntityNotReviewLocked, createOperationalReview } from '../../../services/operationalReview.service.js';
@@ -453,6 +455,14 @@ const requirePaymentCorrectionVerification = async (connection, req, { action, l
   // The Head can enter a correction directly only when the record is not already
   // tracked by an active review/case. The saved change is sent straight to Auditor review.
   if (actor.role === 'accounting_head') {
+    const approvalRequestId = Number(req.body.approvalRequestId || req.body.approval_request_id || 0);
+    if (req.headEdit && approvalRequestId) {
+      const approval = await consumeProtectedChange(connection, {
+        requestId: approvalRequestId, actor, actionKey: `payment.${action}`,
+        entityType: 'lot_project_payment', entityId: existingPayment.lot_project_payment_id, payload,
+      });
+      return { ok: true, actor, reason, payload, authorizationType: 'head_approval', headPreApprovedByUserId: approval.reviewed_by_head_user_id, approvalPriority: approval.priority };
+    }
     return { ok: true, actor, reason, payload, authorizationType: 'department_head', headPreApprovedByUserId: actor.id };
   }
 
@@ -524,26 +534,38 @@ const requirePaymentCorrectionVerification = async (connection, req, { action, l
 };
 
 const completePaymentCorrectionWorkflow = async (connection, {
-  actor, project, listing, existingPayment, paymentId, action, authorization, afterSnapshot,
+  req, actor, project, listing, existingPayment, paymentId, action, authorization, afterSnapshot, chargeApprovalPriority,
 }) => {
-  const beforeSnapshot = await capturePaymentSchedule(connection, {
+  const approvalPriority = highestReviewPriority(authorization.approvalPriority, chargeApprovalPriority);
+  const previousValues = {
+    paymentId,
+    listingId: listing.lot_project_listing_id,
+    accountId: listing.lot_project_account_id,
+    projectSlug: project.lot_project_slug,
+    unitId: listing.lot_project_listing_unit_id,
+    buyerName: listing.buyer_full_name ?? null,
     amount: Number(existingPayment.lot_project_payment_amount || 0),
     paymentDate: plainDate(existingPayment.lot_project_payment_date),
     paymentType: existingPayment.lot_project_payment_type,
     paymentMethod: existingPayment.lot_project_payment_method,
+    bankName: existingPayment.lot_project_payment_bank_name ?? null,
+    accountNumber: existingPayment.lot_project_payment_account_number
+      ? maskPaymentAccountNumber(existingPayment.lot_project_payment_account_number) : null,
     referenceId: existingPayment.lot_project_payment_reference_id,
     scheduleId: existingPayment.lot_project_payment_schedule_id,
     status: existingPayment.lot_project_payment_status,
-  }, project.lot_project_id);
-  afterSnapshot = await capturePaymentSchedule(connection, afterSnapshot, project.lot_project_id);
+  };
+  const beforeSnapshot = await capturePaymentSchedule(connection, previousValues, project.lot_project_id);
+  afterSnapshot = await capturePaymentSchedule(connection, { ...previousValues, ...afterSnapshot }, project.lot_project_id);
 
   if (authorization.authorizationType === 'returned_review') {
     const review = authorization.returnedReview;
+    const changedPriority = reviewRevisionPriority(review, automaticReviewPriority(`payment.${action}`), approvalPriority);
     await connection.query(
       `UPDATE operational_reviews
        SET status='pending_head_review',
            revision=revision+1,
-           after_snapshot_json=?,
+           after_snapshot_json=?${changedPriority ? ', priority=?,automatic_priority=?' : ''},
            claimed_by_user_id=NULL,
            claimed_at=NULL,
            head_reviewed_by_user_id=NULL,
@@ -551,7 +573,7 @@ const completePaymentCorrectionWorkflow = async (connection, {
            auditor_reviewed_by_user_id=NULL,
            auditor_reviewed_at=NULL
        WHERE operational_review_id=?`,
-      [JSON.stringify(afterSnapshot), review.operational_review_id]
+      [JSON.stringify(afterSnapshot), ...(changedPriority ? [changedPriority.priority, changedPriority.automaticPriority] : []), review.operational_review_id]
     );
     await appendReviewEvent(connection, {
       reviewId: review.operational_review_id,
@@ -566,6 +588,7 @@ const completePaymentCorrectionWorkflow = async (connection, {
         previousBeforeSnapshot: review.before_snapshot_json ?? null,
         previousAfterSnapshot: review.after_snapshot_json ?? null,
         nextBeforeSnapshot: beforeSnapshot, nextAfterSnapshot: afterSnapshot,
+        ...(changedPriority ? { approvalPriority, previousPriority: review.priority, ...changedPriority } : {}),
       },
     });
     await notifyDepartmentHeads(connection, {
@@ -588,6 +611,7 @@ const completePaymentCorrectionWorkflow = async (connection, {
   }
 
   const review = await createOperationalReview(connection, {
+    headEdit: req.headEdit,
     actor,
     actionKey: `payment.${action}`,
     department: 'accounting',
@@ -598,6 +622,7 @@ const completePaymentCorrectionWorkflow = async (connection, {
     beforeSnapshot,
     afterSnapshot,
     headPreApprovedByUserId: authorization.headPreApprovedByUserId || null,
+    approvalPriority,
   });
 
   if (authorization.authorizationType === 'emergency_super_admin') {
@@ -789,6 +814,7 @@ const authorizeAccountingAdjustment = async (connection, {
     authorizationType: 'head_approval',
     approvalRequestId: approval.requestId,
     headPreApprovedByUserId: consumed.reviewed_by_head_user_id,
+    approvalPriority: consumed.priority,
   };
 };
 
@@ -830,6 +856,7 @@ const completeAccountingAdjustmentReview = async (connection, {
     beforeSnapshot,
     afterSnapshot,
     headPreApprovedByUserId: authorization?.headPreApprovedByUserId || null,
+    approvalPriority: authorization?.approvalPriority,
   });
 
   if (authorization?.authorizationType === 'emergency_super_admin') {
@@ -1731,12 +1758,15 @@ export const createLotProjectListingPayment = async (req, res) => {
         entityLabel: `${referenceId || `Payment #${paymentId}`} — ${listing.lot_project_listing_unit_id}`,
         afterSnapshot: {
           paymentId, referenceId, amount, paymentDate, paymentType, paymentMethod, settlement,
-          bankName, accountNumber, scheduleId, listingId: listing.lot_project_listing_id,
+          bankName, accountNumber: accountNumber ? maskPaymentAccountNumber(accountNumber) : null,
+          scheduleId, listingId: listing.lot_project_listing_id, accountId: listing.lot_project_account_id,
+          status: 'Verified',
           projectSlug: project.lot_project_slug || slug, unitId: listing.lot_project_listing_unit_id,
           buyerName: listing.buyer_full_name || null,
           receivedFrom,
         },
         headPreApprovedByUserId: settlementAuthorization?.headPreApprovedByUserId || penaltyWaiverAuthorization?.headPreApprovedByUserId || null,
+        approvalPriority: highestReviewPriority(settlementAuthorization?.approvalPriority, penaltyWaiverAuthorization?.approvalPriority),
       });
       if (penaltyWaiverAuthorization?.authorizationType === 'emergency_super_admin' || settlementAuthorization?.authorizationType === 'emergency_super_admin') {
         await notifySystemAdmins(connection, {
@@ -1821,6 +1851,8 @@ export const updateLotProjectListingPayment = async (req, res) => {
       if (existingPayment.lot_project_payment_status !== 'Verified') {
         throw createHttpError(409, 'Only a verified payment can be edited.');
       }
+      const headReviewReplay = await prepareHeadReviewEdit(connection, req);
+      if (headReviewReplay) return { headReviewReplay };
       const correctionAuthorization = await requirePaymentCorrectionVerification(connection, req, {
         action: 'edit',
         listing,
@@ -1902,6 +1934,7 @@ export const updateLotProjectListingPayment = async (req, res) => {
         if (hasSchedules) await rebuildListingPaymentAllocationsChronologically(connection, listing, { finalAsOfDate: paymentDate });
       }
       let settlement = null;
+      let chargeApprovalPriority = null;
       let paymentPenaltyWaiverAmount = 0;
       if (hasSchedules) {
         const [profileRows] = await connection.query(`SELECT * FROM lot_project_client_profiles WHERE lot_project_client_profile_id = ? LIMIT 1`, [listing.lot_project_client_profile_id]);
@@ -1923,6 +1956,7 @@ export const updateLotProjectListingPayment = async (req, res) => {
           const pending = await authorizeSettlementReview(connection, { req, user, project, listing, settlement, amount, paymentMethod, paymentId });
           return { ...pending, approvalMessage: pending.message };
         }
+        chargeApprovalPriority = chargeAuthorization.approvalPriority;
         await validateBalloonPaymentAmount(connection, listing, paymentType, amount, paymentId);
         if (penaltyHandling === 'waive' && paymentPenaltyWaiverAmount <= 0.009) throw createHttpError(400, 'There is no calculated penalty to waive for this payment date.');
       }
@@ -2040,14 +2074,21 @@ export const updateLotProjectListingPayment = async (req, res) => {
 
       const workflowReview = await completePaymentCorrectionWorkflow(connection, {
         req, actor: user, project, listing, existingPayment, paymentId, action: 'edit', authorization: correctionAuthorization,
-        afterSnapshot: { amount, paymentDate, paymentType, paymentMethod, referenceId, scheduleId, status: 'Verified', listingId: listing.lot_project_listing_id, projectSlug: project.lot_project_slug || slug, unitId: listing.lot_project_listing_unit_id },
+        chargeApprovalPriority,
+        afterSnapshot: {
+          amount, paymentDate, paymentType, paymentMethod, bankName,
+          accountNumber: accountNumber ? maskPaymentAccountNumber(accountNumber) : null,
+          referenceId, scheduleId, status: 'Verified', projectSlug: project.lot_project_slug || slug,
+        },
       });
 
+      assertHeadReviewEditCompleted(req);
       return { paymentId, referenceId, paymentType, penaltyHandling,
         penaltyWaivedAmount: penaltyHandling === 'waive' ? paymentPenaltyWaiverAmount : 0,
         paymentPenaltyReliefId, workflowReview };
     });
 
+    if (result.headReviewReplay) return res.json(result.headReviewReplay);
     if (result.approvalRequired) return res.status(202).json({ success: false, approval_required: true, approval_request_id: result.approvalRequestId, request_number: result.requestNumber, message: result.approvalMessage });
 
     if (result.authorizationError) {

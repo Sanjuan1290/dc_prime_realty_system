@@ -6,12 +6,17 @@ const validId = (value) => {
 }
 const slugParam = (value) => encodeURIComponent(String(value))
 export const getReviewRecordLink = ({
-  review, actorRole, reviewId, auditCaseId, workflowAction = '', mode = 'view',
+  review, actorRole, reviewId, auditCaseId, workflowAction = '', mode = 'view', headEdit,
 } = {}) => {
   if (!review || review.entityExists === false || review.action_key === 'network.delete' || !validId(reviewId)) return null
   const location = review.recordLocation || {}
   const params = new URLSearchParams()
   params.set('reviewId', String(reviewId))
+  if (headEdit) {
+    params.set('headReviewRevision', String(headEdit.revision))
+    params.set('headRecordVersion', headEdit.version)
+    params.set('headReviewAction', review.action_key)
+  }
   if (auditCaseId) params.set('auditCaseId', String(auditCaseId))
   if (mode === 'view') {
     params.set('reviewView', '1')
@@ -62,6 +67,10 @@ export const getReviewRecordLink = ({
       }
       const tab=review.action_key==='listing.documents.update'?'documents':tabByType[type]
       if(tab){params.set('reviewTab',tab);params.set('tab',tab)}
+    }
+    if (headEdit && review.action_key === 'listing.documents.update') {
+      params.delete('workflowAction')
+      params.set('tab', 'documents')
     }
     return `/portal/lot-projects/${encodedSlug}/listings/${location.listingId}${accountPart}?${params}`
   }

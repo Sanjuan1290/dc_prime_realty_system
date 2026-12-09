@@ -13,7 +13,7 @@ test('Head action scope stays limited to its department and project', () => {
   assert.match(controller, /canActorSeeReview\(connection, actor, review\)/);
 });
 
-test("History scopes exclude queued work and role UI remains distinct", ()=>{const controller=read('SERVER/SYSTEM/controllers/System/workflow.controller.js'),center=read('CLIENT/SYSTEM/src/pages/System/ReviewCenter.jsx');for(const value of ['reviewHistoryWhere','needs_my_action','req.query.scope'])assert.ok(controller.includes(value));for(const value of ['Review Queue','Correction Queue','Approval Queue',"['history','Review History']","params.set('scope','history')"])assert.ok(center.includes(value),value)});
+test("History scopes exclude queued work and role UI remains distinct", ()=>{const controller=read('SERVER/SYSTEM/controllers/System/workflow.controller.js'),center=read('CLIENT/SYSTEM/src/pages/System/ReviewCenter.jsx');for(const value of ['reviewHistoryWhere','needs_my_action','req.query.scope'])assert.ok(controller.includes(value));for(const value of ['Review Queue','Correction Queue','Operational Review Queue',"['history','Review History']","params.set('scope','history')"])assert.ok(center.includes(value),value)});
 
 test('Review details do not retry 4xx answers and reload after a failed action', () => {
   const center = read('CLIENT/SYSTEM/src/pages/System/ReviewCenter.jsx');

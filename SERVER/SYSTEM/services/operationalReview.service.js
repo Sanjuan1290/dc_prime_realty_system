@@ -1,9 +1,11 @@
 import { isOwnerAdministrator } from '../config/permissions.js';
 import crypto from 'node:crypto';
-import { DEPARTMENT_HEAD_ROLE, getRoleDepartment } from '../config/permissions.js';
+import { DEPARTMENT_HEAD_ROLE, DEPARTMENT_STAFF_ROLES, getRoleDepartment } from '../config/permissions.js';
 import { createInternalNotifications, notifyAuditors, notifyDepartmentHeads, settleReviewNotifications } from './internalNotification.service.js';
 import { assertRegisteredReviewAction, getReviewActionLabel } from '../config/reviewActions.js';
 import { capturePaymentSchedule } from './paymentReviewSchedule.service.js';
+import { writeAuditLog } from '../controllers/System/auditLogs.controller.js';
+import { automaticReviewPriority, highestReviewPriority, reviewRevisionPriority } from '../config/reviewPriorities.js';
 
 // Operational reviews and Audit Cases are evidence/review queues, not record locks.
 // Access controls and protected pre-approvals still apply to the underlying action.
@@ -116,6 +118,7 @@ const recordChangeDuringOpenAuditCase = async (connection, {
 export const createOperationalReview = async (connection, {
   actor, actionKey, department, projectId = null, entityType, entityId, entityLabel = null,
   beforeSnapshot = null, afterSnapshot = null, link = '/portal/review-center', headPreApprovedByUserId = null,
+  headEdit = null, approvalPriority = null,
 }) => {
   if (!actor?.id) throw Object.assign(new Error('Authenticated actor is required to create a review.'), { statusCode: 400 });
   const expectedHeadRole = DEPARTMENT_HEAD_ROLE[department];
@@ -124,6 +127,12 @@ export const createOperationalReview = async (connection, {
   if (entityType === 'lot_project_payment') {
     beforeSnapshot = await capturePaymentSchedule(connection, beforeSnapshot, projectId);
     afterSnapshot = await capturePaymentSchedule(connection, afterSnapshot, projectId);
+  }
+
+  if (headEdit?.matches({ actionKey, department, projectId, entityType, entityId })) {
+    const result = await headEdit.save({ actionKey, beforeSnapshot, afterSnapshot, approvalPriority });
+    await recordChangeDuringOpenAuditCase(connection, { actor, actionKey, entityType, entityId, beforeSnapshot, afterSnapshot });
+    return result;
   }
 
   const isEmergency = isOwnerAdministrator(actor);
@@ -148,11 +157,13 @@ export const createOperationalReview = async (connection, {
     : null;
 
   const withType = await hasApprovalTypeColumn(connection);
+  const automaticPriority = automaticReviewPriority(actionKey, beforeSnapshot, afterSnapshot);
+  const priority = highestReviewPriority(automaticPriority, approvalPriority);
   const [result] = await connection.query(
-    `INSERT INTO operational_reviews (action_key,department,lot_project_id,entity_type,entity_id,entity_label,initiated_by_user_id,initiated_by_role,before_snapshot_json,after_snapshot_json,status,head_reviewed_by_user_id,head_reviewed_at${withType ? ',approval_type' : ''})
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?${withType ? ',?' : ''})`,
+    `INSERT INTO operational_reviews (action_key,department,lot_project_id,entity_type,entity_id,entity_label,initiated_by_user_id,initiated_by_role,before_snapshot_json,after_snapshot_json,status,head_reviewed_by_user_id,head_reviewed_at,automatic_priority,priority${withType ? ',approval_type' : ''})
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?${withType ? ',?' : ''})`,
     [actionKey, department, projectId || null, entityType, String(entityId), entityLabel, actor.id, actor.role, jsonValue(beforeSnapshot), jsonValue(afterSnapshot), initialStatus,
-      headReviewerId, headReviewerId ? new Date() : null, ...(withType ? [approvalType] : [])]
+      headReviewerId, headReviewerId ? new Date() : null, automaticPriority, priority, ...(withType ? [approvalType] : [])]
   );
   const reviewId = Number(result.insertId);
   const number = reviewNumber(reviewId);
@@ -160,7 +171,7 @@ export const createOperationalReview = async (connection, {
   await appendReviewEvent(connection, {
     reviewId, eventType: 'created', actor, toStatus: initialStatus,
     message: `${getReviewActionLabel(actionKey)} saved and queued for review.`,
-    metadata: { approvalType },
+    metadata: { approvalType, automaticPriority, priority, ...(approvalPriority ? { approvalPriority } : {}) },
   });
 
   if (initialStatus === 'pending_auditor_review') {
@@ -191,12 +202,65 @@ export const createOperationalReview = async (connection, {
   });
 
   await recordChangeDuringOpenAuditCase(connection, { actor, actionKey, entityType, entityId, beforeSnapshot, afterSnapshot });
-  return { reviewId, reviewNumber: number, status: initialStatus, approvalType };
+  return { reviewId, reviewNumber: number, status: initialStatus, approvalType, priority, automaticPriority };
 };
 
 export const getOperationalReviewForUpdate = async (connection, reviewId) => {
   const [rows] = await connection.query('SELECT * FROM operational_reviews WHERE operational_review_id = ? LIMIT 1 FOR UPDATE', [Number(reviewId)]);
   return rows[0] || null;
+};
+
+export const confirmDepartmentHeadReview = async (connection, {
+  req, review, note, edit = null,
+}) => {
+  const actor = req.authUser;
+  const reviewId = Number(review.operational_review_id);
+  const status = 'pending_auditor_review';
+  const approvalType = edit ? REVIEW_APPROVAL_TYPES.HEAD_CORRECTED : 'head_confirmed';
+  const changedPriority = edit ? reviewRevisionPriority(review,
+    automaticReviewPriority(edit.actionKey, edit.beforeSnapshot, edit.afterSnapshot), edit.approvalPriority) : null;
+  const hasApprovalType = Object.hasOwn(review, 'approval_type');
+  const revision = Number(review.revision || 1) + (edit ? 1 : 0);
+  const [result] = await connection.query(
+    `UPDATE operational_reviews
+     SET status='pending_auditor_review',claimed_by_user_id=?,claimed_at=NOW(),head_reviewed_by_user_id=?,head_reviewed_at=NOW()
+         ${hasApprovalType ? ',approval_type=?' : ''}${edit ? ',revision=?,after_snapshot_json=?' : ''}${changedPriority ? ',priority=?,automatic_priority=?' : ''}
+     WHERE operational_review_id=? AND status='pending_head_review'`,
+    [actor.id, actor.id, ...(hasApprovalType ? [approvalType] : []),
+      ...(edit ? [revision, jsonValue(edit.afterSnapshot)] : []),
+      ...(changedPriority ? [changedPriority.priority, changedPriority.automaticPriority] : []), reviewId]
+  );
+  if (Number(result.affectedRows) !== 1) {
+    throw Object.assign(new Error('This review is no longer pending Head confirmation.'), { statusCode: 409 });
+  }
+  await appendReviewEvent(connection, {
+    reviewId, eventType: edit ? 'head_edited_and_confirmed' : 'head_confirmed', actor,
+    fromStatus: review.status, toStatus: status, message: note,
+    metadata: edit ? {
+      requestHash: edit.requestHash,
+      ...(changedPriority ? { approvalPriority: edit.approvalPriority, previousPriority: review.priority, ...changedPriority } : {}),
+      changedFields: edit.changedFields,
+      previousRevision: Number(review.revision || 1), reviewRevision: revision,
+      previousActionKey: review.action_key, latestActionKey: edit.actionKey,
+      previousBeforeSnapshot: review.before_snapshot_json ?? null,
+      previousAfterSnapshot: review.after_snapshot_json ?? null,
+      originalBaselinePreserved: true,
+      nextBeforeSnapshot: edit.beforeSnapshot, nextAfterSnapshot: edit.afterSnapshot,
+    } : null,
+  });
+  await notifyAuditors(connection, {
+    reviewId, title: `Audit review required · ${review.entity_label || review.entity_type}`,
+    message: `${review.review_number} was ${edit ? 'edited and confirmed' : 'confirmed'} by the ${review.department} Head.`,
+    excludeUserIds: [Number(actor.id), Number(review.initiated_by_user_id)],
+  });
+  await writeAuditLog(connection, req, {
+    action: 'approve', module: 'Review Center', entityType: 'operational_review',
+    entityId: String(reviewId), entityLabel: review.review_number,
+    title: edit ? 'Department Head saved a correction and confirmed review' : 'Department Head confirmed review',
+    description: `${review.review_number} moved to Auditor review.`,
+    metadata: { department: review.department, action_key: review.action_key, ...(edit ? { revision, editActionKey: edit.actionKey } : {}) },
+  });
+  return { reviewId, reviewNumber: review.review_number, status, revision, approvalType };
 };
 
 /**
@@ -236,10 +300,16 @@ export const getReturnedOperationalReviewForActor = async (connection, {
 
 export const resubmitReturnedOperationalReview = async (connection, {
   review, actor, department, projectId = null, entityLabel = null, beforeSnapshot = null, afterSnapshot = null, message = null,
+  approvalPriority = null,
 }) => {
   if (!review?.operational_review_id || review.status !== 'returned_for_correction') {
     throw Object.assign(new Error('A returned Operational Review is required for resubmission.'), { statusCode: 409, code: 'RETURNED_REVIEW_REQUIRED' });
   }
+  if (!DEPARTMENT_STAFF_ROLES.includes(actor?.role) || Number(actor.id) !== Number(review.initiated_by_user_id)) {
+    throw Object.assign(new Error('Only the original Staff member may resubmit this review.'), { statusCode: 403 });
+  }
+  const changedPriority = reviewRevisionPriority(review,
+    automaticReviewPriority(review.action_key, beforeSnapshot, afterSnapshot), approvalPriority);
   await connection.query(
     `UPDATE operational_reviews
      SET status='pending_head_review',
@@ -247,9 +317,9 @@ export const resubmitReturnedOperationalReview = async (connection, {
          after_snapshot_json=?,
          claimed_by_user_id=NULL, claimed_at=NULL,
          head_reviewed_by_user_id=NULL, head_reviewed_at=NULL,
-         auditor_reviewed_by_user_id=NULL, auditor_reviewed_at=NULL
+         auditor_reviewed_by_user_id=NULL, auditor_reviewed_at=NULL${changedPriority ? ',priority=?,automatic_priority=?' : ''}
      WHERE operational_review_id=? AND status='returned_for_correction'`,
-    [jsonValue(afterSnapshot), review.operational_review_id]
+    [jsonValue(afterSnapshot), ...(changedPriority ? [changedPriority.priority, changedPriority.automaticPriority] : []), review.operational_review_id]
   );
   await appendReviewEvent(connection, {
     reviewId: review.operational_review_id,
@@ -270,6 +340,7 @@ export const resubmitReturnedOperationalReview = async (connection, {
       nextAfterSnapshot: afterSnapshot,
       previousRevision: Number(review.revision || 1),
       reviewRevision: Number(review.revision || 1) + 1,
+      ...(changedPriority ? { approvalPriority, previousPriority: review.priority, ...changedPriority } : {}),
     },
   });
   await notifyDepartmentHeads(connection, {

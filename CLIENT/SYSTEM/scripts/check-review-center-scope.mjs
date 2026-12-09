@@ -38,6 +38,8 @@ const invariants = [
   [center.includes("navigate(root+'/review-center/reviews/'+row.operational_review_id)"), 'Dedicated review navigation is missing.'],
   [center.includes("root='/portal/'+actor.role"), 'Review Center route scope is missing.'],
   [details.includes('PaymentProofReviewFiles'), 'Protected payment-proof review was removed.'],
+  [details.includes('Confirm &amp; Submit to Auditor') && !details.includes('Correct &amp; Confirm'), 'Head review decisions do not match the two-action workflow.'],
+  [center.includes('My APR Requests'), 'Staff APR tracking was removed.'],
 ]
 for (const [ok, message] of invariants) {
   if (!ok) fail(message)

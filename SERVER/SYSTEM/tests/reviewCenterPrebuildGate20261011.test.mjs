@@ -42,7 +42,7 @@ test('guard rejects internal notification reintroduction and missing role histor
   const source = fs.readFileSync(reviewFile, 'utf8')
   const variants = [
     [source.replace('Correction Center', 'Mark All as Read'), 'bulk-read'],
-    [source.replace("['history','Review History']", "['history','Tracking']"), 'History'],
+    [source.replaceAll("['history','Review History']", "['history','Tracking']"), 'History'],
   ]
   for (const [broken, label] of variants) {
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'dcprime-review-feature-'))

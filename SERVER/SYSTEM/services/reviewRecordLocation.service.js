@@ -45,7 +45,9 @@ export async function resolveReviewRecordLocation(connection, review) {
     let projectId = null
     if (type === 'seller_group_project_rates') {
       projectId = positiveId(String(review.entity_id || '').split(':')[1]) || positiveId(after.projectId) || positiveId(before.projectId)
-      if (!projectId) return notFound('The exact project for these Network rates could not be identified. View the saved review instead.')
+      if (!projectId && (String(review.entity_id || '').includes(':') || review.lot_project_id)) {
+        return notFound('The exact project for these Network rates could not be identified. View the saved review instead.')
+      }
       if (projectId) {
         const [projectRows] = await connection.query(
           'SELECT 1 FROM seller_group_lot_project_rates WHERE seller_group_id=? AND lot_project_id=? LIMIT 1',

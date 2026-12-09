@@ -47,7 +47,7 @@ test('Before & After defaults to changed fields with explicit missing evidence',
  const templates=source('CLIENT/SYSTEM/src/utils/reviewFormTemplates.js')
  assert.match(form,/useState\('changes'\)/)
  assert.match(form,/Full Form Comparison/)
- assert.match(form,/Not Recorded/)
+ assert.match(form,/SNAPSHOT_NOT_CAPTURED/)
  assert.match(form,/import \{ REVIEW_FORM_TEMPLATES \}/)
  assert.doesNotMatch(live,/REVIEW_FORM_TEMPLATES|role="dialog"/)
  assert.match(live,/if\(!error&&record&&typeof record==='object'&&!Array.isArray\(record\)\)return null/)

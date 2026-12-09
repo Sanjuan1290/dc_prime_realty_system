@@ -4,19 +4,19 @@
 // keys or JSON ever reach the screen.
 import {
   formatSnapshotValue,
-  humanizeKey,
   isEmptyValue,
   isPlainObject,
   matchSnapshotRecords,
   parseSnapshotValue,
   RECORD_STATE_STYLES,
   sameValue,
+  snapshotFieldLabel,
 } from '../../utils/reviewSnapshotFormat'
 
 const defaultIsHidden = (key) => /(_normalized|Normalized)$/.test(String(key))
 
 const makeContext = ({ lookups, labels, isHiddenField, fieldOrder }) => {
-  const labelFor = (key) => labels?.[key] || humanizeKey(key)
+  const labelFor = (key) => snapshotFieldLabel(key, labels)
   const isHidden = isHiddenField || defaultIsHidden
   const order = Array.isArray(fieldOrder) ? fieldOrder : []
   const orderOf = (key) => { const index = order.indexOf(key); return index === -1 ? order.length : index }
@@ -66,7 +66,7 @@ const pathLabel = (ctx, path) => {
 const ValueCell = ({ ctx, field, value, snapshot, tone }) => {
   const empty = isEmptyValue(value)
   const tones = { before: 'text-red-800 line-through decoration-red-300', after: 'text-emerald-900', plain: 'text-slate-800' }
-  return <span className={`break-words text-sm font-bold ${empty ? 'font-semibold italic text-slate-400 no-underline' : tones[tone] || tones.plain}`}>{value === undefined ? 'Not Recorded' : ctx.format(field, value, snapshot)}</span>
+  return <span className={`break-words text-sm font-bold ${empty ? 'font-semibold italic text-slate-400 no-underline' : tones[tone] || tones.plain}`}>{ctx.format(field, value, snapshot)}</span>
 }
 
 const FieldTable = ({ ctx, rows, showUnchanged, strictSavedComparison = false }) => {

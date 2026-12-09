@@ -1,3 +1,4 @@
+import { beginHeadReviewTransaction, commitHeadReviewTransaction } from '../../services/headReviewEdit.service.js';
 import { isOwnerAdministrator } from '../../config/permissions.js';
 import bcrypt from 'bcrypt';
 import { randomUUID } from 'node:crypto';
@@ -1024,6 +1025,7 @@ export const createGroup = async (req, res) => {
         beforeSnapshot: { groupId, groupType, rates: [] },
         afterSnapshot: { groupId, groupType, rates: normalizeRateReviewPayload(normalizedRates) },
         headPreApprovedByUserId: ratesGovernance.headPreApprovedByUserId,
+        approvalPriority: ratesGovernance.approvalPriority,
       });
     }
 
@@ -1235,7 +1237,7 @@ export const editGroup = async (req, res) => {
     const groupId = Number(req.params.id);
     if (!groupId) return res.status(400).json({ message: 'Invalid Network id.' });
 
-    await connection.beginTransaction();
+    if (!(await beginHeadReviewTransaction(connection, req, res))) return;
     const [existingRows] = await connection.query(
       `SELECT * FROM seller_groups WHERE seller_group_id = ? LIMIT 1 FOR UPDATE`,
       [groupId]
@@ -1336,7 +1338,7 @@ export const editGroup = async (req, res) => {
       if (networkAuditCase && ratesChanged) {
         throw Object.assign(new Error('This Audit Case is limited to the Network record. Project-rate corrections require the rate Audit Case.'), { statusCode: 409, code: 'AUDIT_CORRECTION_SCOPE_MISMATCH' });
       }
-    } else {
+    } else if (!req.headEdit) {
       returnedReview = await getReturnedOperationalReviewForActor(connection, {
         actor: req.authUser,
         actionKey: 'network.edit',
@@ -1377,13 +1379,15 @@ export const editGroup = async (req, res) => {
 
     let ratesGovernance = null;
     if (ratesChanged) {
-      const returnedRateEntityId = String(rateAuditCase?.entity_id || rateReturnedReview?.entity_id || groupId);
+      const headRateEdit = req.headEdit?.entityType === 'seller_group_project_rates' ? req.headEdit : null;
+      const returnedRateEntityId = String(rateAuditCase?.entity_id || rateReturnedReview?.entity_id || headRateEdit?.entityId || groupId);
       const returnedRateProjectId = Number(returnedRateEntityId.split(':')[1] || 0);
-      if ((rateAuditCase || rateReturnedReview) && returnedRateProjectId) {
+      if ((rateAuditCase || rateReturnedReview || headRateEdit) && returnedRateProjectId) {
         if(rateAuditCase&&!normalizedRates.some(rate=>Number(rate.lot_project_id)===returnedRateProjectId))throw Object.assign(new Error('Keep the reviewed project selected while correcting its rates.'),{statusCode:409,code:'AUDIT_CORRECTION_SCOPE_MISMATCH'});
         const beforeOther = normalizeRateReviewPayload(existingRateRows).filter((rate) => rate.projectId !== returnedRateProjectId);
         const afterOther = normalizeRateReviewPayload(normalizedRates).filter((rate) => rate.projectId !== returnedRateProjectId);
         if (JSON.stringify(beforeOther) !== JSON.stringify(afterOther)) {
+          if (headRateEdit) throw Object.assign(new Error('The selected review covers one project. Save changes to the other project rates separately.'), { statusCode: 409, code: 'HEAD_REVIEW_TARGET_MISMATCH' });
           throw Object.assign(new Error(rateAuditCase?'This Audit Case applies to one project rate only. Correct that project without changing rates for other projects.':'This returned Review applies to one project rate only. Correct that project without changing rates for other projects.'), { statusCode: 409, code: rateAuditCase?'AUDIT_CORRECTION_SCOPE_MISMATCH':'RETURNED_REVIEW_SCOPE_MISMATCH' });
         }
       }
@@ -1465,8 +1469,10 @@ export const editGroup = async (req, res) => {
         beforeSnapshot: beforeNetwork,
         afterSnapshot: afterNetwork,
       });
-    } else if (!rateAuditCase) {
+    } else if (!rateAuditCase && (req.headEdit?.entityType !== 'seller_group_project_rates'
+        || JSON.stringify(beforeNetwork) !== JSON.stringify(afterNetwork))) {
       networkReview = await createOperationalReview(connection, {
+        headEdit: req.headEdit,
         actor: req.authUser,
         actionKey: 'network.edit',
         department: 'marketing',
@@ -1481,7 +1487,8 @@ export const editGroup = async (req, res) => {
 
     let rateReview = null;
     if (ratesChanged) {
-      const returnedRateProjectId = Number(String(rateAuditCase?.entity_id || rateReturnedReview?.entity_id || '').split(':')[1] || 0);
+      const linkedRateProjectId = req.headEdit?.entityType === 'seller_group_project_rates' ? req.headEdit.projectId : null;
+      const returnedRateProjectId = linkedRateProjectId || Number(String(rateAuditCase?.entity_id || rateReturnedReview?.entity_id || '').split(':')[1] || 0);
       const returnedRateProject = returnedRateProjectId
         ? projects.find((project) => Number(project.lot_project_id) === returnedRateProjectId) || {}
         : null;
@@ -1519,21 +1526,23 @@ export const editGroup = async (req, res) => {
         });
       } else {
         rateReview = await createOperationalReview(connection, {
+          headEdit: req.headEdit,
           actor: req.authUser,
           actionKey: 'network.rates.update',
           department: 'marketing',
-          projectId: null,
+          projectId: linkedRateProjectId || null,
           entityType: 'seller_group_project_rates',
-          entityId: groupId,
+          entityId: linkedRateProjectId ? `${groupId}:${linkedRateProjectId}` : groupId,
           entityLabel: `${name} project rates`,
           beforeSnapshot: beforeRates,
           afterSnapshot: afterRates,
           headPreApprovedByUserId: ratesGovernance?.headPreApprovedByUserId || null,
+          approvalPriority: ratesGovernance?.approvalPriority,
         });
       }
     }
 
-    await connection.commit();
+    await commitHeadReviewTransaction(connection, req);
     return res.json({
       message: `${groupTypeLabel(groupType)} updated successfully.`,
       warnings: brokerWarnings,
@@ -1554,7 +1563,7 @@ export const toggleGroupStatus = async (req, res) => {
     const groupId = Number(req.params.id);
     if (!groupId) return res.status(400).json({ message: 'Invalid Network id.' });
 
-    await connection.beginTransaction();
+    if (!(await beginHeadReviewTransaction(connection, req, res))) return;
     const [rows] = await connection.query(
       `SELECT seller_group_id, seller_group_name, seller_group_status, seller_group_type, seller_group_external_account_user_id
        FROM seller_groups WHERE seller_group_id = ? LIMIT 1 FOR UPDATE`,
@@ -1631,6 +1640,7 @@ export const toggleGroupStatus = async (req, res) => {
       });
     } else {
       workflow = await createOperationalReview(connection, {
+        headEdit: req.headEdit,
         actor: req.authUser,
         actionKey: 'network.status',
         department: 'marketing',
@@ -1643,7 +1653,7 @@ export const toggleGroupStatus = async (req, res) => {
       });
     }
 
-    await connection.commit();
+    await commitHeadReviewTransaction(connection, req);
     return res.json({ message: `${groupTypeLabel(group.seller_group_type)} is now ${nextStatus}.`, status: nextStatus, review: workflow });
   } catch (error) {
     try { await connection.rollback(); } catch {}
@@ -2335,7 +2345,7 @@ export const updateGroupProjectPool = async (req, res) => {
       return res.status(403).json({ message: 'You do not have access to this project.' });
     }
     await requireCommissionConfigurationSchema(connection);
-    await connection.beginTransaction();
+    if (!(await beginHeadReviewTransaction(connection, req, res))) return;
     const group = await getGroupAndProject(connection, groupId, projectId);
     if (!group) throw createValidationError('Network or project not found.');
     const groupType = normalizeSellerGroupType(group.seller_group_type);
@@ -2471,6 +2481,7 @@ export const updateGroupProjectPool = async (req, res) => {
             message: 'Network project rate corrected and resubmitted for Marketing Head review.',
           })
         : await createOperationalReview(connection, {
+            headEdit: req.headEdit,
             actor: req.authUser,
             actionKey: 'network.rates.update',
             department: 'marketing',
@@ -2481,9 +2492,10 @@ export const updateGroupProjectPool = async (req, res) => {
             beforeSnapshot,
             afterSnapshot,
             headPreApprovedByUserId: governance?.headPreApprovedByUserId || null,
+            approvalPriority: governance?.approvalPriority,
           });
 
-    await connection.commit();
+    await commitHeadReviewTransaction(connection, req);
     return res.json({
       message: `${groupType === 'external' ? 'External Network Pool Rate' : 'In-House Network commission allocation'} updated successfully.`,
       data: rates,
