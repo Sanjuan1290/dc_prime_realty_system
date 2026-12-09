@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { ReviewDialog } from './ReviewDetailsDialogs'
 import StatusAlert from './StatusAlert'
@@ -34,15 +34,32 @@ export function AuditSeveritySelect({ value, onChange }) {
 }
 
 export function ReviewQueueFilters({ filters, onChange, onReset, counts, actionOptions = [], statuses }) {
+  const [showDateFilters, setShowDateFilters] = useState(false)
+  const dateFilterId = useId()
+  const hasDateFilter = Boolean(filters.dateFrom || filters.dateTo)
   const field = (key, label, type = 'text') => <label key={key} className="grid gap-1 text-xs font-semibold text-slate-700">
     {label}<input className={fieldClass} type={type} maxLength={200} value={filters[key] || ''} onChange={event => onChange(key, event.target.value)}/>
   </label>
   return <div className="space-y-3 border-b px-4 py-3">
-    <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter by priority">
-      <button type="button" aria-pressed={!filters.priority} className={buttonClass + (!filters.priority ? ' border-blue-700 bg-blue-50' : '')} onClick={() => onChange('priority', '')}>All priorities</button>
-      {priorities.map(priority => <button type="button" key={priority} aria-pressed={filters.priority === priority} className={buttonClass + (filters.priority === priority ? ' border-blue-700 bg-blue-50' : '')} onClick={() => onChange('priority', priority)}>
-        <PriorityBadge priority={priority}/> <span>{counts?.[priority] ?? '—'}</span>
-      </button>)}
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter by priority">
+        <button type="button" aria-pressed={!filters.priority} className={buttonClass + (!filters.priority ? ' border-blue-700 bg-blue-50' : '')} onClick={() => onChange('priority', '')}>All priorities</button>
+        {priorities.map(priority => <button type="button" key={priority} aria-pressed={filters.priority === priority} className={buttonClass + (filters.priority === priority ? ' border-blue-700 bg-blue-50' : '')} onClick={() => onChange('priority', priority)}>
+          <PriorityBadge priority={priority}/> <span>{counts?.[priority] ?? '—'}</span>
+        </button>)}
+      </div>
+      <button type="button" aria-expanded={showDateFilters} aria-controls={dateFilterId}
+        className={buttonClass + (hasDateFilter ? ' border-blue-700 bg-blue-50' : '')}
+        onClick={() => setShowDateFilters(open => !open)}>
+        Filter by date
+      </button>
+      {hasDateFilter && !showDateFilters && <span className="text-xs font-semibold text-blue-800">Date filter active</span>}
+    </div>
+    <div id={dateFilterId} hidden={!showDateFilters}>
+      <div className="grid gap-3 sm:grid-cols-2 lg:max-w-lg">
+        {field('dateFrom', 'Submitted from (PHT)', 'date')}
+        {field('dateTo', 'Submitted through (PHT)', 'date')}
+      </div>
     </div>
     <details>
       <summary className="w-fit cursor-pointer text-sm font-semibold text-slate-700">More filters</summary>
@@ -71,8 +88,6 @@ export function ReviewQueueFilters({ filters, onChange, onReset, counts, actionO
         {field('project', 'Project name or ID')}
         {field('submittedBy', 'Submitter name or ID')}
         {field('reviewer', 'Reviewer name or ID')}
-        {field('dateFrom', 'Submitted from (PHT)', 'date')}
-        {field('dateTo', 'Submitted through (PHT)', 'date')}
       </div>
       {Object.values(filters).some(Boolean) && <button type="button" onClick={onReset} className={buttonClass + ' mt-3'}>Clear filters</button>}
     </details>

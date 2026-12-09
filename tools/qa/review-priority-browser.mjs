@@ -97,7 +97,28 @@ try {
     assert.ok(requests.some(request=>request.role===role && request.path==='/workflow/reviews' && request.query.priority==='high' && request.query.page==='1'));
 
     if(role==='operations_head') {
+      const from = page.getByLabel('Submitted from (PHT)',{exact:true});
+      const through = page.getByLabel('Submitted through (PHT)',{exact:true});
+      const dateButton = page.getByRole('button',{name:'Filter by date',exact:true});
+      assert.equal(await dateButton.getAttribute('aria-expanded'),'false');
+      assert.equal(await from.isVisible(),false);
       await page.getByText('More filters',{exact:true}).click();
+      assert.equal(await through.isVisible(),false);
+      await dateButton.click();
+      assert.equal(await dateButton.getAttribute('aria-expanded'),'true');
+      assert.equal(await from.isVisible(),true);
+      assert.equal(await through.isVisible(),true);
+      await from.fill('2026-12-01');
+      await Promise.all([
+        page.waitForResponse(response=>response.url().includes('dateFrom=2026-12-01') && response.url().includes('dateTo=2026-12-09')),
+        through.fill('2026-12-09'),
+      ]);
+      await dateButton.click();
+      assert.equal(await from.isVisible(),false);
+      assert.equal(await through.isVisible(),false);
+      await page.getByText('Date filter active',{exact:true}).waitFor();
+      await dateButton.click();
+      assert.equal(await from.inputValue(),'2026-12-01');
       await page.getByLabel('Action',{exact:true}).selectOption(actions[0].key);
       await Promise.all([
         page.waitForResponse(response=>response.url().includes('actionKey=listing.documents.update') && response.url().includes('project=Bailen')),
@@ -119,6 +140,13 @@ try {
       await page.getByRole('dialog',{name:'Review History'}).getByText('NORMAL → HIGH').waitFor();
     } else if(role==='operations_staff') {
       await page.getByRole('button',{name:'My APR Requests',exact:true}).click();
+      const from = page.getByLabel('Submitted from (PHT)',{exact:true});
+      assert.equal(await from.isVisible(),false);
+      await page.getByRole('button',{name:'Filter by date',exact:true}).click();
+      await Promise.all([
+        page.waitForResponse(response=>response.url().includes('/workflow/protected-changes?') && response.url().includes('dateFrom=2026-12-01')),
+        from.fill('2026-12-01'),
+      ]);
       await page.getByRole('row').filter({hasText:approval.request_number}).getByRole('button',{name:'Priority history'}).click();
       await page.getByRole('dialog',{name:'Priority history'}).getByText('NORMAL → HIGH').waitFor();
       assert.equal(await page.getByRole('button',{name:'Change priority',exact:true}).count(),0);
