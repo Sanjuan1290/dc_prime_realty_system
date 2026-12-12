@@ -19,13 +19,17 @@ import {
   releaseEmployeePayroll,
   recalculateDraftPayroll,
 } from '../../controllers/System/Employees/EmployeePayroll.controller.js';
-import { authenticateUser, requirePermission } from '../../middleware/auth.middleware.js';
+import { authenticateUser, requireAnyPermission, requirePermission } from '../../middleware/auth.middleware.js';
 import { PERMISSIONS } from '../../config/permissions.js';
 
 import {exportSalaryFinance, getPayrollReport} from '../../controllers/System/hrReports.controller.js';
 import {requestPayrollUndo,confirmPayrollUndo} from '../../services/payrollUndo.service.js';
 import {db} from '../../db/connect.js';
-import { addPayrollRuleVersion, approvePayrollRuleVersion, approvePayrollTaxAssessment, listPayrollRuleVersions, voidPayrollAdjustment, writePayrollAdjustment } from '../../services/payrollStatutory.service.js';
+import { addPayrollRuleVersion, approvePayrollRuleVersion, approvePayrollTaxAssessment, listPayrollRuleVersions, reviewPayrollRuleVersion, voidPayrollAdjustment, writePayrollAdjustment } from '../../services/payrollStatutory.service.js';
+import { approvePayrollPolicy, assignPayrollPolicies, listPayrollPolicies, listPayrollPolicyAssignments, reviewPayrollPolicy, submitPayrollPolicy } from '../../services/payrollPolicySettings.service.js';
+import { writeAuditLog } from '../../controllers/System/auditLogs.controller.js';
+import { getPayrollSettings, updatePayrollSettings } from '../../services/payrollSettings.service.js';
+import { ruleError } from '../../services/payrollRuleWorkflow.service.js';
 const router = express.Router();
 router.use(authenticateUser);
 const payrollRuleRoute = (action, write = false) => async (req, res, next) => {
@@ -50,9 +54,32 @@ const payrollRuleRoute = (action, write = false) => async (req, res, next) => {
     connection?.release();
   }
 };
-router.get('/rule-versions', requirePermission(PERMISSIONS.PAYROLL_SETTINGS_MANAGE), payrollRuleRoute(listPayrollRuleVersions));
-router.post('/rule-versions', requirePermission(PERMISSIONS.PAYROLL_SETTINGS_MANAGE), payrollRuleRoute(addPayrollRuleVersion, true));
-router.post('/rule-versions/:ruleId/approve', requirePermission(PERMISSIONS.PAYROLL_SETTINGS_MANAGE), payrollRuleRoute(approvePayrollRuleVersion, true));
+const viewPayrollRules = requireAnyPermission(PERMISSIONS.PAYROLL_SETTINGS_MANAGE, PERMISSIONS.PAYROLL_RULE_CREATE,
+  PERMISSIONS.PAYROLL_RULE_REVIEW, PERMISSIONS.PAYROLL_RULE_APPROVE, PERMISSIONS.PAYROLL_POLICY_ASSIGN);
+router.get('/rule-versions', viewPayrollRules, payrollRuleRoute(listPayrollRuleVersions));
+router.post('/rule-versions', requirePermission(PERMISSIONS.PAYROLL_RULE_CREATE), payrollRuleRoute(addPayrollRuleVersion, true));
+router.post('/rule-versions/:ruleId/review', requirePermission(PERMISSIONS.PAYROLL_RULE_REVIEW), payrollRuleRoute(reviewPayrollRuleVersion, true));
+router.post('/rule-versions/:ruleId/approve', requirePermission(PERMISSIONS.PAYROLL_RULE_APPROVE), payrollRuleRoute(approvePayrollRuleVersion, true));
+router.get('/policy-versions', viewPayrollRules, payrollRuleRoute(listPayrollPolicies));
+router.post('/policy-versions', requirePermission(PERMISSIONS.PAYROLL_RULE_CREATE), payrollRuleRoute(submitPayrollPolicy, true));
+router.post('/policy-versions/:ruleId/review', requirePermission(PERMISSIONS.PAYROLL_RULE_REVIEW), payrollRuleRoute(reviewPayrollPolicy, true));
+router.post('/policy-versions/:ruleId/approve', requirePermission(PERMISSIONS.PAYROLL_RULE_APPROVE), payrollRuleRoute(approvePayrollPolicy, true));
+router.get('/policy-assignments', requirePermission(PERMISSIONS.PAYROLL_POLICY_ASSIGN), payrollRuleRoute(listPayrollPolicyAssignments));
+router.post('/policy-assignments', requirePermission(PERMISSIONS.PAYROLL_POLICY_ASSIGN), payrollRuleRoute(assignPayrollPolicies, true));
+router.put('/attendance-bonus-policy', requirePermission(PERMISSIONS.PAYROLL_SETTINGS_MANAGE), payrollRuleRoute(async (connection, req) => {
+  const rule = req.body?.attendance_bonus_rule;
+  if (!['disabled', 'perfect_attendance_per_period'].includes(rule)) throw ruleError('Select an attendance bonus eligibility policy.');
+  const before = await getPayrollSettings(connection, { forUpdate: true });
+  const { after } = await updatePayrollSettings(connection, {
+    updatedByUserId: req.authUser.id, body: { ...before, attendance_bonus_rule: rule },
+  });
+  await writeAuditLog(connection, req, {
+    action: 'update', module: 'Attendance', entityType: 'payroll_settings', entityId: '1',
+    title: 'Attendance bonus eligibility updated',
+    metadata: { before: before.attendance_bonus_rule, after: after.attendance_bonus_rule },
+  });
+  return after;
+}, true));
 router.post('/drafts/:employeePayrollId/adjustments', requirePermission(PERMISSIONS.PAYROLL_RECALCULATE_DRAFT), payrollRuleRoute(writePayrollAdjustment, true));
 router.delete('/drafts/:employeePayrollId/adjustments/:adjustmentId', requirePermission(PERMISSIONS.PAYROLL_RECALCULATE_DRAFT), payrollRuleRoute(voidPayrollAdjustment, true));
 router.post('/drafts/:employeePayrollId/tax-assessments', requirePermission(PERMISSIONS.PAYROLL_SETTINGS_MANAGE),

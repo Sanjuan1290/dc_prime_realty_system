@@ -150,7 +150,7 @@ const warningList = ({ period, expectedAttendanceEnd, attendanceThrough, attenda
     warnings.push('Double-pay attendance is present. Its hours are preserved in the attendance breakdown, but no payroll money rule is applied because the master plan does not define a double-pay multiplier.');
   }
   if (Number(compensation.attendance_bonus || 0) > 0 && payrollSettings.attendance_bonus_rule === 'not_configured') {
-    warnings.push('Attendance Bonus is entered for this employee but not included yet. Your company has not approved a payment rule. Open Payroll Settings → Attendance Bonus, then recalculate this draft.');
+    warnings.push('Attendance Bonus eligibility needs a company policy. Open Attendance → Attendance Bonus Eligibility, then recalculate this draft.');
   }
   return warnings;
 };

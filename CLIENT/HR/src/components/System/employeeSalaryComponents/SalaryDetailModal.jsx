@@ -2,6 +2,7 @@ import UndoPayrollModal from './UndoPayrollModal'
 import useCurrentUser from '../../../utils/useCurrentUser'
 import {hasPermission,PERMISSIONS} from '../../../config/permissions'
 import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { HR_FEATURE_FLAGS } from '../../../config/featureFlags'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FiActivity, FiAlertTriangle, FiCheckCircle, FiClock, FiFileText, FiLock, FiRefreshCw, FiX } from 'react-icons/fi'
@@ -133,8 +134,10 @@ const SalaryDetailModal = ({ payrollId, canManagePayrollSettings = false, initia
                   <p className="text-sm font-bold text-amber-950">Review these payroll items</p>
                   <p className="mt-1 text-xs text-amber-900">Check the items below. Update the settings and recalculate Draft payroll before finalizing.</p>
                 </div>
-                {payroll.calculation_warnings.some((warning) => /attendance bonus|payroll settings|premium/i.test(warning)) && canManagePayrollSettings ?
-                  <button type="button" onClick={() => setPayrollSettingsSection(payroll.calculation_warnings.some((warning) => /attendance bonus/i.test(warning)) ? 'attendance-bonus' : 'general')} className="rounded-lg border border-amber-400 bg-white px-3 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100">{payroll.calculation_warnings.some((warning) => /attendance bonus/i.test(warning)) ? 'Set Attendance Bonus Rule' : 'Open Payroll Settings'}</button> : null}
+                {payroll.calculation_warnings.some((warning) => /attendance bonus/i.test(warning)) && canManagePayrollSettings &&
+                  <Link to="/attendance-records#attendance-bonus-policy" className="rounded-lg border border-amber-400 bg-white px-3 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100">Attendance Bonus Eligibility</Link>}
+                {payroll.calculation_warnings.some((warning) => /payroll settings|premium/i.test(warning) && !/attendance bonus/i.test(warning)) && canManagePayrollSettings &&
+                  <button type="button" onClick={() => setPayrollSettingsSection('current')} className="rounded-lg border border-amber-400 bg-white px-3 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100">Open Payroll Settings</button>}
               </div>
               <ul className="mt-3 list-disc space-y-1 pl-5 text-sm leading-6 text-amber-950">{payroll.calculation_warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
               {payroll.calculation_warnings.some((warning) => /attendance bonus/i.test(warning)) && !canManagePayrollSettings ? <p className="mt-2 text-xs font-semibold text-amber-900">Ask an account with Manage Payroll Settings access to approve the bonus policy.</p> : null}

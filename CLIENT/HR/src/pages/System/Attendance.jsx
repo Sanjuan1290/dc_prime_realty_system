@@ -25,6 +25,7 @@ import BulkTimeOutModal from '../../components/System/employeeComponents/BulkTim
 import AttendanceEventModal from '../../components/System/employeeComponents/AttendanceEventModal'
 import AttendanceExportModal from '../../components/System/employeeComponents/AttendanceExportModal'
 import AttendanceSettingsModal from '../../components/System/employeeComponents/AttendanceSettingsModal'
+import AttendanceBonusPolicy from '../../components/System/employeeComponents/AttendanceBonusPolicy'
 import BarcodeScanner from '../../components/System/employeeComponents/BarcodeScanner'
 import useCurrentUser from '../../utils/useCurrentUser'
 import { useFetch, useFetchDelete, useFetchPost, useFetchPut } from '../../utils/useFetch'
@@ -437,6 +438,7 @@ const Attendance = () => {
             <p className="text-xs font-black uppercase tracking-wide text-blue-700">Day Management</p>
             <p className="mt-1 text-sm font-semibold leading-6 text-slate-600">Use the attendance calendar below to update Regular, Double Pay, Holiday, or Company Event dates—even if the admin forgot to classify the date earlier.</p>
           </div>
+          {hasPermission(currentUserData?.user, PERMISSIONS.PAYROLL_SETTINGS_MANAGE) && <AttendanceBonusPolicy />}
         </section>
       </section>
 

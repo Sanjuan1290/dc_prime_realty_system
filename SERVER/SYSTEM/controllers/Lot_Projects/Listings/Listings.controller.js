@@ -65,7 +65,6 @@ import {
   applyPaymentToSchedules,
   reversePaymentAllocations,
   getPaymentById,
-  dateOrNull,
   parseMoneyValue,
   cleanBuyerType,
   cleanSecondBuyerRole,
@@ -113,6 +112,7 @@ import {
   cancellationPermissionForAction,
   cancellationReviewActionKey,
   sendCancellationVerificationCodeEmail,
+  validateRefundPaymentDate,
 } from '../../../services/cancellationVerification.service.js';
 import { authorizeGovernedAction, headApprovalPendingResponse } from '../../../services/governedAction.service.js';
 import {
@@ -591,8 +591,8 @@ export const calculateCancellationSettlement = ({ cashCollected = 0, body = {} }
     refundAmount,
     discontinuedAmount,
     legacyCancellationType,
-    refundDate: dateOrNull(body.refundDate ?? body.refund_date),
-    refundReference: toNullable(body.refundReference ?? body.refund_reference),
+    refundDate: refundAmount > 0 ? validateRefundPaymentDate(body.refundDate ?? body.refund_date) : null,
+    refundReference: refundAmount > 0 ? toNullable(body.refundReference ?? body.refund_reference) : null,
     settlementNotes: toNullable(
       body.cancellationSettlementNotes ?? body.cancellation_settlement_notes ?? body.settlementNotes
     ),
@@ -1302,6 +1302,9 @@ export const requestLotProjectCancellationActionCode = async (req, res) => {
     if (!listing) throw Object.assign(new Error('Listing not found.'), { statusCode: 404 });
     const account = await getCurrentLotProjectAccount(connection, listing.lot_project_listing_id, { forUpdate: true });
     const payload = buildCancellationVerificationPayload({ actor, project, listing, account, body: req.body });
+    if (action === CANCELLATION_ACTIONS.SETTLE && ['partial_refund', 'full_refund'].includes(payload.refundType)) {
+      validateRefundPaymentDate(payload.refundDate);
+    }
 
     // Head approval comes first so a code is never emailed for a change the Head has not approved.
     const governedActionKey = cancellationReviewActionKey(action);

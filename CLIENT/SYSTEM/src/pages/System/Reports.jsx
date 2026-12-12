@@ -667,7 +667,7 @@ const Reports = () => {
               <div className="rounded-xl bg-slate-50 p-4"><p className="text-sm text-slate-500">Money Out</p><p className="mt-1 text-xl font-black text-rose-700">{money(financeQuery.data.data.money_out)}</p></div>
               <div className="rounded-xl bg-blue-50 p-4"><p className="text-sm text-blue-800">Available Cash</p><p className="mt-1 text-xl font-black text-blue-950">{financeQuery.data.data.balance_verified ? money(financeQuery.data.data.available_balance) : 'Needs Review'}</p></div>
             </div>
-            <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm text-slate-600"><span>Property Collections: <strong>{money(financeQuery.data.data.sources?.property_collections)}</strong></span><span>Commission & Network Paid: <strong>{money(Number(financeQuery.data.data.sources?.commissions_paid||0)+Number(financeQuery.data.data.sources?.network_payouts||0))}</strong></span></div>
+            <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm text-slate-600"><span>Property Collections: <strong>{money(financeQuery.data.data.sources?.property_collections)}</strong></span><span>Commission & Network Paid: <strong>{money(Number(financeQuery.data.data.sources?.commissions_paid||0)+Number(financeQuery.data.data.sources?.network_payouts||0))}</strong></span><span>Property Refunds Paid <strong>{money(financeQuery.data.data.sources?.refunds_paid)}</strong></span></div>
             <p className="mt-3 text-sm text-slate-600">Balance begins at ₱0.00 and includes recorded property payments and other income, less paid expenses. Cash Collected below is a separate sales measure.</p>
             {(financeQuery.data.data.warnings||[]).map(w=><p key={w} className="mt-2 text-sm font-semibold text-amber-800">⚠ {w}</p>)}
           </>}
@@ -714,7 +714,7 @@ const Reports = () => {
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <MetricCard label="Pending Cancellations" value={isLoading ? '...' : `${number(summary.pendingCancellationCount)} · ${money(summary.pendingCancellationValue)}`} formula="Current pending-cancellation units and TCP" helper="Operational cases still awaiting a final cancellation decision." icon={FiAlertTriangle} tone="amber" />
         <MetricCard label="Finalized Cancellations" value={isLoading ? '...' : `${number(summary.cancelledCount)} · ${money(summary.cancelledValue)}`} formula="Cancellation events and value in the selected range" helper="Historical cancellation activity, separate from current inventory status." icon={FiTrendingDown} tone="slate" />
-        <MetricCard label="Refunded Amount" value={isLoading ? '...' : money(summary.totalRefundedAmount)} formula="Sum of refunded cancellation settlements" helper="Cash returned to cancelled buyers across the included projects in the selected range." icon={FiTrendingDown} tone="blue" />
+        <MetricCard label="Refunded Amount" value={isLoading ? '...' : money(summary.totalRefundedAmount)} formula="Sum of refunds on cancellations finalized in the selected range" helper="The Company Cash Summary records refunds by payment date." icon={FiTrendingDown} tone="blue" />
         <MetricCard label="Discontinued Amount" value={isLoading ? '...' : money(summary.totalDiscontinuedAmount)} formula="Cancellation cash collected − refunded amount" helper="Cancelled-buyer cash retained by the company across the included projects in the selected range." icon={FiActivity} tone="amber" />
       </section>
 

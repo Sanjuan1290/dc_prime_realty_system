@@ -53,6 +53,21 @@ export const cancellationActionRequiresVerification = (action) => [
   CANCELLATION_ACTIONS.RELEASE_UNIT,
 ].includes(clean(action).toLowerCase());
 
+export const validateRefundPaymentDate = (value) => {
+  const date = clean(value);
+  const parsed = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T00:00:00Z`) : null;
+  if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) {
+    throw Object.assign(new Error('Enter the actual refund payment date.'), { statusCode: 400 });
+  }
+  const today = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date());
+  if (date > today) {
+    throw Object.assign(new Error('The refund payment date cannot be in the future.'), { statusCode: 400 });
+  }
+  return date;
+};
+
 const normalizedMoney = (value) => {
   const number = Number(value || 0);
   return Number.isFinite(number) ? Math.round((number + Number.EPSILON) * 100) / 100 : 0;

@@ -35,6 +35,41 @@ test('future activity after To excluded',()=>{
 });
 test('invalid date range rejects',()=>assert.throws(()=>computeCashSummary({openingBalance:0,startDate:'2026-10-01',from:'2026-10-26',to:'2026-10-10',activities:activity})));
 test('source SQL uses only released salary and net cash paid',()=>{assert.match(FINANCE_ACTIVITY_SQL,/payroll_status='released'/);assert.match(FINANCE_ACTIVITY_SQL,/net_fund_release/);assert.doesNotMatch(FINANCE_ACTIVITY_SQL,/gross_pay/)});
+
+test('a dated cancellation refund counts under Money Out with or without a reference', async () => {
+  const movements = [
+    { reference: 'property:1', txn_date: '2026-12-09', kind: 'income', amount: 50000, source: 'property' },
+    { reference: 'property:2', txn_date: '2026-12-09', kind: 'income', amount: 309738, source: 'property' },
+    { reference: 'refund:3', txn_date: '2026-12-10', kind: 'expense', amount: 150000, source: 'refund' },
+  ];
+  let undatedRefunds = 0;
+  const db = { query: async (sql) => {
+    if (sql === FINANCE_ACTIVITY_SQL) {
+      assert.match(sql, /SELECT CONCAT\('refund:',h\.lot_project_reservation_history_id\), DATE_FORMAT\(h\.refund_date,'%Y-%m-%d'\), 'expense'/);
+      assert.match(sql, /FROM lot_project_reservation_history h\s+WHERE h\.reservation_status='cancelled' AND h\.refund_amount > 0 AND h\.refund_date IS NOT NULL/);
+      assert.doesNotMatch(sql, /refund_reference IS NOT NULL/);
+      return [movements];
+    }
+    assert.match(sql, /h\.refund_date IS NULL\s+AND COALESCE\(h\.cancelled_at,h\.created_at\) < DATE_ADD\(\?,INTERVAL 1 DAY\)/);
+    assert.doesNotMatch(sql, /refund_reference IS NULL/);
+    return [[{ refunds_to_review: undatedRefunds }]];
+  } };
+  const beforeRefund = await loadFinanceSummary(db, { from: '2026-12-01', to: '2026-12-09' });
+  assert.equal(beforeRefund.money_out, 0);
+  assert.equal(beforeRefund.available_balance, 359738);
+  const report = await loadFinanceSummary(db, { from: '2026-12-01', to: '2026-12-31' });
+  assert.equal(report.money_in, 359738);
+  assert.equal(report.money_out, 150000);
+  assert.equal(report.available_balance, 209738);
+  assert.equal(report.sources.refunds_paid, 150000);
+  assert.equal(report.balance_verified, true);
+  assert.equal(report.transactions.filter(row => row.reference === 'refund:3').length, 1);
+  undatedRefunds = 1;
+  const unresolved = await loadFinanceSummary(db, { from: '2026-12-01', to: '2026-12-31' });
+  assert.equal(unresolved.balance_verified, false);
+  assert.deepEqual(unresolved.warnings, ['Some finalized refunds have no payment date and are excluded from Money Out.']);
+});
+
 test('commission payouts only Released and net',()=>{assert.match(FINANCE_ACTIVITY_SQL,/r\.net_release_amount/);assert.match(FINANCE_ACTIVITY_SQL,/release_status='Released'/);assert.match(FINANCE_ACTIVITY_SQL,/NOT EXISTS/)});
 test('avoids representing a cheque as cash before clearing',()=>assert.match(FINANCE_ACTIVITY_SQL,/lot_project_payment_method <> 'Check'/));
 test('never duplicates seller commissions as manual transactions by source',()=>{assert.match(FINANCE_ACTIVITY_SQL,/manual:/);assert.match(FINANCE_ACTIVITY_SQL,/commission:/);assert.match(FINANCE_ACTIVITY_SQL,/network:/)});
@@ -59,7 +94,9 @@ test('migration does not alter historical payment or payroll tables',()=>{
 test('new finance endpoints permission gated; report card not rendered to unauthorized user',()=>{
  const route=fs.readFileSync(new URL('../routers/System/companyFinances.routers.js',import.meta.url),'utf8');
  const reports=fs.readFileSync(new URL('../../../CLIENT/SYSTEM/src/pages/System/Reports.jsx',import.meta.url),'utf8');
- assert.match(route,/authenticateUser/);assert.match(route,/COMPANY_FINANCES_RECORD/);assert.match(route,/COMPANY_FINANCES_CATEGORIES/);
+ assert.match(route,/authenticateUser/);assert.match(route,/COMPANY_FINANCES_RECORD/);
+ assert.match(route,/router\.get\('\/categories',requirePermission\(PERMISSIONS\.COMPANY_FINANCES_VIEW\)/);
+ assert.doesNotMatch(route,/router\.(post|put)\('\/categories/);
  assert.match(reports,/canViewCompanyFinances \?/);
 });
 test('existing payroll release still follows finalized-only one-way status transition',()=>{
@@ -114,7 +151,8 @@ test('starting-balance mutation endpoints are unavailable and Role & Access show
  const catalog=fs.readFileSync(new URL('../controllers/System/accessControl.controller.js',import.meta.url),'utf8');
  assert.doesNotMatch(routes,/router\.(post|put)\('\/opening-balance'/);
  assert.match(catalog,/group: 'Company Finances'/);
- for(const key of ['COMPANY_FINANCES_VIEW','COMPANY_FINANCES_RECORD','COMPANY_FINANCES_EDIT','COMPANY_FINANCES_CATEGORIES'])assert.match(catalog,new RegExp(`PERMISSIONS\.${key}`));
+ for(const key of ['COMPANY_FINANCES_VIEW','COMPANY_FINANCES_EDIT'])assert.match(catalog,new RegExp(`PERMISSIONS\.${key}`));
+ assert.doesNotMatch(catalog,/PERMISSIONS\.COMPANY_FINANCES_(RECORD|CATEGORIES)/);
  assert.doesNotMatch(catalog,/COMPANY_FINANCES_OPENING_BALANCE/);
 });
 test('transaction timestamps preserve actual recording time and never invent historical times',()=>{
@@ -181,7 +219,7 @@ test('CSV export includes all rows, column names and spreadsheet-formula protect
   assert.equal(csv.split('\r\n').length,4);
 });
 
-test('Company Finances UI shows six requested columns, real pagination and type-specific entry modals',()=>{
+test('Company Finances shows transactions and export filters without a category management tab',()=>{
   const ui=fs.readFileSync(new URL('../../../CLIENT/SYSTEM/src/pages/System/CompanyFinances.jsx',import.meta.url),'utf8');
   const controller=fs.readFileSync(new URL('../controllers/System/companyFinances.controller.js',import.meta.url),'utf8');
   const routes=fs.readFileSync(new URL('../routers/System/companyFinances.routers.js',import.meta.url),'utf8');
@@ -194,9 +232,13 @@ test('Company Finances UI shows six requested columns, real pagination and type-
   assert.doesNotMatch(ui,/<Label>Type<\/Label>/);
   assert.doesNotMatch(ui,/Record income or expense in Finance/);
   assert.doesNotMatch(ui,/newEntry\(/);
+  assert.doesNotMatch(ui,/Income & Expense Categories|Add Category|setTab\(/);
+  assert.match(ui,/Enter new manual income and expenses in Finance/);
+  assert.match(ui,/Export category/);
   assert.match(ui,/const exportFile=async/);
   assert.match(routes,/router\.get\('\/transactions\/export',requirePermission\(PERMISSIONS\.COMPANY_FINANCES_VIEW\),finance\.exportTransactions\)/);
   assert.match(controller,/entry\.kind!==prev\.kind/);
+  assert.match(controller,/validateCategory\(connection,entry,prev\.category_id\)/);
 });
 
 test('Role & Access lists currently active Company Finance and protected listing actions',()=>{

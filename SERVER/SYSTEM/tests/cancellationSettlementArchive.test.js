@@ -30,11 +30,13 @@ test('cancellation settlement calculates refund and discontinued amounts from ve
 
   const full = calculateCancellationSettlement({
     cashCollected: 500000,
-    body: { cancellationRefundType: 'full_refund', refundAmount: 1 },
+    body: { cancellationRefundType: 'full_refund', refundAmount: 1, refundDate: '2026-07-19' },
   });
   assert.equal(full.refundAmount, 500000);
   assert.equal(full.discontinuedAmount, 0);
   assert.equal(full.legacyCancellationType, 'refunded');
+  assert.equal(full.refundDate, '2026-07-19');
+  assert.equal(full.refundReference, null);
 
   const none = calculateCancellationSettlement({
     cashCollected: 500000,
@@ -42,6 +44,19 @@ test('cancellation settlement calculates refund and discontinued amounts from ve
   });
   assert.equal(none.refundAmount, 0);
   assert.equal(none.discontinuedAmount, 500000);
+  assert.equal(none.refundDate, null);
+});
+
+test('positive refund settlements require a real, non-future payment date', () => {
+  const settle = refundDate => calculateCancellationSettlement({
+    cashCollected: 359738,
+    body: { cancellationRefundType: 'partial_refund', refundAmount: 150000, refundDate },
+  });
+  assert.equal(settle('2026-07-19').refundAmount, 150000);
+  for (const missingOrInvalid of [undefined, '', '2026-02-30', '2026-07-19T15:00:00']) {
+    assert.throws(() => settle(missingOrInvalid), /actual refund payment date/);
+  }
+  assert.throws(() => settle('2099-01-01'), /cannot be in the future/);
 });
 
 test('partial refund rejects zero, full, and overpayment values', () => {

@@ -168,7 +168,7 @@ export const updatePayrollSettings = async (connection, { body, updatedByUserId 
     next.first_half_payday,
     next.second_half_payday,
     next.new_hire_proration_rule,
-    next.attendance_bonus_rule,
+    Object.hasOwn(body, 'attendance_bonus_rule') ? next.attendance_bonus_rule : before.attendance_bonus_rule,
     JSON.stringify(next.attendance_deduction_rules ?? before.attendance_deduction_rules),
     Number(updatedByUserId || 0) || null,
     SETTINGS_ID,

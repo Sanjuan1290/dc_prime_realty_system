@@ -3,25 +3,27 @@ import { ATTENDANCE_DEDUCTION_TYPES, calculatePayrollAttendanceDeductions, calcu
 import { calculateAttendanceDeduction } from './payrollCalculation.service.js';
 import { getManilaDateTime } from '../controllers/System/Employees/attendanceLite.shared.js';
 import { installmentDeductions } from './payrollInstallment.service.js';
+import { auditPayrollSetting, payrollRuleListTimestamps, transitionPayrollRule, validRuleDate as validDate } from './payrollRuleWorkflow.service.js';
 
 export const statutoryError = (message, code = 'PAYROLL_STATUTORY_REVIEW', statusCode = 409) => Object.assign(new Error(message), { statusCode, code });
 const parse = value => typeof value === 'string' ? JSON.parse(value) : value;
-const validDate = value => {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value < '1000-01-01') return false;
-  const date = new Date(`${value}T00:00:00Z`);
-  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value);
-};
 const approvalFields = 'id,rule_type,effective_from,effective_until,official_reference,rules_json,approved_by,approved_at';
 const mapVersion = ({ rules_json, ...row }) => ({ ...row, rules: parse(rules_json) });
 export async function listPayrollRuleVersions(connection) {
-  const [rows] = await connection.query(`SELECT ${approvalFields} FROM employee_payroll_rule_versions ORDER BY rule_type,effective_from DESC LIMIT 250`);
+  const [rows] = await connection.query(`SELECT v.*, creator.display_name_snapshot AS creator_name,
+    reviewer.display_name_snapshot AS reviewer_name, approver.display_name_snapshot AS approver_name, ${payrollRuleListTimestamps}
+    FROM employee_payroll_rule_versions v
+    JOIN hr_users creator ON creator.id=v.created_by
+    LEFT JOIN hr_users reviewer ON reviewer.id=v.reviewed_by
+    LEFT JOIN hr_users approver ON approver.id=v.approved_by
+    ORDER BY v.rule_type,v.effective_from DESC`);
   return rows.map(mapVersion);
 }
 
 export async function addPayrollRuleVersion(connection, req) {
   const { type, effective_from: start, effective_until: end, official_reference: reference, rules, approve } = req.body || {};
-  if (!payrollRuleTypes.includes(type) || !validDate(start) || (end && (!validDate(end) || end < start)) || typeof approve !== 'boolean') {
-    throw statutoryError('Enter a valid rule category, effective date range and approval status.', 'INVALID_PAYROLL_RULE', 400);
+  if (!payrollRuleTypes.includes(type) || !validDate(start) || (end && (!validDate(end) || end < start)) || (approve !== undefined && approve !== false)) {
+    throw statutoryError('Enter a valid rule category and effective date range. New rules are submitted for verification.', 'INVALID_PAYROLL_RULE', 400);
   }
   if (typeof reference !== 'string' || reference.trim().length < 8 || reference.length > 500) {
     throw statutoryError('Enter the official issuance or the approved company policy reference.', 'INVALID_PAYROLL_RULE', 400);
@@ -40,33 +42,20 @@ export async function addPayrollRuleVersion(connection, req) {
     WHERE rule_type=? AND effective_from=? FOR UPDATE`, [type, start]);
   if (previous) throw statutoryError('A version already exists on this effective date. Approve that version or add a version with a later effective date.', 'PAYROLL_RULE_VERSION_EXISTS');
   const [result] = await connection.query(`INSERT INTO employee_payroll_rule_versions
-    (rule_type,effective_from,effective_until,official_reference,rules_json,created_by,approved_by,approved_at)
-    VALUES (?,?,?,?,?,?,?,IF(? IS NULL,NULL,CURRENT_TIMESTAMP))`,
-  [type, start, end || null, reference.trim(), JSON.stringify(normalized), actor, approve ? actor : null, approve ? actor : null]);
-  await recordRuleAudit(connection, req, result.insertId, 'created', { type, from: start, until: end || null, approved: approve });
+    (rule_type,effective_from,effective_until,official_reference,rules_json,created_by) VALUES (?,?,?,?,?,?)`,
+  [type, start, end || null, reference.trim(), JSON.stringify(normalized), actor]);
+  await auditPayrollSetting(connection, req, 'payroll_rule', result.insertId, 'rule_created', { type, from: start, until: end || null });
   return { id: result.insertId };
 }
 
-async function recordRuleAudit(connection, req, id, action, metadata) {
-  await writeAuditLog(connection, req, {
-    action: `payroll.rule_${action}`, module: 'Payroll', entityType: 'payroll_rule', entityId: String(id),
-    title: action === 'approved' ? 'Payroll calculation rule approved' : 'Payroll calculation rule created', metadata,
-  });
-}
-
-export async function approvePayrollRuleVersion(connection, req, id) {
-  const [[version]] = await connection.query(`SELECT id,rule_type,effective_from,approved_by FROM employee_payroll_rule_versions WHERE id=? FOR UPDATE`, [id]);
-  if (!version) throw statutoryError('Payroll calculation rule was not found.', 'PAYROLL_RULE_NOT_FOUND', 404);
-  if (version.approved_by) return { id };
-  await connection.query('UPDATE employee_payroll_rule_versions SET approved_by=?,approved_at=CURRENT_TIMESTAMP WHERE id=?', [req.authUser.id, id]);
-  await recordRuleAudit(connection, req, id, 'approved', { type: version.rule_type, from: version.effective_from, before: 'requires_verification', after: 'approved' });
-  return { id };
-}
+export const reviewPayrollRuleVersion = (connection, req, id) => transitionPayrollRule(connection, req, id, 'legacy', 'review');
+export const approvePayrollRuleVersion = (connection, req, id) => transitionPayrollRule(connection, req, id, 'legacy', 'approve');
 
 async function effectiveVersion(connection, type, date, lock) {
   const [[row]] = await connection.query(`SELECT ${approvalFields} FROM employee_payroll_rule_versions
-    WHERE rule_type=? AND effective_from<=? ORDER BY effective_from DESC LIMIT 1${lock ? ' FOR UPDATE' : ''}`, [type, date]);
-  return row && (!row.effective_until || date <= row.effective_until) ? mapVersion(row) : null;
+    WHERE rule_type=? AND effective_from<=? AND (effective_until IS NULL OR effective_until>=?)
+    ORDER BY (approved_by IS NOT NULL) DESC,effective_from DESC LIMIT 1${lock ? ' FOR UPDATE' : ''}`, [type, date, date]);
+  return row ? mapVersion(row) : null;
 }
 
 export async function payrollRuleContext(connection, { periodStart, periodEnd, taxDate, lock = false }) {

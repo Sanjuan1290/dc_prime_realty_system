@@ -18,6 +18,10 @@ export const PERMISSIONS = Object.freeze({
   "PAYROLL_RELEASE": "employee_salary.release",
   "PAYROLL_HISTORY_VIEW": "employee_salary.history.view",
   "PAYROLL_SETTINGS_MANAGE": "employee_salary.settings.manage",
+  "PAYROLL_RULE_CREATE": "employee_salary.rules.create",
+  "PAYROLL_RULE_REVIEW": "employee_salary.rules.review",
+  "PAYROLL_RULE_APPROVE": "employee_salary.rules.approve",
+  "PAYROLL_POLICY_ASSIGN": "employee_salary.policies.assign",
   "PAYROLL_SUMMARY_EXPORT": "employee_salary.summary.export",
   "ATTENDANCE_VIEW": "attendance.view",
   "ATTENDANCE_MANAGE": "attendance.manage"

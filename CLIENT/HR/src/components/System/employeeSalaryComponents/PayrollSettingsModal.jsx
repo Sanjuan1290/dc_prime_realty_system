@@ -1,11 +1,16 @@
 import { formatPhilippineDateTime } from '../../../utils/formatDateTime'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FiSave, FiSettings, FiX } from 'react-icons/fi'
 import StatusAlert from '../../Shared/StatusAlert'
 import { useFetch, useFetchPut } from '../../../utils/useFetch'
 import PayrollRuleVersions from './PayrollRuleVersions'
+import PayrollPolicySettings from './PayrollPolicySettings'
 import { hourlyRateFactor, hourlyRatePercent, payrollPremiumRates } from './payrollFormatters'
+import useCurrentUser from '../../../utils/useCurrentUser'
+import { hasPermission, PERMISSIONS } from '../../../config/permissions'
+import { HR_FEATURE_FLAGS } from '../../../config/featureFlags'
+import useModalFocus from '../../../utils/useModalFocus'
 
 const cleanInput = (value) => value === null || value === undefined ? '' : String(value)
 const payloadValue = (value) => String(value ?? '').trim() === '' ? null : Number(value)
@@ -38,20 +43,15 @@ const PayrollToggle = ({ id, title, description, example, checked, highlighted =
   </section>
 )
 
-const PayrollSettingsModal = ({ onClose, onSaved, initialSection = null }) => {
+const CurrentPayrollControls = ({ onSaved, user }) => {
   const queryClient = useQueryClient()
+  const canManage = hasPermission(user, PERMISSIONS.PAYROLL_SETTINGS_MANAGE)
   const settingsQuery = useQuery({
     queryKey: ['employee-salary', 'payroll-settings'],
     queryFn: () => useFetch('/employee-payroll/settings'),
+    enabled: canManage,
   })
   const [form, setForm] = useState(null)
-  const settingsBodyRef = useRef(null)
-  useEffect(() => {
-    if (initialSection === 'attendance-bonus' && form && settingsBodyRef.current) {
-      const item = settingsBodyRef.current.querySelector('#attendance-bonus-settings')
-      if (item) settingsBodyRef.current.scrollTop = Math.max(0, item.offsetTop - settingsBodyRef.current.offsetTop - 28)
-    }
-  }, [initialSection, Boolean(form)])
 
   useEffect(() => {
     if (!settingsQuery.data?.data) return
@@ -63,7 +63,6 @@ const PayrollSettingsModal = ({ onClose, onSaved, initialSection = null }) => {
       first_half_payday: cleanInput(data.first_half_payday ?? 22),
       second_half_payday: cleanInput(data.second_half_payday ?? 7),
       new_hire_proration_rule: data.new_hire_proration_rule || 'scheduled_workdays',
-      attendance_bonus_rule: data.attendance_bonus_rule || 'perfect_attendance_per_period',
       attendance_deduction_rules: Object.fromEntries(deductionKinds.map((type) => {
         const rule = data.attendance_deduction_rules?.[type]
         return [type, { mode: rule?.mode || 'percentage', value: cleanInput(rule?.value ?? 100) }]
@@ -79,13 +78,11 @@ const PayrollSettingsModal = ({ onClose, onSaved, initialSection = null }) => {
       first_half_payday: Number(form?.first_half_payday),
       second_half_payday: Number(form?.second_half_payday),
       new_hire_proration_rule: form?.new_hire_proration_rule || 'scheduled_workdays',
-      attendance_bonus_rule: form?.attendance_bonus_rule || 'perfect_attendance_per_period',
       attendance_deduction_rules: form.attendance_deduction_rules,
     }, { confirmationHandled: 'compact' }),
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ['employee-salary'] })
       onSaved?.(result)
-      onClose?.()
     },
   })
 
@@ -101,15 +98,9 @@ const PayrollSettingsModal = ({ onClose, onSaved, initialSection = null }) => {
   const fieldCardClass = 'rounded-xl border border-slate-200 bg-white p-4'
 
   return (
-    <div className="fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/60 p-3 sm:p-6">
-      <div className="flex max-h-[94vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
-        <header className="flex items-center justify-between gap-4 border-b border-slate-200 px-5 py-4 sm:px-6">
-          <div className="flex items-center gap-2 text-slate-950"><FiSettings className="text-blue-600" /><h2 className="text-xl font-black">Payroll Settings</h2></div>
-          <button type="button" onClick={onClose} aria-label="Close Payroll Settings" className="grid h-10 w-10 place-items-center rounded-xl border border-slate-200 text-slate-500 hover:bg-slate-50"><FiX /></button>
-        </header>
-
-        <div ref={settingsBodyRef} className="space-y-5 overflow-y-auto p-5 sm:p-6">
-          <PayrollRuleVersions initiallyOpen={initialSection === 'statutory'} />
+    <div className="space-y-5">
+          <p className="text-sm text-slate-600">These controls apply to the current payroll engine. The versioned policy workspace prepares settings for the next calculation phase.</p>
+          <PayrollRuleVersions initiallyOpen user={user} />
           {settingsQuery.isLoading ? <StatusAlert type="loading" message="Loading payroll settings..." /> : null}
           {settingsQuery.isError ? <StatusAlert type="error" message={settingsQuery.error?.message || 'Unable to load payroll settings.'} /> : null}
           {saveMutation.isError ? <StatusAlert type="error" message={saveMutation.error?.message || 'Unable to save payroll settings.'} /> : null}
@@ -137,16 +128,6 @@ const PayrollSettingsModal = ({ onClose, onSaved, initialSection = null }) => {
               example="An employee hired November 10 earns basic pay for their scheduled workdays from November 10–15."
               checked={form.new_hire_proration_rule === 'scheduled_workdays'}
               onChange={(enabled) => set('new_hire_proration_rule', enabled ? 'scheduled_workdays' : 'disabled')}
-            />
-
-            <PayrollToggle
-              id="attendance-bonus-settings"
-              highlighted={initialSection === 'attendance-bonus'}
-              title="Attendance Bonus"
-              description="Pay the employee's saved bonus after a completed pay period, if their attendance has no late or absent time and all time records are complete."
-              example="An employee with a saved ₱500 bonus and perfect attendance earns ₱500 for the cutoff."
-              checked={form.attendance_bonus_rule === 'perfect_attendance_per_period'}
-              onChange={(enabled) => set('attendance_bonus_rule', enabled ? 'perfect_attendance_per_period' : 'disabled')}
             />
 
             <section>
@@ -215,13 +196,41 @@ const PayrollSettingsModal = ({ onClose, onSaved, initialSection = null }) => {
                 <p>Previously finalized and released payroll is not changed. Recalculate existing drafts before finalizing.</p>
               </div>
             </details>
+            <button type="button" onClick={() => saveMutation.mutate()} disabled={!HR_FEATURE_FLAGS.writesEnabled || !validDeductions || !validPremiums || saveMutation.isPending} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50"><FiSave />{saveMutation.isPending ? 'Saving...' : 'Save Changes'}</button>
           </> : null}
-        </div>
+    </div>
+  )
+}
 
-        <footer className="flex flex-col-reverse gap-2 border-t border-slate-200 bg-slate-50 px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
-          <button type="button" onClick={onClose} className="h-11 rounded-xl border border-slate-300 bg-white px-5 text-sm font-bold text-slate-700">Cancel</button>
-          <button type="button" onClick={() => saveMutation.mutate()} disabled={!validDeductions || !validPremiums || saveMutation.isPending} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50"><FiSave />{saveMutation.isPending ? 'Saving...' : 'Save Changes'}</button>
-        </footer>
+const PayrollSettingsModal = ({ onClose, onSaved, initialSection = null }) => {
+  const { data } = useCurrentUser()
+  const user = data?.user
+  const [tab, setTab] = useState(initialSection === 'statutory' || initialSection === 'current' ? 'current' : 'policies')
+  const dialogRef = useModalFocus(onClose)
+  const tabs = [
+    ['policies', 'Policy Settings'], ['history', 'Rule Approval and History'],
+    ...(hasPermission(user, PERMISSIONS.PAYROLL_POLICY_ASSIGN) ? [['assignments', 'Employee Assignments']] : []),
+    ['current', 'Current Calculation Settings'],
+  ]
+  return (
+    <div className="fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/60 p-3 sm:p-6">
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="payroll-settings-title" className="flex max-h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
+        <header className="flex items-center justify-between gap-4 border-b border-slate-200 px-5 py-4 sm:px-6">
+          <div className="flex items-center gap-2 text-slate-950"><FiSettings className="text-blue-600" /><h2 id="payroll-settings-title" className="text-xl font-black">Payroll Settings</h2></div>
+          <button type="button" data-dialog-close onClick={onClose} aria-label="Close Payroll Settings" className="grid h-10 w-10 place-items-center rounded-xl border border-slate-200 text-slate-500 hover:bg-slate-50"><FiX /></button>
+        </header>
+        <nav aria-label="Payroll settings sections" className="flex flex-wrap gap-2 border-b border-slate-200 bg-slate-50 px-4 py-3 sm:px-6">
+          {tabs.map(([key, label]) => <button key={key} type="button" aria-pressed={tab === key} onClick={() => setTab(key)}
+            className={`rounded-lg px-3 py-2 text-sm font-bold ${tab === key ? 'bg-blue-600 text-white' : 'bg-white text-slate-700'}`}>{label}</button>)}
+        </nav>
+        <div className="overflow-y-auto p-5 sm:p-6">
+          {tab === 'current' ? <CurrentPayrollControls user={user} onSaved={onSaved} /> : <>
+            <div className="mb-4 rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-950">
+              Policy versions can be prepared and approved here. Payroll uses Current Calculation Settings until the calculation update is activated.
+            </div>
+            <PayrollPolicySettings tab={tab} user={user} showEditor={() => setTab('policies')} />
+          </>}
+        </div>
       </div>
     </div>
   )

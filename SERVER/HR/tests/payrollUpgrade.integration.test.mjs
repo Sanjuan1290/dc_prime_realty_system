@@ -34,7 +34,7 @@ async function verifyBrowser(cookie, png, { draftOnly = false } = {}) {
       await sleep(100);
     }
     browser = await chromium.launch({ executablePath, headless: true });
-    const context = await browser.newContext();
+    const context = await browser.newContext({ viewport: { width: 1536, height: 1100 } });
     const [name, value] = cookie.split('=');
     await context.addCookies([{ name, value, url: base + '/api/v1' }]);
     const page = await context.newPage();
@@ -54,6 +54,40 @@ async function verifyBrowser(cookie, png, { draftOnly = false } = {}) {
       await amount.pressSequentially('150.253');
       assert.equal(await amount.inputValue(), '150.25');
       return;
+    }
+    const screenshots = process.env.HR_QA_PAYROLL_SETTINGS_SCREENSHOTS_DIR;
+    if (screenshots) {
+      await mkdir(screenshots, { recursive: true });
+      await page.goto(base + '/payroll');
+      await page.getByRole('button', { name: 'Payroll Settings', exact: true }).click();
+      const settings = page.getByRole('dialog', { name: 'Payroll Settings' });
+      const section = settings.getByRole('combobox', { name: 'Settings Section' });
+      const template = settings.getByRole('combobox', { name: 'Load a reference template' });
+      await template.selectOption('0');
+      assert.equal(await settings.getByLabel('First Payday, Same Month').inputValue(), '22');
+      assert.equal(await settings.getByLabel('Second Payday, Following Month').inputValue(), '7');
+      await page.screenshot({ path: join(screenshots, '01-payroll-calendar.png') });
+      await section.selectOption('benefit');
+      const original = settings.getByRole('listitem').filter({ hasText: 'Rice Subsidy' });
+      await original.getByRole('button', { name: 'Edit as New Version' }).click();
+      await settings.getByRole('heading', { name: /New Version for Benefit #/ }).waitFor();
+      await settings.getByRole('textbox', { name: 'Benefit Name', exact: true }).fill('Rice Subsidy — Proposed Revision');
+      assert.equal(await settings.getByRole('spinbutton', { name: 'Tax-Exempt Limit', exact: true }).inputValue(), '2500');
+      await page.screenshot({ path: join(screenshots, '02-benefit-version.png') });
+      await settings.getByRole('button', { name: 'Rule Approval and History', exact: true }).click();
+      await settings.getByRole('heading', { name: 'Approval and Version History', exact: true }).waitFor();
+      assert.equal(await settings.getByRole('listitem').filter({ hasText: 'Updated Rice Allowance' }).count(), 1);
+      await page.screenshot({ path: join(screenshots, '03-benefit-approval-history.png') });
+      await settings.getByRole('button', { name: 'Employee Assignments', exact: true }).click();
+      await settings.getByRole('heading', { name: 'Assignment History', exact: true }).waitFor();
+      await settings.getByText('Synthetic employment policy approval', { exact: false }).waitFor();
+      await page.screenshot({ path: join(screenshots, '04-employee-policy-assignments.png') });
+      await settings.getByRole('button', { name: 'Policy Settings', exact: true }).click();
+      await section.selectOption('sss');
+      await template.selectOption('0');
+      await settings.getByRole('heading', { name: 'SSS Brackets (61 rows)', exact: true }).waitFor();
+      await page.screenshot({ path: join(screenshots, '05-sss-contribution-table.png') });
+      await settings.getByRole('button', { name: 'Close Payroll Settings', exact: true }).click();
     }
     await page.goto(base + '/employees');
     const cards = page.getByRole('list', { name: 'Employees', exact: true });
@@ -120,12 +154,13 @@ async function verifyBrowser(cookie, png, { draftOnly = false } = {}) {
     assert.equal(await page.getByText('•••• 2345', { exact: true }).count(), 0);
     await page.goto(base + '/payroll');
     await page.getByRole('button', { name: 'Payroll Settings', exact: true }).click();
+    await page.getByRole('button', { name: 'Current Calculation Settings', exact: true }).click();
     const method = page.getByLabel('Absence deduction method', { exact: true });
     assert.equal(await method.inputValue(), 'percentage');
     await method.selectOption('fixed_amount');
     await page.getByLabel('Absence deduction value', { exact: true }).fill('25.50');
     assert.equal(await page.getByRole('button', { name: 'Save Changes', exact: true }).isEnabled(), true);
-    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await page.getByRole('button', { name: 'Close Payroll Settings', exact: true }).click();
     await openSecondCutoff();
     await page.getByRole('button', { name: 'Tax and Contributions', exact: true }).click();
     await page.getByText('SSS Monthly Salary Credit', { exact: true }).waitFor();
@@ -163,11 +198,16 @@ suite('isolated MySQL lifecycle for private IDs, payroll approval, release, and 
   const dbName = 'dc_prime_hr_db_staging';
   const bootstrap = async path => {
     const sql = await readFile(new URL(path, import.meta.url), 'utf8');
-    await admin.query(sql.replaceAll('`dc_prime_hr_db`', `\`${dbName}\``));
+    await admin.query(sql.replace(/\bdc_prime_hr_db\b/g, dbName));
   };
   await bootstrap('../../../DATABASES/FRESH_START/03_HR_SCHEMA_ONLY_28_TABLES.sql');
   schemaCreated = true;
   await bootstrap('../migrations/20261027_batch6/01_staging_hr_access_seed.sql');
+  for (const migration of [
+    '20261116_live_reports.sql', '20261118_payroll_undo.sql', '20261129_government_ids.sql',
+    '20261129_payroll_calculation.sql', '20261130_employee_profile_photos.sql', '20261130_payroll_attendance_deductions.sql',
+  ]) await bootstrap(`../migrations/${migration}`);
+  await bootstrap('../migrations/20261209_payroll_settings_phase2.sql');
   const dbPassword = randomBytes(24).toString('hex');
   await admin.query("CREATE USER IF NOT EXISTS 'hr_qa_worker'@'127.0.0.1' IDENTIFIED BY ?", [dbPassword]);
   await admin.query("ALTER USER 'hr_qa_worker'@'127.0.0.1' IDENTIFIED BY ?", [dbPassword]);
@@ -221,6 +261,7 @@ suite('isolated MySQL lifecycle for private IDs, payroll approval, release, and 
     return { id: row.insertId, cookie: login.headers.get('set-cookie').split(';')[0] };
   };
   const hr = await actor('Admin', 'hr_admin');
+  const maker = await actor('RuleMaker', 'hr_payroll_manager');
   const viewer = await actor('Viewer', 'hr_viewer');
   const api = async (path, { method = 'GET', body, cookie = hr.cookie, status = 200, mime = 'application/json', file } = {}) => {
     const headers = cookie ? { cookie } : {};
@@ -245,6 +286,66 @@ suite('isolated MySQL lifecycle for private IDs, payroll approval, release, and 
   });
   const employee = (await createEmployee('Fixture', photoData)).data;
   const other = (await createEmployee('Unrelated')).data;
+  const policyPath = '/employee-payroll/policy-versions';
+  const policyCatalog = (await api(policyPath, { cookie: maker.cookie })).data.catalog;
+  const verify = (path, cookie = hr.cookie, status = 200) => api(`${path}/review`, {
+    method: 'POST', body: { verified: true, note: 'Verified the synthetic source, dates and values.' }, cookie, status,
+  });
+  const approve = (path, cookie = hr.cookie, status = 200) => api(`${path}/approve`, { method: 'POST', body: {}, cookie, status });
+  const submit = (category, item, effective_from, options = {}) => api(policyPath, { method: 'POST', cookie: maker.cookie, body: {
+    category, effective_from, official_reference: item.reference || 'Synthetic approved company policy document',
+    values: item.values, ...options,
+  } });
+  await api(policyPath, { cookie: viewer.cookie, status: 403 });
+  assert.equal(policyCatalog.sss.templates[0].values.brackets.length, 61);
+  const benefitTemplate = policyCatalog.benefit.templates[0];
+  const firstBenefit = (await submit('benefit', benefitTemplate, '2025-01-01')).data;
+  const firstBenefitPath = `${policyPath}/${firstBenefit.id}`;
+  await verify(firstBenefitPath, maker.cookie, 403);
+  await approve(firstBenefitPath, hr.cookie, 409);
+  await verify(firstBenefitPath);
+  await approve(firstBenefitPath);
+  const editedBenefitValues = {
+    ...benefitTemplate.values, name: 'Updated Rice Allowance', amount: 1750, limit: 2400,
+    period: 'Annual', description: 'Edited fixture description', taxCategory: 'other_benefits', active: false,
+  };
+  const revisedBenefit = (await submit('benefit', { ...benefitTemplate, values: editedBenefitValues }, '2025-12-01', { benefit_id: firstBenefit.benefit_id })).data;
+  assert.equal(revisedBenefit.benefit_id, firstBenefit.benefit_id);
+  assert.notEqual(revisedBenefit.id, firstBenefit.id);
+  await verify(`${policyPath}/${revisedBenefit.id}`);
+  await approve(`${policyPath}/${revisedBenefit.id}`);
+  const savedVersions = (await api(policyPath)).data.versions;
+  assert.deepEqual(savedVersions.find(row => row.id === firstBenefit.id).rule_values, benefitTemplate.values);
+  assert.deepEqual(savedVersions.find(row => row.id === revisedBenefit.id).rule_values, editedBenefitValues);
+  assert.equal(savedVersions.find(row => row.id === revisedBenefit.id).approved_by, hr.id);
+
+  const selfSubmitted = (await api(policyPath, { method: 'POST', body: {
+    category: 'calendar', effective_from: '2025-01-01', official_reference: 'Synthetic approved company policy document',
+    values: policyCatalog.calendar.templates[0].values,
+  } })).data.id;
+  await verify(`${policyPath}/${selfSubmitted}`, hr.cookie, 403);
+  await approve(`${policyPath}/${selfSubmitted}`, hr.cookie, 403);
+  const salary = (await submit('salary_policy', policyCatalog.salary_policy.templates[0], '2025-01-01')).data.id;
+  const work = (await submit('work_policy', policyCatalog.work_policy.templates[0], '2025-01-01')).data.id;
+  const assignPath = '/employee-payroll/policy-assignments';
+  const assignment = { employee_id: employee.employee_id, salary_version_id: salary, work_version_id: work,
+    effective_from: '2025-10-01', authorization_reference: 'Synthetic employment policy approval' };
+  assert.deepEqual((await api(assignPath)).data.assignments, []);
+  await api(assignPath, { method: 'POST', body: assignment, status: 409 });
+  for (const id of [salary, work]) {
+    await verify(`${policyPath}/${id}`);
+    await approve(`${policyPath}/${id}`);
+  }
+  await api(assignPath, { method: 'POST', body: assignment, cookie: maker.cookie, status: 403 });
+  await api(assignPath, { method: 'POST', body: assignment });
+  const [assigned] = (await api(assignPath)).data.assignments;
+  assert.equal(assigned.employee_id, employee.employee_id);
+  assert.equal(assigned.salary_version_id, salary);
+  assert.equal(assigned.work_version_id, work);
+  await api(assignPath, { method: 'POST', body: { ...assignment, employee_id: other.employee_id, effective_from: '2024-12-31' }, status: 409 });
+  for (const category of ['sss', 'philhealth', 'pagibig', 'bir', 'premium_pay', 'attendance_adjustments']) {
+    await submit(category, policyCatalog[category].templates[0], '2025-01-01');
+  }
   const employeePath = `/employees/${employee.employee_id}`;
   const employeeProfile = (await api(employeePath)).data;
   assert.equal(employeeProfile.address, 'Synthetic address');
@@ -349,11 +450,23 @@ suite('isolated MySQL lifecycle for private IDs, payroll approval, release, and 
   assert.equal((await api(draft(first))).data.statutory_calculation.net, null);
   await api(draft(first) + '/finalize', { method: 'POST', body: {}, status: 409 });
   const configure = async (type, config) => {
-    const saved = await api('/employee-payroll/rule-versions', { method: 'POST', body: { ...config, type, approve: false } });
-    await api(`/employee-payroll/rule-versions/${saved.data.id}/approve`, { method: 'POST', body: {} });
+    const saved = await api('/employee-payroll/rule-versions', { method: 'POST', cookie: maker.cookie, body: { ...config, type, approve: false } });
+    const path = `/employee-payroll/rule-versions/${saved.data.id}`;
+    await verify(path);
+    await approve(path);
+    return saved.data.id;
   };
-  for (const [type, config] of Object.entries(ruleFixtures)) await configure(type, config);
+  let approvedSSS;
+  for (const [type, config] of Object.entries(ruleFixtures)) {
+    const version = await configure(type, config);
+    if (type === 'sss') approvedSSS = version;
+  }
+  await configure('sss', { ...ruleFixtures.sss, effective_from: '2025-10-03', effective_until: '2025-10-04' });
+  await api('/employee-payroll/rule-versions', { method: 'POST', body: { ...ruleFixtures.sss, effective_from: '2025-10-10', type: 'sss', approve: true }, status: 400 });
+  await api('/employee-payroll/rule-versions', { method: 'POST', cookie: maker.cookie,
+    body: { ...ruleFixtures.sss, effective_from: '2025-10-12', type: 'sss', approve: false } });
   await api(draft(first) + '/recalculate', { method: 'POST', body: {} });
+  assert.equal((await api(draft(first))).data.statutory_calculation.ruleVersions.sss.id, approvedSSS);
   const [punch] = (await api(`/attendance?employeeId=${id}&dateFrom=2025-10-01&dateTo=2025-10-01`)).data;
   const correctTimeOut = time => api(`/attendance/${punch.employee_attendance_id}/correction`, {
     method: 'PUT', body: { actual_time_in: '09:00:00', actual_time_out: time, reason: 'Synthetic correction check' },
@@ -367,6 +480,14 @@ suite('isolated MySQL lifecycle for private IDs, payroll approval, release, and 
   await api(draft(first) + '/recalculate', { method: 'POST', body: {} });
   assert.equal((await api(draft(first) + '/final-review')).data.can_finalize, true);
   await finalize(first);
+  const snapshotQuery = 'SELECT CAST(finalized_snapshot_json AS CHAR) AS snapshot FROM employee_payrolls WHERE employee_payroll_id=?';
+  const [[beforePolicyChange]] = await pool.query(snapshotQuery, [first]);
+  const revisedSalary = (await submit('salary_policy', policyCatalog.salary_policy.templates[1], '2025-10-01')).data.id;
+  await verify(`${policyPath}/${revisedSalary}`);
+  await approve(`${policyPath}/${revisedSalary}`);
+  const [[afterPolicyChange]] = await pool.query(snapshotQuery, [first]);
+  assert.ok(beforePolicyChange.snapshot);
+  assert.equal(afterPolicyChange.snapshot, beforePolicyChange.snapshot);
   const release = (payrollId, date, amount, status = 200) => api(`/employee-payroll/payrolls/${payrollId}/release`, {
     method: 'POST', status, body: { release_date: date, payment_method: 'bank_transfer', actual_amount: amount, release_reference: 'SYNTHETIC-BATCH' },
   });

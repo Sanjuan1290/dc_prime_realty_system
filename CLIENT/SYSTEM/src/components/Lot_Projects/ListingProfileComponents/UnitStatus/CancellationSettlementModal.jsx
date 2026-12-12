@@ -9,12 +9,9 @@ const money = (value) => new Intl.NumberFormat('en-PH', {
   minimumFractionDigits: 2,
 }).format(Number(value || 0))
 
-const today = () => {
-  const date = new Date()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${date.getFullYear()}-${month}-${day}`
-}
+const manilaToday = () => new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit',
+}).format(new Date())
 
 const CancellationSettlementModal = ({
   unitId,
@@ -28,7 +25,7 @@ const CancellationSettlementModal = ({
   const [refundType, setRefundType] = useState('no_refund')
   const [refundAmount, setRefundAmount] = useState('')
   const [cancellationReason, setCancellationReason] = useState('')
-  const [refundDate, setRefundDate] = useState(today())
+  const [refundDate, setRefundDate] = useState('')
   const [refundReference, setRefundReference] = useState('')
   const [settlementNotes, setSettlementNotes] = useState('')
   const [confirmed, setConfirmed] = useState(false)
@@ -61,6 +58,11 @@ const CancellationSettlementModal = ({
 
     if (!voidWithoutHistory && effectiveRefund > collected) {
       setNotice({ type: 'error', message: 'Refund amount cannot exceed verified collections.' })
+      return
+    }
+
+    if (effectiveRefund > 0 && (!refundDate || refundDate > manilaToday())) {
+      setNotice({ type: 'error', message: 'Enter the actual refund payment date. It must be today or earlier.' })
       return
     }
 
@@ -197,12 +199,13 @@ const CancellationSettlementModal = ({
             {!voidWithoutHistory ? (
               <>
                 <label className="grid gap-1.5">
-                  <span className="text-xs font-black uppercase tracking-wide text-slate-500">Refund Date</span>
-                  <input type="date" value={refundDate} onChange={(event) => setRefundDate(event.target.value)} disabled={effectiveRefund <= 0} className="h-11 rounded-xl border border-slate-300 bg-white px-3 text-sm font-black text-slate-800 outline-none focus:border-orange-400 focus:ring-4 focus:ring-orange-50 disabled:bg-slate-100" />
+                  <span className="text-xs font-black uppercase tracking-wide text-slate-500">Refund Payment Date {effectiveRefund > 0 && '*'}</span>
+                  <input type="date" value={refundDate} onChange={(event) => setRefundDate(event.target.value)} required={effectiveRefund > 0} max={manilaToday()} disabled={effectiveRefund <= 0} className="h-11 rounded-xl border border-slate-300 bg-white px-3 text-sm font-black text-slate-800 outline-none focus:border-orange-400 focus:ring-4 focus:ring-orange-50 disabled:bg-slate-100" />
+                  <span className="text-xs text-slate-500">Use the date the money was paid. Company Finances records the refund under Money Out on this date.</span>
                 </label>
 
                 <label className="grid gap-1.5">
-                  <span className="text-xs font-black uppercase tracking-wide text-slate-500">Refund Reference</span>
+                  <span className="text-xs font-black uppercase tracking-wide text-slate-500">Refund Reference (optional)</span>
                   <input value={refundReference} onChange={(event) => setRefundReference(event.target.value)} disabled={effectiveRefund <= 0} className="h-11 rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 outline-none focus:border-orange-400 focus:ring-4 focus:ring-orange-50 disabled:bg-slate-100" placeholder="Check, transfer, or voucher number" />
                 </label>
               </>

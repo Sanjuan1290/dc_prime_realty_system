@@ -26,7 +26,7 @@ import {
 } from '../../components/System/employeeSalaryComponents/payrollFormatters'
 import useCurrentUser from '../../utils/useCurrentUser'
 import { useFetch, useFetchPost } from '../../utils/useFetch'
-import { PERMISSIONS, hasPermission } from '../../config/permissions'
+import { PERMISSIONS, canOpenPayrollSettings, hasPermission } from '../../config/permissions'
 
 const SummaryCard = ({ label, value, detail }) => (
   <div className="rounded-xl border border-slate-200 bg-white p-4">
@@ -47,6 +47,7 @@ const EmployeeSalary = () => {
   const canExportReceipt = hasPermission(currentUserData?.user, PERMISSIONS.PAYROLL_RECEIPT_EXPORT)
   const canViewPayrollHistory = hasPermission(currentUserData?.user, PERMISSIONS.PAYROLL_HISTORY_VIEW)
   const canManagePayrollSettings = HR_FEATURE_FLAGS.writesEnabled && hasPermission(currentUserData?.user, PERMISSIONS.PAYROLL_SETTINGS_MANAGE)
+  const canViewPayrollSettings = canOpenPayrollSettings(currentUserData?.user)
   const canExportPayrollSummary = hasPermission(currentUserData?.user, PERMISSIONS.PAYROLL_SUMMARY_EXPORT)
 
   const [month, setMonth] = useState(getManilaMonth())
@@ -136,7 +137,7 @@ const EmployeeSalary = () => {
 
           {canExportPayrollSummary ? <button type="button" onClick={() => setShowFinanceExport(true)} disabled={!period} className="inline-flex h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-black text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"><FiDownload />Export to Finance (CSV)</button> : null}
           {canExportPayrollSummary && <button type="button" onClick={() => setShowReports(true)} className="inline-flex h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-black text-slate-700 hover:bg-slate-50">Payroll Reports</button>}
-          {canManagePayrollSettings ? <button type="button" onClick={() => setPayrollSettingsSection('general')} className="inline-flex h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-black text-slate-700 hover:bg-slate-50"><FiSettings />Payroll Settings</button> : null}
+          {canViewPayrollSettings ? <button type="button" onClick={() => setPayrollSettingsSection('general')} className="inline-flex h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-black text-slate-700 hover:bg-slate-50"><FiSettings />Payroll Settings</button> : null}
           {canGenerate ? <button type="button" onClick={() => setShowGenerate(true)} disabled={!period} className="inline-flex h-11 items-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-black text-white hover:bg-blue-700 disabled:opacity-50"><FiPlus />Create Payroll Draft</button> : null}
         </div>
       </div>
@@ -175,7 +176,7 @@ const EmployeeSalary = () => {
           </section>
           {summary.pendingCalculation > 0 && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
             <p>{summary.pendingCalculation} {summary.pendingCalculation === 1 ? 'draft needs' : 'drafts need'} further calculation. Open View Salary to see what each draft needs.</p>
-            {canManagePayrollSettings && <button type="button" className="font-bold underline underline-offset-2" onClick={() => setPayrollSettingsSection('statutory')}>Review Contribution and Tax Rules</button>}
+            {canViewPayrollSettings && <button type="button" className="font-bold underline underline-offset-2" onClick={() => setPayrollSettingsSection('statutory')}>Review Contribution and Tax Rules</button>}
           </div>}
           <section aria-labelledby="payroll-release-summary">
             <h2 id="payroll-release-summary" className="mb-3 text-sm font-black text-slate-900">Fund release</h2>
@@ -230,7 +231,7 @@ const EmployeeSalary = () => {
       {signedPayroll ? <SignedSalaryReceiptsModal payrollId={signedPayroll.employee_payroll_id} employeeName={signedPayroll.employee_name_snapshot} canUpload={false} canPrint={canPrintReceipt} canExport={false} onClose={() => setSignedPayroll(null)} /> : null}
       {showFinanceExport ? <FinanceSalaryExport period={period} onClose={() => setShowFinanceExport(false)} /> : null}
       {showReports && <PayrollReportsModal onClose={() => setShowReports(false)} />}
-      {payrollSettingsSection ? <PayrollSettingsModal initialSection={payrollSettingsSection} onClose={() => setPayrollSettingsSection(null)} onSaved={(result) => setAlert({ type: 'success', message: `${result?.message || 'Payroll Settings updated.'} Recalculate affected drafts to apply the changes.` })} /> : null}
+      {payrollSettingsSection ? <PayrollSettingsModal initialSection={payrollSettingsSection} onClose={() => setPayrollSettingsSection(null)} onSaved={() => { setPayrollSettingsSection(null); setAlert({ type: 'success', message: 'Current payroll settings updated. Recalculate affected drafts to apply the changes.' }) }} /> : null}
       {showGenerate ? <GeneratePayrollModal month={month} periodType={periodType} periodLabel={period?.periodLabel} scheduledReleaseDate={period?.scheduledReleaseDate} onClose={() => setShowGenerate(false)} onGenerated={handleGenerated} /> : null}
       {selectedPayrollId ? <SalaryDetailModal canManagePayrollSettings={canManagePayrollSettings} payrollId={selectedPayrollId} initialTab={selectedPayrollTab} canRecalculate={canRecalculate} canFinalize={canFinalize} canRelease={canRelease} canPrintReceipt={canPrintReceipt} canExportReceipt={canExportReceipt} onClose={() => setSelectedPayrollId(null)} onUpdated={() => registerQuery.refetch()} /> : null}
       {selectedReceiptPayrollId ? <FundReleaseReceiptModal payrollId={selectedReceiptPayrollId} canPrint={canPrintReceipt} canExport={false} onClose={() => setSelectedReceiptPayrollId(null)} /> : null}

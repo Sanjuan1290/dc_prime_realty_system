@@ -67,7 +67,11 @@ const RELEASED_COMMISSION = `r.release_status='Released' AND r.actual_release_da
 const ARCHIVED_COMMISSION = `NOT EXISTS (SELECT 1 FROM lot_project_commission_releases live
       WHERE live.lot_project_commission_release_id=a.source_commission_release_id AND live.release_status='Released')`;
 const NETWORK_PAYOUT = `n.release_status='Released' AND n.actual_release_date IS NOT NULL`;
-const PROPERTY_REFUND = `h.refund_date IS NOT NULL AND h.refund_reference IS NOT NULL AND h.refund_amount > 0`;
+const SETTLED_REFUND = `h.reservation_status='cancelled' AND h.refund_amount > 0`;
+const PROPERTY_REFUND = `${SETTLED_REFUND} AND h.refund_date IS NOT NULL`;
+const UNDATED_REFUND_COUNT = `(SELECT COUNT(*) FROM lot_project_reservation_history h
+      WHERE ${SETTLED_REFUND} AND h.refund_date IS NULL
+        AND COALESCE(h.cancelled_at,h.created_at) < DATE_ADD(?,INTERVAL 1 DAY)) AS refunds_to_review`;
 
 const FINANCE_ACTIVITY_SQL_TEMPLATE = `
   SELECT * FROM (
@@ -281,12 +285,12 @@ export const loadFinanceSummary = async (connection, {from,to,page=1,allTransact
   const checksSql = FINANCE_SALARY_SOURCE === 'external' ? `SELECT
     (SELECT COUNT(*) FROM lot_project_cancelled_sale_archives WHERE archived_at < DATE_ADD(?,INTERVAL 1 DAY)) AS cancelled_archives,
     (SELECT COUNT(*) FROM lot_project_payments WHERE lot_project_payment_method='Check' AND lot_project_payment_status='Verified' AND lot_project_payment_date <= ?) AS unconfirmed_checks,
-    (SELECT COUNT(*) FROM lot_project_reservation_history WHERE refund_amount > 0 AND (refund_date IS NULL OR refund_reference IS NULL) AND cancelled_at <= ?) AS refunds_to_review`
+    ${UNDATED_REFUND_COUNT}`
   : `SELECT
     (SELECT COUNT(*) FROM lot_project_cancelled_sale_archives WHERE archived_at < DATE_ADD(?,INTERVAL 1 DAY)) AS cancelled_archives,
     (SELECT COUNT(*) FROM lot_project_payments WHERE lot_project_payment_method='Check' AND lot_project_payment_status='Verified' AND lot_project_payment_date <= ?) AS unconfirmed_checks,
     (SELECT COUNT(*) FROM employee_cash_advances WHERE cash_advance_status IN ('active','paid') AND request_date <= ?) AS cash_advances_to_review,
-    (SELECT COUNT(*) FROM lot_project_reservation_history WHERE refund_amount > 0 AND (refund_date IS NULL OR refund_reference IS NULL) AND cancelled_at <= ?) AS refunds_to_review`;
+    ${UNDATED_REFUND_COUNT}`;
   const [checks]=await connection.query(checksSql,FINANCE_SALARY_SOURCE === 'external' ? [end,end,end] : [end,end,end,end]);
   const check=checks[0]||{};
   const warnings=[];
@@ -302,7 +306,7 @@ export const loadFinanceSummary = async (connection, {from,to,page=1,allTransact
     if (hrSync?.cash_advances_to_review == null) warnings.push('HR cash-advance status is unavailable; manual reconciliation required.');
     else if (Number(hrSync.cash_advances_to_review)>0) warnings.push('Employee cash advances require payment-date reconciliation.');
   }
-  if(Number(check.refunds_to_review)>0)warnings.push('Some refunds have incomplete payment details.');
+  if(Number(check.refunds_to_review)>0)warnings.push('Some finalized refunds have no payment date and are excluded from Money Out.');
   const pagination=pageFinanceTransactions(summary.transactions,page);
   return {configured:true,opening_balance:0,includes_property_collections:true,sources,...summary,
     ...pagination,transactions:allTransactions?summary.transactions:pagination.transactions,

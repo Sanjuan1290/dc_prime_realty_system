@@ -29,3 +29,4 @@ export const authenticateUser = async (req,res,next) => {
   } catch (err) { if (['JsonWebTokenError','TokenExpiredError','NotBeforeError'].includes(err.name)) return denial(res,401,'HR_AUTH_INVALID'); return next(err); }
 };
 export const requirePermission = permission => (req,res,next) => req.authUser?.permissions?.has(permission) ? next() : denial(res,403,'HR_PERMISSION_DENIED');
+export const requireAnyPermission = (...permissions) => (req,res,next) => permissions.some(permission => req.authUser?.permissions?.has(permission)) ? next() : denial(res,403,'HR_PERMISSION_DENIED');
