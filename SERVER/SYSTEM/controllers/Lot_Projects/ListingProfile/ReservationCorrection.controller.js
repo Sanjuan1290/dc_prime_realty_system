@@ -1,6 +1,7 @@
 import { beginHeadReviewTransaction, commitHeadReviewTransaction } from '../../../services/headReviewEdit.service.js';
 import { isOwnerAdministrator } from '../../../config/permissions.js';
 import bcrypt from 'bcrypt';
+import { assertIndividualListing } from '../_shared/listingCombinations.js';
 import {
   db,
   getErrorMessage,
@@ -827,6 +828,7 @@ export const correctReservationUnit = async (req, res) => {
       [project.lot_project_id, lockIds[0], lockIds[1]]
     )
     if (lockedRows.length !== 2) throw Object.assign(new Error('One of the selected units no longer exists in this project.'), { statusCode: 409 })
+    for (const id of lockIds) await assertIndividualListing(connection, id)
 
     const { source, bundle, safety } = await loadCorrectionContext(connection, project, listingLookup, { forUpdate: true })
     if (!safety.eligible && !safety.controlledEligible) throw Object.assign(new Error(safety.reasons.join(' ')), { statusCode: 409 })

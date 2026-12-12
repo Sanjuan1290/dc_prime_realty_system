@@ -1,6 +1,7 @@
 import { isOwnerAdministrator } from '../../../config/permissions.js';
 import crypto from 'node:crypto';
 
+import { combinationAvailable, loadActiveCombination } from '../_shared/listingCombinations.js';
 import {
   db,
   getAuthenticatedUser,
@@ -220,6 +221,15 @@ export const getLotProjectListingAccountHistory = async (req, res) => {
     if (!(await tableExists(connection, 'lot_project_accounts'))) {
       return res.json({ success: true, data: [], currentAccountId: null, migrationRequired: true });
     }
+    const hasCombinations = await combinationAvailable(connection);
+    const combination = hasCombinations ? await loadActiveCombination(connection, listing.lot_project_listing_id) : null;
+    const memberAccountFilter = hasCombinations ? `OR EXISTS (
+      SELECT 1 FROM lot_project_combination_accounts link
+      JOIN lot_project_listing_combinations g ON g.id = link.combination_id
+      WHERE link.account_id = account.lot_project_account_id AND g.project_id = account.lot_project_id
+        AND JSON_CONTAINS(g.members, JSON_OBJECT('id', CAST(? AS UNSIGNED)))
+    )` : '';
+    const currentAccountId = combination?.accountId || Number(listing.current_account_id) || null;
 
     const [rows] = await connection.query(
       `
@@ -236,15 +246,15 @@ export const getLotProjectListingAccountHistory = async (req, res) => {
         FROM lot_project_accounts account
         LEFT JOIN lot_project_client_profiles profile
           ON profile.lot_project_client_profile_id = account.lot_project_client_profile_id
-        WHERE account.lot_project_listing_id = ?
+        WHERE account.lot_project_id = ? AND (account.lot_project_listing_id = ? ${memberAccountFilter})
         ORDER BY account.created_at DESC, account.lot_project_account_id DESC
       `,
-      [listing.lot_project_listing_id]
+      [project.lot_project_id, listing.lot_project_listing_id, ...(hasCombinations ? [listing.lot_project_listing_id] : [])]
     );
 
     return res.json({
       success: true,
-      currentAccountId: listing.current_account_id ? Number(listing.current_account_id) : null,
+      currentAccountId,
       unitId: listing.lot_project_listing_unit_id,
       data: rows.map((row) => ({
         id: Number(row.lot_project_account_id),
@@ -267,7 +277,7 @@ export const getLotProjectListingAccountHistory = async (req, res) => {
         verifiedPaymentTotal: Number(row.verified_payment_total || 0),
         documentCount: Number(row.document_count || 0),
         commissionCount: Number(row.commission_count || 0),
-        isCurrent: Number(listing.current_account_id || 0) === Number(row.lot_project_account_id),
+        isCurrent: currentAccountId === Number(row.lot_project_account_id),
       })),
     });
   } catch (error) {

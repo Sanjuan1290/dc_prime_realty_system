@@ -1,6 +1,7 @@
 import { sendBuyerFormSubmissionNotice } from './buyerFormSubmissionNotice.js';
 import { toBusinessInstant } from '../../../utils/businessDateTime.js';
 import { isResendConfigured, sendEmail } from '../../../services/email.service.js';
+import { assertIndividualListing } from '../_shared/listingCombinations.js';
 import {
   db,
   getErrorMessage,
@@ -276,6 +277,7 @@ export const createBuyerFormLink = async (req, res) => {
       return res.status(400).json({ message: 'A buyer form link can only be created for an available unit.' });
     }
 
+    await assertIndividualListing(connection, listing.lot_project_listing_id);
     await expireBuyerFormLinks(connection, listing.lot_project_listing_id);
     await revokeOpenBuyerFormLinks(connection, listing.lot_project_listing_id, { status: 'superseded' });
 
@@ -728,6 +730,7 @@ export const submitPublicBuyerForm = async (req, res) => {
     }
 
     const profile = sanitizeBuyerProfilePayload(validation.profile);
+    await assertIndividualListing(connection, record.lot_project_listing_id);
     const userAgent = String(req.headers['user-agent'] || '').slice(0, 255) || null;
     const [insertResult] = await connection.query(
       `

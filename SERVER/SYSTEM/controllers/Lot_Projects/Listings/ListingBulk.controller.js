@@ -1,5 +1,6 @@
 import {createBulkListingReview} from '../../../services/bulkListingReview.service.js';
 import {createHash} from 'node:crypto';
+import { assertIndividualListing } from '../_shared/listingCombinations.js';
 import {
   db, getProjectBySlug, getErrorMessage, mapListingRow, tableExists,
 } from '../_shared/lotProject.shared.js';
@@ -218,6 +219,7 @@ export const applyBulkListingEdit = async (req, res) => {
       return res.status(409).json({ message: 'Some rows need correction. Read the messages below, fix the Excel file, and validate again. No changes were saved.', errors: plan.errors });
     }
     if (!plan.changed.length) { await connection.rollback(); return res.status(400).json({ message: 'No listing values were changed.' }); }
+    for (const item of plan.changed) await assertIndividualListing(connection, item.listing.lot_project_listing_id);
     // One protected approval covers the exact mixed batch; inventory remains
     // unchanged until the required Operations Head approval is consumed.
     const rows = plan.changed.map((item) => {

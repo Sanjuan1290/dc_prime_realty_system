@@ -1,4 +1,5 @@
 import express from 'express';
+import { createListingCombination, previewListingCombination, uncombineListings } from '../../controllers/Lot_Projects/Listings/ListingCombinations.controller.js';
 import {
   getNetworkProfitSignedCopy, createNetworkProfitSignedUploadSignature,
   saveNetworkProfitSignedCopy, getNetworkProfitSignedContent, getNetworkProfitSignedAccessStatus,
@@ -203,6 +204,9 @@ router.get('/lot-projects/:projectSlug/dashboard', requirePermission(PERMISSIONS
 router.get('/lot-projects/:projectSlug/price-list', requirePermission(PERMISSIONS.SYSTEM_PROJECTS_PRINT_PRICE_LIST), getLotProjectPriceList);
 router.post('/lot-projects/:projectSlug/price-list/print-audit', requirePermission(PERMISSIONS.SYSTEM_PROJECTS_PRINT_PRICE_LIST), auditLotProjectPriceListPrint);
 router.get('/lot-projects/:projectSlug/listings', requirePermission(PERMISSIONS.LOT_LISTINGS_VIEW), getLotProjectListings);
+router.post('/lot-projects/:projectSlug/combinations/preview', requirePermission(PERMISSIONS.LOT_LISTINGS_EDIT), previewListingCombination);
+router.post('/lot-projects/:projectSlug/combinations', requirePermission(PERMISSIONS.LOT_LISTINGS_EDIT), createListingCombination);
+router.post('/lot-projects/:projectSlug/combinations/:combinationId/uncombine', requirePermission(PERMISSIONS.LOT_LISTINGS_EDIT), uncombineListings);
 router.get('/lot-projects/:projectSlug/listing-bulk/export', requirePermission(PERMISSIONS.LOT_LISTINGS_VIEW), getBulkListingExport);
 router.post('/lot-projects/:projectSlug/listing-bulk/export-audit', requirePermission(PERMISSIONS.LOT_LISTINGS_VIEW), auditBulkListingExport);
 router.get('/lot-projects/:projectSlug/listing-bulk/history', requirePermission(PERMISSIONS.LOT_LISTINGS_EDIT), getBulkListingHistory);

@@ -184,7 +184,7 @@ const ProjectPriceListPrintPage = () => {
                 return (
                   <tr key={listing.id || listing.unitCode}>
                     <td className="border border-black px-1 py-1 text-center font-bold">{index + 1}</td>
-                    <td className="border border-black px-1 py-1 text-center font-black">{listing.unitCode || '-'}</td>
+                    <td className="border border-black px-1 py-1 text-center font-black">{listing.unitCode || '-'}{listing.combination ? <div className="font-normal">{listing.combination.members.map(member => member.unitId).join(', ')}</div> : null}</td>
                     <td className="border border-black px-1 py-1 text-center font-bold">{listing.status || '-'}</td>
                     <td className="border border-black px-1 py-1 text-center uppercase">{listing.lotType || '-'}</td>
                     <td className="border border-black px-1 py-1 text-right">{areaFormatter.format(values.area)}</td>
@@ -192,10 +192,10 @@ const ProjectPriceListPrintPage = () => {
                     <td className="border border-black px-1 py-1 text-right">{money(values.cashSellingPrice)}</td>
                     <td className="border border-black px-1 py-1 text-right font-bold">{money(values.installmentPricePerSqm)}</td>
                     <td className="border border-black px-1 py-1 text-right">{money(values.installmentSellingPrice)}</td>
-                    <td className="border border-black px-1 py-1 text-right font-bold">{money(values.reservationFee)}</td>
-                    <td className="border border-black px-1 py-1 text-right">{money(values.netAfterReservation)}</td>
+                    <td className="border border-black px-1 py-1 text-right font-bold">{listing.combination && listing.reservationFee == null ? 'Confirm fee' : money(values.reservationFee)}</td>
+                    <td className="border border-black px-1 py-1 text-right">{listing.combination && listing.reservationFee == null ? '—' : money(values.netAfterReservation)}</td>
                     <td className="border border-black px-1 py-1 text-center">{straightPaymentMonths}</td>
-                    <td className="border border-black px-1 py-1 text-right font-black">{money(values.straightPaymentMonthly)}</td>
+                    <td className="border border-black px-1 py-1 text-right font-black">{listing.combination && listing.reservationFee == null ? '—' : money(values.straightPaymentMonthly)}</td>
                   </tr>
                 )
               }) : (

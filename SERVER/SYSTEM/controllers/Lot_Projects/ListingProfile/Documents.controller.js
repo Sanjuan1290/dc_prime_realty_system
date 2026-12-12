@@ -1,5 +1,6 @@
 import { beginHeadReviewTransaction, commitHeadReviewTransaction } from '../../../services/headReviewEdit.service.js';
 import { isOwnerAdministrator } from '../../../config/permissions.js';
+import { assertIndividualListing, loadAccountCombination } from '../_shared/listingCombinations.js';
 import {
   db,
   getErrorMessage,
@@ -179,6 +180,23 @@ const getDocumentContext = async (connection, req) => {
     return { errorStatus: 409, errorMessage: 'Cancelled buyer documents are read-only.' };
   }
 
+  const combination = listing.lot_project_account_id
+    ? await loadAccountCombination(connection, project.lot_project_id, listing.lot_project_account_id)
+    : null;
+  if (combination) {
+    const [[document]] = await connection.query(
+      `SELECT cd.lot_project_client_document_id AS lot_project_listing_document_id, d.document_id, d.document_code,
+              d.document_name, d.document_responsible_party
+         FROM lot_project_client_documents cd JOIN documents d ON d.document_id = cd.document_id
+        WHERE cd.lot_project_account_id = ? AND cd.lot_project_client_document_id = ?`,
+      [listing.lot_project_account_id, documentLookup]
+    );
+    if (!document) return { errorStatus: 404, errorMessage: 'Document requirement not found for this account.' };
+    const saved = combination.documents.find(requirement => Number(requirement.document_id || requirement.id) === Number(document.document_id));
+    document.lot_project_listing_document_responsible_party = saved?.responsible_party || saved?.responsibleParty;
+    return { project, listing, document };
+  }
+
   const [documentRows] = await connection.query(
     `
       SELECT
@@ -268,6 +286,8 @@ export const updateLotProjectListingDocumentRequirements = async (req, res) => {
     const cleanDocuments = [...documentMap.values()];
 
     if (!(await beginHeadReviewTransaction(connection, req, res))) return;
+    await connection.query('SELECT lot_project_listing_id FROM lot_project_listings WHERE lot_project_listing_id = ? FOR UPDATE', [listing.lot_project_listing_id]);
+    await assertIndividualListing(connection, listing.lot_project_listing_id);
 
     const savedBefore = await captureListingReviewSnapshot(connection, listing.lot_project_listing_id);
 

@@ -16,6 +16,7 @@ import {
 } from '../_shared/lotProject.shared.js';
 import { writeAuditLog } from '../../System/auditLogs.controller.js';
 import { loadProjectPerformance } from './reportPerformance.service.js';
+import { combinationAvailable, groupSaleableListings, loadProjectCombinations } from '../_shared/listingCombinations.js';
 
 const toNumber = (value) => Number(value || 0);
 const roundMoney = (value) => Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
@@ -657,13 +658,23 @@ export const getLotProjectDashboard = async (req, res) => {
       : 'c.released_commission_amount';
     const releaseDeductionExpr = '0';
 
-    const inventoryTcpExpr = hasSelectedContractTcp
+    const hasCombinations = await combinationAvailable(connection);
+    const listingTcpExpr = hasSelectedContractTcp
       ? `CASE
           WHEN l.lot_project_listing_status IN ('sold', 'pending_for_cancellation', 'cancelled')
             THEN COALESCE(cp.soa_selected_tcp, l.lot_project_listing_tcp)
           ELSE l.lot_project_listing_tcp
         END`
       : 'l.lot_project_listing_tcp';
+    const inventoryTcpExpr = hasCombinations && hasSelectedContractTcp
+      ? `CASE WHEN l.lot_project_listing_status IN ('sold','pending_for_cancellation','cancelled')
+                    AND EXISTS (SELECT 1 FROM lot_project_active_combination_members m
+                      JOIN lot_project_listing_combinations g ON g.id = m.combination_id
+                      JOIN lot_project_listings primary_unit ON primary_unit.lot_project_listing_id = g.primary_listing_id
+                      WHERE m.listing_id = l.lot_project_listing_id AND g.primary_listing_id <> l.lot_project_listing_id
+                        AND primary_unit.current_account_id IS NOT NULL)
+               THEN 0 ELSE ${listingTcpExpr} END`
+      : listingTcpExpr;
 
     const [summaryRows] = await connection.query(
       `
@@ -1359,6 +1370,7 @@ export const getLotProjectDashboard = async (req, res) => {
     // Keep groupPerformance untouched for the original Network Sales Comparison chart.
     const performanceRankings = hasCommissions && hasCommissionReleases && hasPayments && hasClientProfiles
       ? await loadProjectPerformance(connection, project.lot_project_id, dateRange.from, dateRange.to, {
+          hasCombinationAccounts: await tableExists(connection, 'lot_project_combination_accounts'),
           hasProfit: await tableExists(connection, 'lot_project_network_profit_accounts')
             && await tableExists(connection, 'lot_project_network_profit_releases'),
         })
@@ -1578,15 +1590,11 @@ export const getLotProjectPriceList = async (req, res) => {
       [project.lot_project_id, ...statusParams]
     );
 
-    return res.json({
-      success: true,
-      data: {
-        project: projectPayload,
-        listings: rows.map(mapListingRow),
-        statusFilter,
-        printedAt,
-      },
-    });
+    const data = { project: projectPayload, listings: rows.map(mapListingRow), statusFilter, printedAt };
+    if (await combinationAvailable(connection)) {
+      data.listings = groupSaleableListings(data.listings, await loadProjectCombinations(connection, project.lot_project_id));
+    }
+    return res.json({ success: true, data });
   } catch (error) {
     return res.status(500).json({ success: false, message: getErrorMessage(error) });
   } finally {

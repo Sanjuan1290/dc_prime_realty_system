@@ -75,7 +75,7 @@ const SOAPrintPage = () => {
               />
               <SOAInfoRow
                 label="Unit No:"
-                value={getValue(listing, ['unit_id', 'unitCode'], '-')}
+                value={listing.combinationLabel || getValue(listing, ['unit_id', 'unitCode'], '-')}
               />
 
               <h3 className="border-b-2 border-black py-1 text-center text-base font-black">

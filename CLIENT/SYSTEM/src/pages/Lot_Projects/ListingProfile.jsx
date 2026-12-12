@@ -19,6 +19,8 @@ import {
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
 import StatusAlert from '../../components/Shared/StatusAlert'
+import ConfirmActionModal from '../../components/Shared/ConfirmActionModal'
+import CombinedListingDetails from '../../components/Lot_Projects/ListingComponents/CombinedListingDetails'
 import TabErrorBoundary from '../../components/Shared/TabErrorBoundary'
 import UnitStatus from '../../components/Lot_Projects/ListingProfileComponents/UnitStatus/UnitStatus'
 import ClientProfile from '../../components/Lot_Projects/ListingProfileComponents/ClientProfile/ClientProfile'
@@ -167,6 +169,7 @@ const ListingProfile = () => {
   const [buyerFormNotice, setBuyerFormNotice] = useState(null)
   const [showHoldModal, setShowHoldModal] = useState(false)
   const [showReservationCorrectionModal, setShowReservationCorrectionModal] = useState(false)
+  const [showUncombine, setShowUncombine] = useState(false)
   const [alert, setAlert] = useState(null)
 
   const visibleTabs = useMemo(() => tabs.filter((tab) => {
@@ -197,6 +200,15 @@ const ListingProfile = () => {
   })
 
   const profile = profileQuery.data?.data || {}
+  const combination = profile.combination
+  const primaryListingId = combination?.primaryListingId
+  useEffect(() => {
+    if (primaryListingId && Number(listingId) !== primaryListingId && !reviewView) {
+      const base = `/portal/lot-projects/${projectSlug}/listings/${primaryListingId}`
+      const query = searchParams.toString()
+      navigate(`${base}${accountId ? `/accounts/${accountId}` : ''}${query ? `?${query}` : ''}`, { replace: true })
+    }
+  }, [accountId, listingId, navigate, primaryListingId, projectSlug, reviewView, searchParams])
   const account = profile.account || null
   // A review record is strictly read-only. The normal page fetch is still
   // protected by its existing project/account permissions.
@@ -251,7 +263,16 @@ const ListingProfile = () => {
   // get a Head approval request, Super Admin is the emergency fallback.
   const canEditProtectedListing = isSuperAdmin || ['operations_head', 'operations_staff'].includes(user?.role)
   const canEditListing = Boolean(!readOnly && canEditListingPermission && (listingIsFreelyEditableInventory || canEditProtectedListing))
-  const canEditListingRequirements = Boolean(!readOnly && canUpdateBuyerDocuments && listingIsFreelyEditableInventory)
+  const canEditListingRequirements = Boolean(!combination && !readOnly && canUpdateBuyerDocuments && listingIsFreelyEditableInventory)
+  const uncombineMutation = useMutation({
+    mutationFn: () => useFetchPost(`/projects/lot-projects/${projectSlug}/combinations/${combination.id}/uncombine`, {}, { confirmationHandled: 'compact' }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['lot-listings', projectSlug] })
+      queryClient.invalidateQueries({ queryKey: ['lot-dashboard', projectSlug] })
+      queryClient.invalidateQueries({ queryKey: ['lot-listing-profile', projectSlug] })
+      navigate(`/portal/lot-projects/${projectSlug}/listings`)
+    },
+  })
 
   const reserveDocumentsQuery = useQuery({
     queryKey: ['documents'],
@@ -416,16 +437,16 @@ const ListingProfile = () => {
     mutationFn: (payload) => {
       const { reviewData = {}, ...requestPayload } = payload || {}
 
-      return useFetchPost(`/projects/lot-projects/${projectSlug}/listings/${listingId}/reserve`, requestPayload, {
+      return useFetchPost(`/projects/lot-projects/${projectSlug}/listings/${listingId}/reserve`, { ...requestPayload, ...(combination ? { combinationId: combination.id } : {}) }, {
         doubleCheck: {
           type: 'reservation',
           summary: `${project?.name || project?.lot_project_name || 'Project'} · ${listing?.unit_id || listing?.unitCode || listingId}`,
           data: {
             listing: {
               project: project?.name || project?.lot_project_name || listing?.project_name || '-',
-              unit: listing?.unit_id || listing?.unitCode || listingId,
+              unit: combination?.reference || listing?.unit_id || listing?.unitCode || listingId,
               lotType: listing?.lot_type || listing?.lotType || '-',
-              areaSqm: listing?.lotAreaSqm || listing?.lot_project_listing_area_sqm || listing?.area || '-',
+              areaSqm: combination?.area || listing?.lotAreaSqm || listing?.lot_project_listing_area_sqm || listing?.area || '-',
             },
             buyerProfile: requestPayload?.clientProfile || {},
             documentRequirements: (requestPayload?.documents || []).map((document) => ({
@@ -520,7 +541,7 @@ const ListingProfile = () => {
 
   const holdListingMutation = useMutation({
     mutationFn: (payload) =>
-      useFetchPatch(`/projects/lot-projects/${projectSlug}/listings/${listingId}/hold`, payload, { confirmationHandled: 'compact' }),
+      useFetchPatch(`/projects/lot-projects/${projectSlug}/listings/${listingId}/hold`, { ...payload, combinationId: combination?.id }, { confirmationHandled: 'compact' }),
     onMutate: (payload) => {
       setAlert({ type: 'loading', message: `Holding unit for ${payload.clientName || 'client'}...` })
     },
@@ -539,7 +560,7 @@ const ListingProfile = () => {
 
   const unholdListingMutation = useMutation({
     mutationFn: () =>
-      useFetchPatch(`/projects/lot-projects/${projectSlug}/listings/${listingId}/unhold`, {}, { confirmationHandled: 'compact' }),
+      useFetchPatch(`/projects/lot-projects/${projectSlug}/listings/${listingId}/unhold`, { combinationId: combination?.id }, { confirmationHandled: 'compact' }),
     onMutate: () => {
       setAlert({ type: 'loading', message: 'Returning listing to available...' })
     },
@@ -724,9 +745,9 @@ const ListingProfile = () => {
 
   const isHeld = listing.rawStatus === 'hold' || listing.listing_status === 'Hold'
   const canHold = listing.rawStatus === 'available' || listing.listing_status === 'Available'
-  const canReserveInventory = listing.rawStatus === 'available' || listing.listing_status === 'Available'
+  const canReserveInventory = listing.rawStatus === 'available' || listing.listing_status === 'Available' || (combination && listing.rawStatus === 'hold' && !pendingBuyerFormSubmission)
   const isBuyerFormHold = Boolean(isHeld && pendingBuyerFormSubmission)
-  const canManageBuyerForm = Boolean(canUpdateBuyerDocuments && canReserveInventory && !buyerForm.migrationRequired)
+  const canManageBuyerForm = Boolean(!combination && canUpdateBuyerDocuments && canReserveInventory && !buyerForm.migrationRequired)
   const hasActiveBuyerFormLink = ['active', 'opened'].includes(String(currentBuyerFormLink?.status || '').toLowerCase())
   const canManageDocuments = Boolean(!readOnly && canUpdateBuyerDocuments && listing.hasClientProfile && listing.canEditBuyerProfile)
 
@@ -777,7 +798,7 @@ const ListingProfile = () => {
               <p className="text-xs font-black uppercase tracking-wide text-blue-700">{historicalAccount ? 'Historical Buyer Account' : 'Listing Details'}</p>
 
               <h1 className="mt-1 text-2xl font-black text-slate-950 sm:text-3xl">
-                {listing.unit_id || listing.unitCode || '-'}
+                {combination?.reference || listing.unit_id || listing.unitCode || '-'}
               </h1>
 
               {listing.buyer_name || listing.buyerName || listing.clientName || account?.buyerName ? (
@@ -811,7 +832,7 @@ const ListingProfile = () => {
             <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
               <p className="text-xs font-black uppercase text-slate-500">TCP</p>
               <p className="mt-1 text-sm font-black text-slate-950">
-                {typeof listing.tcp === 'string' ? listing.tcp : money(listing.tcpAmount || listing.tcp)}
+                {combination && !account ? money(combination.installmentTcp) : typeof listing.tcp === 'string' ? listing.tcp : money(listing.tcpAmount || listing.tcp)}
               </p>
             </div>
 
@@ -899,6 +920,14 @@ const ListingProfile = () => {
         </div>
       </section>
 
+      {combination && !reviewView ? <section className="rounded-2xl border border-slate-200 bg-white p-5">
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <h2 className="text-base font-bold">{combination.members.length} included lots</h2>
+          {!readOnly && canEditListingPermission && !account && ['available', 'hold'].includes(combination.status) ? <button type="button" className="rounded-lg border px-3 py-2 text-sm font-bold" onClick={() => { uncombineMutation.reset(); setShowUncombine(true) }}>Uncombine</button> : null}
+        </div>
+        <CombinedListingDetails combination={combination} />
+      </section> : null}
+
       <section className="overflow-x-auto rounded-2xl border border-slate-200 bg-white p-2 shadow-sm">
         <div className="flex min-w-max gap-2">
           {visibleTabs.map((tab) => {
@@ -933,7 +962,7 @@ const ListingProfile = () => {
           libraryDocuments={documentLibrary}
           projectDefaultDocuments={project.defaultDocuments || []}
           onSave={(payload) => updateListingMutation.mutateAsync(payload)}
-          canEditListing={canEditListing}
+          canEditListing={canEditListing && !combination}
           canAdjustCommission={canAdjustCommission}
           canChangeAssignedSeller={canChangeAssignedSeller}
           buyerAccountId={account?.id || null}
@@ -947,7 +976,7 @@ const ListingProfile = () => {
           onRequestCancellationCode={(payload) => requestCancellationCodeMutation.mutateAsync(payload)}
           onRequestCommissionAdjustmentCode={(payload) => requestCommissionAdjustmentCodeMutation.mutateAsync(payload)}
           onAdjustCommission={(payload) => adjustCommissionMutation.mutateAsync(payload)}
-          canCorrectReservation={canCorrectReservation}
+          canCorrectReservation={canCorrectReservation && !combination}
           onCorrectReservation={() => setShowReservationCorrectionModal(true)}
           isSaving={updateListingMutation.isPending}
           isRequestingCancellationCode={requestCancellationCodeMutation.isPending}
@@ -1044,7 +1073,9 @@ const ListingProfile = () => {
       ) : null}
       </TabErrorBoundary>
 
-      {!readOnly && showReservationCorrectionModal ? (
+      <ConfirmActionModal open={showUncombine} title="Uncombine listings?" message="Any temporary package hold will end and the lots will become individually available." confirmLabel="Uncombine" tone="primary" isPending={uncombineMutation.isPending} notice={uncombineMutation.isError ? { type: 'error', message: uncombineMutation.error.message } : null} onConfirm={() => uncombineMutation.mutate()} onClose={() => setShowUncombine(false)} />
+
+      {!combination && !readOnly && showReservationCorrectionModal ? (
         <ReservationCorrectionModal
           open
           projectSlug={projectSlug}
@@ -1074,7 +1105,9 @@ const ListingProfile = () => {
 
       {!readOnly && canReservePermission && showReserveModal ? (
         <ReserveListingModal
-          listing={listing}
+          listing={combination ? { ...listing, unit_id: combination.reference, unitCode: combination.reference,
+            combinationMembers: combination.members, lotAreaSqm: combination.area, reservationFee: combination.reservationFee,
+            lmfRate: combination.lmfRate } : listing}
           client={reserveMode === 'submission-review' ? pendingBuyerFormSubmission?.submittedPayload || {} : client}
           mode={reserveMode}
           buyerFormSubmissionId={reserveMode === 'submission-review' ? pendingBuyerFormSubmission?.id : null}

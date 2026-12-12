@@ -113,7 +113,7 @@ const ReserveListingModal = ({
   const [paymentForm, setPaymentForm] = useState({
     sellerId: '',
     modeOfPayment: 'installment',
-    reservationFee: String(listing?.reservationFee || '50000'),
+    reservationFee: listing?.combinationMembers ? String(listing.reservationFee ?? '') : String(listing?.reservationFee || '50000'),
     startingDate: todayISO(),
     firstDueDate: todayISO(),
     isHistoricalEntry: false,
@@ -154,7 +154,7 @@ const ReserveListingModal = ({
       listing,
       paymentForm.modeOfPayment,
       Number(paymentForm.saleDiscountPercentage || 0),
-      paymentForm.legalMiscFeeRate
+      listing?.combinationMembers && Number(paymentForm.legalMiscFeeRate) === Number(listing.lmfRate) ? null : paymentForm.legalMiscFeeRate
     ),
     [
       listing,

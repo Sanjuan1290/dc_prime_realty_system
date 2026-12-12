@@ -1,0 +1,196 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { test } from 'node:test';
+import mysql from 'mysql2/promise';
+import jwt from 'jsonwebtoken';
+import { getListingPricingForMode } from '../controllers/Lot_Projects/_shared/listingPricing.js';
+import { getListingPricingForMode as previewPricing } from '../../../CLIENT/SYSTEM/src/utils/listingPricing.js';
+import { buildPerformanceRankings } from '../controllers/Lot_Projects/Dashboard/reportPerformance.service.js';
+
+test('combined pricing sums member TCPs and seller reporting counts lots once', () => {
+  const listing = { combinationMembers: [
+    { area: 100, installmentPricePerSqm: 4000, cashPricePerSqm: 3800, lmfRate: 5 },
+    { area: 150, installmentPricePerSqm: 3000, cashPricePerSqm: 2800, lmfRate: 7 },
+  ] };
+  for (const mode of ['installment', 'cash']) {
+    assert.deepEqual(previewPricing(listing, mode, 3), getListingPricingForMode(listing, mode, 3));
+  }
+  assert.equal(getListingPricingForMode(listing).tcp, 901500);
+  const sale = { account_id: 1, seller_id: 10, unit_count: 2, sale_amount: 901500, cash_collected: 50000 };
+  const result = buildPerformanceRankings({ sales: [sale, sale] });
+  assert.equal(result.sellerPerformance[0].units, 2);
+  assert.equal(result.sellerPerformance[0].salesAmount, 901500);
+  assert.equal(result.sellerPerformance[0].cashCollected, 50000);
+});
+
+const integration = process.env.QA_COMBINED_LISTINGS_MYSQL_PORT === '33428' ? test : test.skip;
+
+integration('isolated MySQL combined listing preview, hold, uncombine and reservation lifecycle', { timeout: 90000 }, async t => {
+  const host = '127.0.0.1';
+  const port = 33428;
+  const database = 'dc_prime_combined_listings_qa';
+  const username = 'qa_combined_listings';
+  const password = randomBytes(24).toString('hex');
+  const admin = await mysql.createConnection({ host, port, user: 'root', multipleStatements: true, dateStrings: true });
+  let schemaCreated = false;
+  let userCreated = false;
+  let pool;
+  t.after(async () => {
+    await pool?.end();
+    if (userCreated) await admin.query("DROP USER 'qa_combined_listings'@'127.0.0.1'");
+    if (schemaCreated) await admin.query('DROP DATABASE dc_prime_combined_listings_qa');
+    await admin.end();
+  });
+  const [[instance]] = await admin.query('SELECT @@port AS port, @@datadir AS directory');
+  assert.equal(instance.port, port);
+  const qaDirectory = new URL('../../../QA_REPORTS/.runtime/combined-listings-mysql/', import.meta.url);
+  const { fileURLToPath } = await import('node:url');
+  assert.equal(resolve(instance.directory).toLowerCase(), resolve(fileURLToPath(qaDirectory)).toLowerCase());
+  const schema = await readFile(new URL('../../../DATABASES/FRESH_START/01_REALTY_SCHEMA_ONLY_105_TABLES.sql', import.meta.url), 'utf8');
+  assert.equal((await admin.query('SHOW DATABASES LIKE ?', [database]))[0].length, 0);
+  await admin.query(`CREATE DATABASE ${database}`);
+  schemaCreated = true;
+  await admin.query(schema.replace(/^CREATE DATABASE.*;\r?\n/m, '').replace(/dc_prime_realty_system_db/g, database));
+  await admin.query('SET NAMES utf8mb4');
+  const migration = await readFile(new URL('../migrations/20261212_combined_listings.sql', import.meta.url), 'utf8');
+  await admin.query(await readFile(new URL('../migrations/20261209_review_center_priorities.sql', import.meta.url), 'utf8'));
+  await admin.query(migration);
+  await admin.query(migration);
+  await admin.query("CREATE USER 'qa_combined_listings'@'127.0.0.1' IDENTIFIED BY ?", [password]);
+  userCreated = true;
+  await admin.query("GRANT ALL ON dc_prime_combined_listings_qa.* TO 'qa_combined_listings'@'127.0.0.1'");
+  const jwtSecret = randomBytes(32).toString('hex');
+  Object.assign(process.env, { TIDB_HOST: host, TIDB_PORT: String(port), TIDB_USERNAME: username, TIDB_PASSWORD: password, TIDB_DATABASE: database, TIDB_SSL: 'false', JWT_SECRET: jwtSecret });
+  pool = (await import('../db/connect.js')).db;
+
+  const [project] = await admin.query("INSERT INTO lot_projects(lot_project_name,lot_project_slug,lot_project_location,lot_project_location_code) VALUES ('QA Combined','qa-combined','Test','QA')");
+  const [actorRow] = await admin.query("INSERT INTO users(first_name,last_name,email,password_hash,role) VALUES ('QA','Administrator','combined-admin@qa.invalid','synthetic','super_admin')");
+  const token = jwt.sign({ id: actorRow.insertId, authVersion: 0 }, jwtSecret);
+  const [sellerUser] = await admin.query("INSERT INTO users(first_name,last_name,email,password_hash,role) VALUES ('QA','Seller','combined-seller@qa.invalid','synthetic','external_group')");
+  const [group] = await admin.query("INSERT INTO seller_groups(seller_group_name,seller_group_type,seller_group_external_account_user_id) VALUES ('QA Network','external',?)", [sellerUser.insertId]);
+  const [seller] = await admin.query('INSERT INTO accredited_sellers(user_id,seller_group_id) VALUES (?,?)', [sellerUser.insertId, group.insertId]);
+  await admin.query("INSERT INTO seller_group_lot_project_rates(seller_group_id,lot_project_id,commission_structure_type,seller_group_pool_rate) VALUES (?,?,'external',8)", [group.insertId, project.insertId]);
+  const ids = [];
+  for (const [index, area, price] of [[1, 100, 4000], [2, 150, 3000], [3, 250, 2000]]) {
+    const [unit] = await admin.query(
+      `INSERT INTO lot_project_listings(lot_project_id,lot_project_listing_unit_id,lot_project_listing_unit_type,
+          lot_project_listing_area_sqm,lot_project_listing_price_per_sqm,lot_project_listing_installment_price_per_sqm,
+          lot_project_listing_cash_price_per_sqm,lot_project_listing_reservation_fee)
+       VALUES (?,?,'Inner',?,?,?,?,50000)`, [project.insertId, `QA-${index}`, area, price, price, price - 100]);
+    ids.push(unit.insertId);
+  }
+  const [identity] = await admin.query("INSERT INTO documents(document_name) VALUES ('QA Shared ID')");
+  const [lotDocument] = await admin.query("INSERT INTO documents(document_name) VALUES ('QA Lot Plan')");
+  for (const [unitId, documentId] of [[ids[0], identity.insertId], [ids[1], identity.insertId], [ids[2], lotDocument.insertId]]) {
+    await admin.query('INSERT INTO lot_project_listing_documents(lot_project_id,lot_project_listing_id,document_id) VALUES (?,?,?)', [project.insertId, unitId, documentId]);
+  }
+  const listingHandlers = await import('../controllers/Lot_Projects/Listings/ListingCombinations.controller.js');
+  const profileHandlers = await import('../controllers/Lot_Projects/ListingProfile/ListingProfile.controller.js');
+  const { reserveLotProjectListing } = await import('../controllers/Lot_Projects/ListingProfile/ReserveListing.controller.js');
+  const { getLotProjectListings, updateLotProjectListing } = await import('../controllers/Lot_Projects/Listings/Listings.controller.js');
+  const { getLotProjectListingAccountHistory } = await import('../controllers/Lot_Projects/Accounts/Accounts.controller.js');
+  const { createLotProjectListingPayment } = await import('../controllers/Lot_Projects/ListingProfile/PaymentsSOA.controller.js');
+  const call = async (handler, { body = {}, params = {}, query = {} } = {}) => {
+    let status = 200;
+    let result;
+    await handler({ params: { projectSlug: 'qa-combined', ...params }, body, query, headers: { authorization: `Bearer ${token}` },
+      authUser: { id: actorRow.insertId, role: 'super_admin', first_name: 'QA', last_name: 'Administrator' } },
+      { status(code) { status = code; return this; }, json(value) { result = value; return this; } });
+    return { status, ...result };
+  };
+  const ok = (result, code = 200) => { assert.equal(result.status, code, result.message); return result.data; };
+  const combine = async (expectedFee = 50000) => {
+    const preview = ok(await call(listingHandlers.previewListingCombination, { body: { listingIds: ids } }));
+    assert.equal(preview.area, 500);
+    assert.equal(preview.installmentTcp, 1350000);
+    assert.equal(preview.reservationFee, expectedFee);
+    return ok(await call(listingHandlers.createListingCombination, { body: { listingIds: ids, previewVersion: preview.previewVersion } }), 201);
+  };
+  let combination = await combine();
+  const view = await call(getLotProjectListings, { query: { saleablePackages: '1', search: 'QA-3' } });
+  assert.equal(ok(view).length, 1);
+  assert.equal(view.overview.available, 1);
+  assert.equal((await call(profileHandlers.holdLotProjectListing, { body: { clientName: 'QA Buyer' }, params: { listingId: ids[1] } })).status, 409);
+  ok(await call(profileHandlers.holdLotProjectListing, { body: { clientName: 'QA Buyer', combinationId: combination.id }, params: { listingId: ids[0] } }));
+  const getStatuses = async () => (await admin.query('SELECT lot_project_listing_status AS status FROM lot_project_listings ORDER BY lot_project_listing_id'))[0].map(row => row.status);
+  assert.deepEqual(await getStatuses(), ['hold', 'hold', 'hold']);
+  ok(await call(listingHandlers.uncombineListings, { params: { combinationId: combination.id } }));
+  assert.deepEqual(await getStatuses(), ['available', 'available', 'available']);
+  await admin.query('UPDATE lot_project_listings SET lot_project_listing_reservation_fee = 45000 WHERE lot_project_listing_id = ?', [ids[2]]);
+  combination = await combine(null);
+  const body = {
+    combinationId: combination.id,
+    clientProfile: { buyerFirstName: 'Fixture', buyerLastName: 'Buyer', birthDate: '1985-01-02', placeOfBirth: 'Test', citizenship: 'Filipino',
+      gender: 'Male', civilStatus: 'Single', contactNo: '09000000000', presentAddress: 'Test Address', presentZipCode: '4100', employmentStatus: 'Employed', monthlyIncome: '50000' },
+    reservation: { paymentTerms: { sellerId: seller.insertId, reservationFee: 50000, downpaymentPercentage: 20,
+      reservationFeeTreatment: 'apply_to_downpayment', monthlyTerms: 12, downpaymentTerms: 1, interestRate: 0 } },
+  };
+  const attempts = await Promise.all([1, 2].map(() => call(reserveLotProjectListing, { body, params: { listingId: ids[0] } })));
+  assert.deepEqual(attempts.map(attempt => attempt.status).sort(), [201, 409], JSON.stringify(attempts));
+  const reserve = attempts.find(attempt => attempt.status === 201);
+  ok(reserve, 201);
+  assert.deepEqual(await getStatuses(), ['sold', 'sold', 'sold']);
+  assert.notEqual((await call(reserveLotProjectListing, { body, params: { listingId: ids[0] } })).status, 201);
+  assert.equal((await call(listingHandlers.uncombineListings, { params: { combinationId: combination.id } })).status, 409);
+  const [[accountCount]] = await admin.query('SELECT COUNT(*) AS count FROM lot_project_accounts');
+  assert.equal(accountCount.count, 1);
+  const [schedule] = await admin.query('SELECT lot_project_payment_schedule_id, description, due_amount FROM lot_project_payment_schedules WHERE lot_project_account_id = ?', [reserve.account_id]);
+  assert.equal(schedule.filter(row => row.description.includes('Reservation')).length, 1);
+  assert.equal(schedule.reduce((total, row) => total + Math.round(Number(row.due_amount) * 100), 0), 135000000);
+  const feeRow = schedule.find(row => row.description.includes('Reservation'));
+  assert.equal(Number(feeRow.due_amount), 50000);
+  const payment = await call(createLotProjectListingPayment, { params: { listingId: ids[0] }, body: {
+    amount: 50000, paymentType: 'reservation', method: 'Cash', soaRowId: feeRow.lot_project_payment_schedule_id,
+    requestKey: 'combined-listings-qa-one-fee',
+  } });
+  ok(payment, 201);
+  const member = ok(await call(profileHandlers.getLotProjectListingProfile, { params: { listingId: ids[1] } }));
+  assert.equal(member.account.id, reserve.account_id);
+  assert.equal(member.combination.members.length, 3);
+  assert.equal(member.payments.length, 1);
+  assert.equal(member.documents.length, 2);
+  assert.deepEqual(member.documents.find(document => document.document_id === identity.insertId).unitIds, ['QA-1', 'QA-2']);
+  assert.deepEqual(member.documents.find(document => document.document_id === lotDocument.insertId).unitIds, ['QA-3']);
+  const [[originalFee]] = await admin.query('SELECT lot_project_listing_reservation_fee AS fee FROM lot_project_listings WHERE lot_project_listing_id = ?', [ids[2]]);
+  assert.equal(Number(originalFee.fee), 45000);
+  const history = await call(getLotProjectListingAccountHistory, { params: { listingId: ids[2] } });
+  assert.equal(ok(history)[0].id, reserve.account_id);
+  assert.equal(history.currentAccountId, reserve.account_id);
+
+  const listing = { unitCode: 'QA-1', lotType: 'Inner', lotAreaSqm: 100, installmentPricePerSqm: 4000,
+    cashPricePerSqm: 3900, legalMiscRate: 0, annualInterestRate: 0, reservationFee: 50000 };
+  const transition = async (status, statusTransitionAction, fields = {}) => {
+    const payload = { ...listing, status, statusTransitionAction, ...fields };
+    if (['settle_cancellation', 'reset_to_available'].includes(statusTransitionAction)) {
+      const { createSensitiveActionVerification } = await import('../services/sensitiveActionVerification.service.js');
+      const authorization = await import('../services/cancellationVerification.service.js');
+      Object.assign(payload, await createSensitiveActionVerification(admin, { userId: actorRow.insertId,
+        actionType: authorization.CANCELLATION_VERIFICATION_ACTION, entityType: authorization.CANCELLATION_VERIFICATION_ENTITY,
+        entityId: ids[0], reason: 'Synthetic QA cancellation',
+        payload: authorization.buildCancellationVerificationPayload({ actor: { id: actorRow.insertId },
+          project: { id: project.insertId }, listing: { lot_project_listing_id: ids[0], lot_project_listing_unit_id: 'QA-1' },
+          account: { lot_project_account_id: reserve.account_id }, body: payload }),
+      }));
+    }
+    ok(await call(updateLotProjectListing, { body: payload, params: { listingId: ids[0] } }));
+  };
+  await transition('pending_for_cancellation', 'start_cancellation');
+  assert.deepEqual(await getStatuses(), ['pending_for_cancellation', 'pending_for_cancellation', 'pending_for_cancellation']);
+  await transition('sold', 'cancel_cancellation');
+  assert.deepEqual(await getStatuses(), ['sold', 'sold', 'sold']);
+  await transition('pending_for_cancellation', 'start_cancellation');
+  await transition('cancelled', 'settle_cancellation', {
+    cancellationAccountHistoryTreatment: 'keep', cancellationRefundType: 'no_refund', cancellationReason: 'Synthetic QA cancellation',
+  });
+  assert.deepEqual(await getStatuses(), ['cancelled', 'cancelled', 'cancelled']);
+  await transition('available', 'reset_to_available', { confirmSaleDataDeletion: true });
+  assert.deepEqual(await getStatuses(), ['available', 'available', 'available']);
+  ok(await call(listingHandlers.uncombineListings, { params: { combinationId: combination.id } }));
+  const archived = ok(await call(profileHandlers.getLotProjectListingProfile, { params: { listingId: ids[2], accountId: reserve.account_id } }));
+  assert.equal(archived.readOnly, true);
+  assert.equal(archived.combination.members.length, 3);
+  const activity = ok(await call(listingHandlers.listCombinationActivity));
+  assert.equal(activity.length, 4);
+});

@@ -2,6 +2,8 @@ import { isOwnerAdministrator } from '../../../config/permissions.js';
 import bcrypt from 'bcrypt';
 import crypto from 'node:crypto';
 
+import { combinationAvailable, combinationConflict, getCombinationAction, loadAccountCombination, loadActiveCombination, syncCombinationMemberStatus } from '../_shared/listingCombinations.js';
+import { getCombinationDocumentRequirements } from './ReserveListing.controller.js';
 import {
   db,
   getErrorMessage,
@@ -575,7 +577,23 @@ export const getLotProjectListingProfile = async (req, res) => {
     const hasAssignedSellerColumn = await columnExists(connection, 'lot_project_client_profiles', 'assigned_accredited_seller_id');
     const hasSellerPrcNo = await columnExists(connection, 'users', 'prc_no');
     const hasSellerAddress = await columnExists(connection, 'users', 'address');
-    const lookup = getListingLookupWhere(listingLookup);
+    let lookup = getListingLookupWhere(listingLookup);
+    let combination = null;
+    if (await combinationAvailable(connection)) {
+      const [[selected]] = await connection.query(
+        `SELECT l.lot_project_listing_id FROM lot_project_listings l WHERE l.lot_project_id = ? AND ${lookup.sql} LIMIT 1`,
+        [project.lot_project_id, ...lookup.params]
+      );
+      if (selected) {
+        const candidate = isAccountRoute
+          ? await loadAccountCombination(connection, project.lot_project_id, requestedAccountId)
+          : await loadActiveCombination(connection, selected.lot_project_listing_id);
+        if (candidate?.members.some(member => member.id === Number(selected.lot_project_listing_id))) {
+          combination = candidate;
+          lookup = getListingLookupWhere(String(candidate.primaryListingId));
+        }
+      }
+    }
 
     const cadastralSelect = hasListingCadastralLinks
       ? `(
@@ -785,6 +803,9 @@ export const getLotProjectListingProfile = async (req, res) => {
     }
 
     const selectedAccountId = Number(row.lot_project_account_id || 0);
+    const combinationAccount = combination && selectedAccountId
+      ? await loadAccountCombination(connection, project.lot_project_id, selectedAccountId)
+      : null;
     const readOnly = Boolean(
       isAccountRoute && Number(row.current_account_id || 0) !== selectedAccountId
     );
@@ -792,14 +813,15 @@ export const getLotProjectListingProfile = async (req, res) => {
     row.isHistoricalEntry = accountContext.isHistoricalEntry;
     row.isAccountHistory = accountContext.isAccountHistory;
 
-    const documents = canViewDocuments
+    let documents = canViewDocuments
       ? await getListingDocuments(
           connection,
           project.lot_project_id,
           row.lot_project_listing_id,
           row.lot_project_client_profile_id,
           slug,
-          selectedAccountId
+          selectedAccountId,
+          { accountDocumentIds: Boolean(combination) }
         )
       : [];
     const payments = canViewPayments
@@ -811,6 +833,17 @@ export const getLotProjectListingProfile = async (req, res) => {
           selectedAccountId
         )
       : [];
+    if (canViewDocuments && combination) {
+      if (selectedAccountId) {
+        const requirements = new Map((combinationAccount?.documents || []).map(document => [Number(document.document_id || document.id), document]));
+        documents = documents.map(document => {
+          const saved = requirements.get(Number(document.document_id));
+          return saved ? { ...document, unitIds: saved.unitIds, requirement: saved.is_required ? 'Required' : 'Optional', responsibleParty: saved.responsibleParty || document.responsibleParty } : document;
+        });
+      } else {
+        documents = await getCombinationDocumentRequirements(connection, project.lot_project_id, combination);
+      }
+    }
     const soaRows = canViewPayments
       ? await getListingSoaRows(
           connection,
@@ -949,6 +982,7 @@ export const getLotProjectListingProfile = async (req, res) => {
         },
         listing: {
           ...mappedListing,
+          ...(combination ? { combinationLabel: `${combination.reference} · ${combination.members.map(member => member.unitId).join(', ')}` } : {}),
           commissionAdjustment: canViewCommissions ? commissionAdjustment : null,
           // Temporary compatibility alias for clients that still read the previous key.
           commissionRecalculation: canViewCommissions ? commissionAdjustment : null,
@@ -968,6 +1002,10 @@ export const getLotProjectListingProfile = async (req, res) => {
             }
           : null,
         readOnly,
+        combination: combination ? { ...combination, documents: undefined,
+          reservationFee: selectedAccountId ? Number(row.soa_reservation_fee ?? combination.reservationFee) : combination.reservationFee,
+          reservation: combinationAccount?.reservation || null,
+        } : null,
         financialSnapshot,
         client: clientProfile,
         soaRows,
@@ -1559,6 +1597,9 @@ export const holdLotProjectListing = async (req, res) => {
     updateParams.push(project.lot_project_id, listing.lot_project_listing_id);
 
     await connection.beginTransaction();
+    const [[lockedListing]] = await connection.query('SELECT lot_project_listing_status FROM lot_project_listings WHERE lot_project_listing_id = ? FOR UPDATE', [listing.lot_project_listing_id]);
+    if (lockedListing?.lot_project_listing_status !== 'available') throw combinationConflict('This listing is no longer available.');
+    const combination = await getCombinationAction(connection, listing.lot_project_listing_id, req.body.combinationId);
 
     await connection.query(
       `
@@ -1577,6 +1618,7 @@ export const holdLotProjectListing = async (req, res) => {
         [listing.lot_project_listing_id]
       );
     }
+    await syncCombinationMemberStatus(connection, combination);
 
     await writeAuditLog(connection, req, {
       action: 'update',
@@ -1624,7 +1666,7 @@ export const holdLotProjectListing = async (req, res) => {
       });
     }
 
-    return res.status(500).json({ message: getErrorMessage(error) });
+    return res.status(error.statusCode || 500).json({ message: getErrorMessage(error) });
   } finally {
     connection.release();
   }
@@ -1684,6 +1726,11 @@ export const unholdLotProjectListing = async (req, res) => {
     updateParams.push(project.lot_project_id, listing.lot_project_listing_id);
 
     await connection.beginTransaction();
+    const [[lockedListing]] = await connection.query('SELECT * FROM lot_project_listings WHERE lot_project_listing_id = ? FOR UPDATE', [listing.lot_project_listing_id]);
+    if (lockedListing?.lot_project_listing_status !== 'hold' || lockedListing.pending_buyer_form_submission_id) {
+      throw combinationConflict('This hold changed. Refresh the listing before releasing it.');
+    }
+    const combination = await getCombinationAction(connection, listing.lot_project_listing_id, req.body.combinationId);
 
     await connection.query(
       `
@@ -1698,6 +1745,7 @@ export const unholdLotProjectListing = async (req, res) => {
     if (buyerFormSchemaAvailable) {
       await resetBuyerFormsForAvailable(connection, listing.lot_project_listing_id);
     }
+    await syncCombinationMemberStatus(connection, combination);
 
     await writeAuditLog(connection, req, {
       action: 'update',
@@ -1725,7 +1773,7 @@ export const unholdLotProjectListing = async (req, res) => {
       sqlMessage: error?.sqlMessage,
     });
 
-    return res.status(500).json({ message: getErrorMessage(error) });
+    return res.status(error.statusCode || 500).json({ message: getErrorMessage(error) });
   } finally {
     connection.release();
   }

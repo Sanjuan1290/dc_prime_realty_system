@@ -1,6 +1,7 @@
 import express from 'express';
 import { authenticateUser, requirePermission } from '../../middleware/auth.middleware.js';
 import { PERMISSIONS } from '../../config/permissions.js';
+import { listCombinationActivity } from '../../controllers/Lot_Projects/Listings/ListingCombinations.controller.js';
 import {returnCorrectedAuditCase} from '../../controllers/System/workflow.controller.js';
 import {getBulkReviewRows,getBulkReviewRowDetails,reviewBulkRows,getBulkApprovalRows} from '../../controllers/System/bulkReview.controller.js';
 import {
@@ -22,6 +23,7 @@ const requireReviewCenterRole = (req,res,next) => {
 };
 
 router.use(authenticateUser);
+router.get('/listing-combination-activity',requireReviewCenterRole,requirePermission(PERMISSIONS.WORKFLOW_REVIEW_CENTER_VIEW),listCombinationActivity);
 router.get('/reviews',requireReviewCenterRole,requirePermission(PERMISSIONS.WORKFLOW_REVIEW_CENTER_VIEW),listOperationalReviews);
 router.get('/summary',requireReviewCenterRole,requirePermission(PERMISSIONS.WORKFLOW_REVIEW_CENTER_VIEW),getReviewCenterSummary);
 router.get('/reviews/:id',requireReviewCenterRole,requirePermission(PERMISSIONS.WORKFLOW_REVIEW_CENTER_VIEW),getOperationalReview);

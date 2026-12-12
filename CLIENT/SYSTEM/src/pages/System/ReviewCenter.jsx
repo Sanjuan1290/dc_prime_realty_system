@@ -567,10 +567,13 @@ const ReviewCenter = () => {
  const owner=['system_admin','super_admin'].includes(actor.role),auditor=actor.role==='auditor',head=Object.values(DEPARTMENT_HEAD_ROLE).includes(actor.role)
  const [tab,setTab]=useState('queue'),[page,setPage]=useState(1),[limit,setLimit]=useState(20),[search,setSearch]=useState(''),[category,setCategory]=useState(''),[approvalPage,setApprovalPage]=useState(1),[opened,setOpened]=useState(null),[notice,setNotice]=useState(null)
  const [approvalStatus,setApprovalStatus]=useState('')
+ const [combinationPage,setCombinationPage]=useState(1)
+ const [showCombinations,setShowCombinations]=useState(false)
  const [filters,setFilters]=useState({})
  const [approvalPriority,setApprovalPriority]=useState(null)
  const enabled=REVIEW_CENTER_ROLES.has(actor.role),root='/portal/'+actor.role
  const staff=DEPARTMENT_STAFF_ROLES.includes(actor.role)
+ const combinationActivity=useQuery({queryKey:['listing-combination-activity',actor.id,combinationPage],queryFn:()=>useFetch(`/workflow/listing-combination-activity?page=${combinationPage}`),enabled:enabled&&showCombinations})
  const approvalsTab=tab==='apr'
  const showCaseSeverity=tab==='cases'||owner
  const managesApprovalPriority=actor.role==='super_admin'||(auditor&&roleHasPermission(actor,PERMISSIONS.WORKFLOW_AUDIT_REVIEW))
@@ -601,6 +604,20 @@ const ReviewCenter = () => {
   <h1 className="text-xl font-black text-slate-950">{owner?'Correction Center':auditor?'Auditor Review Center':head?'Head Review Center':'Review Center'}</h1>
   {notice&&<StatusAlert type={notice.type} message={notice.message} onClose={()=>setNotice(null)}/>}
   {summary.isError&&<StatusAlert type="error" message="Could not load review totals."/>}
+  <section className="rounded-xl border border-slate-200 bg-white p-3">
+    <button type="button" aria-expanded={showCombinations} className="px-2 py-1 text-sm font-bold text-blue-700" onClick={()=>setShowCombinations(value=>!value)}>Combined listing activity</button>
+    {showCombinations ? <div className="mt-2 space-y-2 px-2 text-sm">
+      {combinationActivity.isLoading ? <p>Loading activity…</p> : null}
+      {combinationActivity.isError ? <StatusAlert type="error" message={combinationActivity.error.message} /> : null}
+      {combinationActivity.isSuccess && !combinationActivity.data.data.length ? <p>No combination activity found.</p> : null}
+      {combinationActivity.data?.data.map((entry,index)=><div key={`${entry.reference}-${index}`} className="border-t border-slate-100 py-2">
+        <p className="font-bold">{entry.action} · {entry.reference} · {entry.project}</p>
+        <p>{entry.unitIds.join(', ')}</p>
+        <p className="text-slate-500">{entry.actor || 'Unknown user'} · {fmtDate(entry.occurredAt)} · {titleCase(entry.before)} → {titleCase(entry.after)}</p>
+      </div>)}
+      {combinationPage>1 || combinationActivity.data?.hasMore ? <div className="flex gap-3"><button type="button" disabled={combinationPage===1} onClick={()=>setCombinationPage(value=>value-1)}>Previous</button><span>Page {combinationPage}</span><button type="button" disabled={!combinationActivity.data?.hasMore} onClick={()=>setCombinationPage(value=>value+1)}>Next</button></div> : null}
+    </div> : null}
+  </section>
   {cards.length>0&&<section className="grid grid-cols-2 gap-3 lg:grid-cols-4">{cards.map(([label,value])=><div key={label} className="rounded-xl border border-slate-200 bg-white p-3"><p className="text-xs text-slate-500">{label}</p><p className="mt-1 text-2xl font-black">{summary.isError?'—':Number(value||0)}</p></div>)}</section>}
   <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
     <nav aria-label="Review workspace" className="flex flex-wrap gap-2 border-b p-3">{tabs.map(([key,label])=><button type="button" key={key} aria-pressed={tab===key} onClick={()=>{setTab(key);clearFilters();if(key==='apr'&&tab!=='apr')setApprovalStatus(head?'pending':'')}} className={`min-h-10 rounded-lg px-3 text-sm font-semibold ${tab===key?'bg-blue-700 text-white':'bg-slate-100 text-slate-600'}`}>{label}</button>)}</nav>

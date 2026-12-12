@@ -334,6 +334,7 @@ const Documents = ({
                 <tr key={row.id} className="transition hover:bg-slate-50">
                   <td className="px-4 py-4">
                     <p className="font-black text-slate-950">{row.name}</p>
+                    {row.unitIds?.length ? <p className="mt-1 text-xs font-semibold text-blue-700">Units {row.unitIds.join(', ')}</p> : null}
                     <p className="mt-1 text-xs font-semibold text-slate-500">
                       {row.description || 'Document label for buyer requirements.'}
                     </p>

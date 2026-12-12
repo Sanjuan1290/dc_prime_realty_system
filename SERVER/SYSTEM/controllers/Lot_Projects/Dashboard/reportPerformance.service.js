@@ -50,11 +50,12 @@ export const buildPerformanceRankings = ({ roster = [], sales = [], commissions 
     const group = ensureGroup(sale);
     const saleAmount = amount(sale.sale_amount ?? sale.salesAmount);
     const paid = amount(sale.cash_collected ?? sale.cashCollected);
-    row.units += 1;
+    const units = Number(sale.unit_count || 1);
+    row.units += units;
     row.salesAmount = money(row.salesAmount + saleAmount);
     row.cashCollected = money(row.cashCollected + paid);
     if (group) {
-      group.units += 1;
+      group.units += units;
       group.salesAmount = money(group.salesAmount + saleAmount);
       group.cashCollected = money(group.cashCollected + paid);
     }
@@ -93,7 +94,7 @@ export const buildPerformanceRankings = ({ roster = [], sales = [], commissions 
 };
 
 // Project access is enforced by the existing dashboard route and the resolved project id.
-export const loadProjectPerformance = async (connection, projectId, from, to, { hasProfit = true } = {}) => {
+export const loadProjectPerformance = async (connection, projectId, from, to, { hasProfit = true, hasCombinationAccounts = false } = {}) => {
   const [sales] = await connection.query(`
     SELECT a.lot_project_account_id AS account_id,
            COALESCE(NULLIF(origin.sale_origin_id, 0), origin.main_seller_id, p.assigned_accredited_seller_id) AS seller_id,
@@ -126,6 +127,14 @@ export const loadProjectPerformance = async (connection, projectId, from, to, { 
       AND DATE(COALESCE(a.reservation_date, p.lot_project_client_profile_created_at)) BETWEEN ? AND ?
     ORDER BY a.lot_project_account_id ASC
   `, [projectId, projectId, from, to, projectId, from, to]);
+  if (hasCombinationAccounts && sales.length) {
+    const [unitCounts] = await connection.query(
+      `SELECT link.account_id, JSON_LENGTH(g.members) AS unit_count FROM lot_project_combination_accounts link
+         JOIN lot_project_listing_combinations g ON g.id = link.combination_id WHERE g.project_id = ?`, [projectId]
+    );
+    const unitsByAccount = new Map(unitCounts.map(row => [String(row.account_id), row.unit_count]));
+    for (const sale of sales) sale.unit_count = unitsByAccount.get(String(sale.account_id)) || 1;
+  }
   const [commissions] = await connection.query(`
     SELECT c.accredited_seller_id AS seller_id,
            COALESCE(NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.middle_name, u.last_name)), ''), c.seller_display_name_snapshot, 'Unassigned Seller') AS seller_name,

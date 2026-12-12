@@ -990,7 +990,8 @@ export const getListingDocuments = async (
   listingId,
   clientProfileId,
   projectSlug = '',
-  accountId = 0
+  accountId = 0,
+  { accountDocumentIds = false } = {}
 ) => {
   const hasListingDocuments = await tableExists(connection, 'lot_project_listing_documents');
   const hasClientDocuments = await tableExists(connection, 'lot_project_client_documents');
@@ -1017,7 +1018,7 @@ export const getListingDocuments = async (
     const [accountRows] = await connection.query(
       `
         SELECT
-          COALESCE(lpd.lot_project_listing_document_id, cd.lot_project_client_document_id) AS lot_project_listing_document_id,
+          ${accountDocumentIds ? 'cd.lot_project_client_document_id' : 'COALESCE(lpd.lot_project_listing_document_id, cd.lot_project_client_document_id)'} AS lot_project_listing_document_id,
           cd.document_id,
           COALESCE(lpd.lot_project_listing_document_is_required, 1) AS lot_project_listing_document_is_required,
           COALESCE(lpd.lot_project_listing_document_responsible_party, d.document_responsible_party, 'client') AS lot_project_listing_document_responsible_party,

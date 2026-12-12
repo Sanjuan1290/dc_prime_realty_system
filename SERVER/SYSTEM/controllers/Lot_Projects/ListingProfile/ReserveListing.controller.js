@@ -23,6 +23,7 @@ import {
 import { writeAuditLog } from '../../System/auditLogs.controller.js';
 import { toFormalTitleCase } from '../_shared/buyerProfileText.js';
 import { getListingPricingForMode } from '../_shared/listingPricing.js';
+import { combinationConflict, getCombinationAction, loadActiveCombination, syncCombinationMemberStatus } from '../_shared/listingCombinations.js';
 import { replaceReservationCommissions } from '../Commissions/commissionHierarchy.service.js';
 import {
   attachAccountToProfileRecords,
@@ -257,7 +258,25 @@ export const replaceReservationSchedules = async (connection, projectId, listing
   );
 };
 
-export const insertReservationDocuments = async (connection, projectId, listingId, clientProfileId, requestedDocuments = null) => {
+export const getCombinationDocumentRequirements = async (connection, projectId, group) => {
+  const documents = new Map();
+  const defaults = await getProjectDefaultDocuments(projectId);
+  for (const member of group.members) {
+    const saved = await getSavedListingDocumentRequirements(connection, projectId, member.id);
+    for (const document of saved.length ? saved : defaults) {
+      const id = Number(document.document_id || document.id);
+      const prior = documents.get(id);
+      const required = Boolean(resolveDocumentRequiredFlag(document)) || prior?.requirement === 'Required';
+      documents.set(id, {
+        ...document, id, document_id: id, requirement: required ? 'Required' : 'Optional', is_required: required,
+        unitIds: [...(prior?.unitIds || []), member.unitId],
+      });
+    }
+  }
+  return [...documents.values()];
+};
+
+export const insertReservationDocuments = async (connection, projectId, listingId, clientProfileId, requestedDocuments = null, { persistListing = true } = {}) => {
   if (!(await tableExists(connection, 'lot_project_listing_documents'))) return;
 
   let sourceDocuments = Array.isArray(requestedDocuments) && requestedDocuments.length
@@ -270,14 +289,14 @@ export const insertReservationDocuments = async (connection, projectId, listingI
 
   const cleanDocuments = normalizeDocumentPayload(sourceDocuments);
 
-  await connection.query(
+  if (persistListing) await connection.query(
     `DELETE FROM lot_project_listing_documents WHERE lot_project_listing_id = ?`,
     [listingId]
   );
 
   if (!cleanDocuments.length) return;
 
-  await connection.query(
+  if (persistListing) await connection.query(
     `
       INSERT INTO lot_project_listing_documents (
         lot_project_id,
@@ -384,6 +403,15 @@ export const reserveLotProjectListing = async (req, res) => {
 
     const listing = listingRows[0];
     if (!listing) return res.status(404).json({ message: 'Listing not found.' });
+    const combination = await loadActiveCombination(connection, listing.lot_project_listing_id);
+    if ((combination || req.body.combinationId) && (!combination || combination.id !== Number(req.body.combinationId) || combination.primaryListingId !== Number(listing.lot_project_listing_id))) {
+      throw combinationConflict('Reserve this listing from the current combined package profile.');
+    }
+    if (combination) {
+      listing.combinationMembers = combination.members;
+      listing.lot_project_listing_area_sqm = combination.area;
+      listing.lot_project_listing_lmf_rate = combination.lmfRate;
+    }
     if (!['available', 'hold'].includes(String(listing.lot_project_listing_status || '').toLowerCase())) {
       return res.status(400).json({ message: 'Only available or hold listings can be reserved.' });
     }
@@ -484,7 +512,7 @@ export const reserveLotProjectListing = async (req, res) => {
       listing,
       modeOfPayment,
       saleDiscountPercentage,
-      selectedLmfRate
+      combination && selectedLmfRate === listingLmfRate ? null : selectedLmfRate
     );
     if (contractPricing.pricePerSqm <= 0 || contractPricing.baseSellingPrice <= 0) {
       return res.status(400).json({ message: `The listing does not have a valid ${modeOfPayment} price per SQM.` });
@@ -502,7 +530,10 @@ export const reserveLotProjectListing = async (req, res) => {
     listing.lot_project_listing_lmf_amount = contractPricing.lmfAmount;
     listing.lot_project_listing_tcp = contractPricing.tcp;
 
-    const reservationFee = parseMoneyValue(terms.reservationFee || listing.lot_project_listing_reservation_fee || 0);
+    const reservationFee = parseMoneyValue(terms.reservationFee || (combination ? combination.reservationFee : listing.lot_project_listing_reservation_fee) || 0);
+    if (combination && (!(reservationFee > 0) || reservationFee > contractPricing.tcp)) {
+      return res.status(400).json({ message: 'Enter one package reservation fee greater than zero and no more than the combined price.' });
+    }
     const legalMiscFeeMode = String(terms.legalMiscFeeMode || terms.legalMiscFee || 'include_in_monthly') === 'separate_soa_row'
       ? 'separate_soa_row'
       : 'include_in_monthly';
@@ -602,6 +633,7 @@ export const reserveLotProjectListing = async (req, res) => {
     // The commission service determines whether this is an In-House distributed sale
     // or a single-recipient External Network sale.
     let saleChannel = 'distributed';
+    let assignedSellerName = null;
 
     if (!assignedSellerId) {
       return res.status(400).json({ message: 'Assigned Seller / Group is required.' });
@@ -616,6 +648,7 @@ export const reserveLotProjectListing = async (req, res) => {
             u.id AS user_id,
             u.role,
             u.status AS user_status,
+            CONCAT_WS(' ', u.first_name, u.middle_name, u.last_name) AS seller_name,
             sg.seller_group_name,
             sg.seller_group_type,
             sg.seller_group_external_account_user_id,
@@ -644,6 +677,7 @@ export const reserveLotProjectListing = async (req, res) => {
         });
       }
       saleChannel = isExternalGroupAccount ? 'external_group' : 'distributed';
+      assignedSellerName = isExternalGroupAccount ? assignedSeller.seller_group_name : assignedSeller.seller_name;
       if (assignedSeller.seller_group_status !== 'active') {
         return res.status(400).json({ message: 'The selected group is inactive.' });
       }
@@ -870,6 +904,7 @@ export const reserveLotProjectListing = async (req, res) => {
       return res.status(404).json({ message: 'Listing not found.' });
     }
 
+    const lockedCombination = await getCombinationAction(connection, listing.lot_project_listing_id, req.body.combinationId);
     const lockedStatus = String(lockedListing.lot_project_listing_status || '').toLowerCase();
     if (!['available', 'hold'].includes(lockedStatus)) {
       await connection.rollback();
@@ -885,6 +920,19 @@ export const reserveLotProjectListing = async (req, res) => {
       entityType: 'lot_project_listing',
       entityId: listing.lot_project_listing_id,
     });
+    if (lockedCombination) {
+      if (lockedCombination.accountId) throw combinationConflict('This package already has a buyer account.');
+      const ids = lockedCombination.members.map(member => member.id);
+      const [members] = await connection.query(
+        `SELECT lot_project_listing_id, lot_project_listing_status, current_account_id
+           FROM lot_project_listings WHERE lot_project_listing_id IN (${ids.map(() => '?').join(',')})
+          ORDER BY lot_project_listing_id FOR UPDATE`, ids
+      );
+      if (members.length !== ids.length || members.some(member => member.current_account_id || member.lot_project_listing_status !== lockedStatus)) {
+        throw combinationConflict('Package members changed. Refresh the package before reserving it.');
+      }
+      for (const id of ids.slice(1)) await assertEntityNotReviewLocked(connection, { actor: req.authUser, entityType: 'lot_project_listing', entityId: id });
+    }
 
     let buyerFormSubmission = null;
     if (buyerFormSubmissionId) {
@@ -1039,12 +1087,28 @@ export const reserveLotProjectListing = async (req, res) => {
       reservedAt: new Date(),
     });
 
+    let documents = Array.isArray(req.body.documents) ? req.body.documents : null;
+    if (lockedCombination) {
+      const required = await getCombinationDocumentRequirements(connection, project.lot_project_id, lockedCombination);
+      const merged = new Map((documents || []).map(document => [Number(document.document_id || document.id), document]));
+      for (const document of required) {
+        const chosen = merged.get(document.document_id);
+        merged.set(document.document_id, { ...document, ...chosen, unitIds: document.unitIds,
+          is_required: document.is_required || Boolean(chosen && resolveDocumentRequiredFlag(chosen)) });
+      }
+      documents = [...merged.values()];
+      const reservationSnapshot = { reservationFee, modeOfPayment, tcp: contractPricing.tcp, assignedSellerId, assignedSellerName };
+      await connection.query('INSERT INTO lot_project_combination_accounts (account_id, combination_id, documents, reservation_snapshot) VALUES (?, ?, ?, ?)',
+        [account.accountId, lockedCombination.id, JSON.stringify(documents), JSON.stringify(reservationSnapshot)]);
+      await syncCombinationMemberStatus(connection, lockedCombination);
+    }
     await insertReservationDocuments(
       connection,
       project.lot_project_id,
       listing.lot_project_listing_id,
       clientProfileId,
-      Array.isArray(req.body.documents) ? req.body.documents : null
+      documents,
+      { persistListing: !lockedCombination }
     );
 
     await replaceReservationSchedules(connection, project.lot_project_id, listing, clientProfileId, account.accountId, {
@@ -1258,6 +1322,7 @@ export const reserveLotProjectListing = async (req, res) => {
         buyerType,
         modeOfPayment,
         reservationFee,
+        ...(lockedCombination ? { combinationReference: lockedCombination.reference, unitIds: lockedCombination.members.map(member => member.unitId) } : {}),
         ...(isCash ? {} : dpDiscountAmount != null ? { dpDiscountAmount } : { dpDiscountPercentage }),
         status: 'active',
       },

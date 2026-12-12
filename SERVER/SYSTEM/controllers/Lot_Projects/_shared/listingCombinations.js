@@ -1,0 +1,127 @@
+import { tableExists } from './lotProject.shared.js';
+import { getListingPricingForMode, roundPricingMoney } from './listingPricing.js';
+
+export const combinationConflict = message => Object.assign(new Error(message), { statusCode: 409 });
+export const combinationReference = id => `COMB-${String(id).padStart(6, '0')}`;
+export const combinationAvailable = connection => tableExists(connection, 'lot_project_active_combination_members');
+
+export async function loadProjectCombinations(connection, projectId) {
+  const [rows] = await connection.query(
+    `SELECT g.*, l.current_account_id AS account_id, l.lot_project_listing_status AS status,
+            l.lot_project_listing_sold_substatus AS soldSubstatus
+       FROM lot_project_listing_combinations g
+       JOIN lot_project_listings l ON l.lot_project_listing_id = g.primary_listing_id
+      WHERE g.project_id = ? AND g.ended_at IS NULL`, [projectId]
+  );
+  return rows.map(describeCombination);
+}
+
+export function groupSaleableListings(listings, groups) {
+  const byMember = new Map(groups.flatMap(group => group.members.map(member => [member.id, group])));
+  return listings.flatMap(listing => {
+    const group = byMember.get(Number(listing.id));
+    if (!group) return [listing];
+    return group.primaryListingId === Number(listing.id) ? [packageListing(listing, group)] : [];
+  });
+}
+
+export function describeCombination(row) {
+  const members = typeof row.members === 'string' ? JSON.parse(row.members) : row.members;
+  const listing = { combinationMembers: members };
+  const installment = getListingPricingForMode(listing);
+  const cash = getListingPricingForMode(listing, 'cash');
+  const fees = new Set(members.map(member => member.reservationFee));
+  return {
+    id: Number(row.id), reference: row.id ? combinationReference(row.id) : null,
+    primaryListingId: Number(row.primary_listing_id), accountId: Number(row.account_id) || null,
+    status: row.status || 'available', soldSubstatus: row.soldSubstatus || null, members,
+    documents: typeof row.documents === 'string' ? JSON.parse(row.documents) : row.documents || [],
+    reservation: typeof row.reservation_snapshot === 'string' ? JSON.parse(row.reservation_snapshot) : row.reservation_snapshot || null,
+    area: installment.lotAreaSqm, installmentTcp: installment.tcp, cashTcp: cash.tcp,
+    installmentBase: installment.baseSellingPrice, cashBase: cash.baseSellingPrice,
+    reservationFee: fees.size === 1 && members[0].reservationFee > 0 ? members[0].reservationFee : null,
+    lmfRate: roundPricingMoney(installment.legalMiscRate),
+  };
+}
+
+export async function loadActiveCombination(connection, listingId, { lock = false } = {}) {
+  if (!(await combinationAvailable(connection))) return null;
+  const [[row]] = await connection.query(
+    `SELECT g.*, l.current_account_id AS account_id, l.lot_project_listing_status AS status, l.lot_project_listing_sold_substatus AS soldSubstatus
+       FROM lot_project_active_combination_members m
+       JOIN lot_project_listing_combinations g ON g.id = m.combination_id
+       JOIN lot_project_listings l ON l.lot_project_listing_id = g.primary_listing_id
+      WHERE m.listing_id = ? AND g.ended_at IS NULL${lock ? ' FOR UPDATE' : ''}`, [listingId]
+  );
+  return row ? describeCombination(row) : null;
+}
+
+export async function loadAccountCombination(connection, projectId, accountId) {
+  if (!(await combinationAvailable(connection))) return null;
+  const [[row]] = await connection.query(
+    `SELECT g.*, link.documents, link.reservation_snapshot, a.account_status AS status, a.lot_project_account_id AS account_id
+       FROM lot_project_combination_accounts link
+       JOIN lot_project_listing_combinations g ON g.id = link.combination_id
+       JOIN lot_project_accounts a ON a.lot_project_account_id = link.account_id
+      WHERE g.project_id = ? AND a.lot_project_id = ? AND link.account_id = ?`, [projectId, projectId, accountId]
+  );
+  return row ? describeCombination(row) : null;
+}
+
+export async function assertIndividualListing(connection, listingId, { lock = true } = {}) {
+  if (!(await combinationAvailable(connection))) return;
+  const [[member]] = await connection.query(
+    `SELECT listing_id FROM lot_project_active_combination_members WHERE listing_id = ?${lock ? ' FOR UPDATE' : ''}`,
+    [listingId]
+  );
+  if (member) throw combinationConflict('This unit belongs to a combined listing. Open the package to manage it.');
+}
+
+export async function getCombinationAction(connection, listingId, combinationId) {
+  if (!combinationId) {
+    await assertIndividualListing(connection, listingId);
+    return null;
+  }
+  const group = await loadActiveCombination(connection, listingId, { lock: true });
+  if (!group || group.id !== Number(combinationId) || group.primaryListingId !== Number(listingId)) {
+    throw combinationConflict('Open the current combined listing before performing this action.');
+  }
+  return group;
+}
+
+export async function syncCombinationMemberStatus(connection, group) {
+  if (!group) return;
+  await connection.query(
+    `UPDATE lot_project_listings member
+       JOIN lot_project_active_combination_members m ON m.listing_id = member.lot_project_listing_id
+       JOIN lot_project_listings primary_unit ON primary_unit.lot_project_listing_id = ?
+        SET member.lot_project_listing_status = primary_unit.lot_project_listing_status,
+            member.lot_project_listing_sold_substatus = primary_unit.lot_project_listing_sold_substatus,
+            member.lot_project_listing_cancellation_type = primary_unit.lot_project_listing_cancellation_type
+      WHERE m.combination_id = ? AND member.lot_project_listing_id <> ?`,
+    [group.primaryListingId, group.id, group.primaryListingId]
+  );
+}
+
+export function packageListing(listing, group) {
+  return {
+    ...listing,
+    unit_id: group.reference, unitCode: group.reference, unitLabel: group.reference,
+    lotAreaSqm: group.area, area: group.area,
+    installmentPricePerSqm: roundPricingMoney(group.installmentBase / group.area),
+    cashPricePerSqm: roundPricingMoney(group.cashBase / group.area),
+    installmentNetSellingPrice: group.installmentBase,
+    cashNetSellingPrice: group.cashBase,
+    installmentTcp: group.installmentTcp,
+    cashTcp: group.cashTcp,
+    tcp: group.installmentTcp,
+    lmfRate: group.lmfRate,
+    lotType: 'Combined',
+    cadastralLots: [...new Set(group.members.flatMap(member => member.cadastralLots))],
+    lot_project_listing_area_sqm: group.area,
+    lot_project_listing_lmf_rate: group.lmfRate,
+    reservationFee: group.reservationFee,
+    combination: group,
+    combinationMembers: group.members,
+  };
+}

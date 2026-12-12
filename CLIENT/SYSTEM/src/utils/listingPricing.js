@@ -71,6 +71,24 @@ export const getListingPricingForMode = (
   legalMiscRateOverride = null
 ) => {
   const pricingMode = normalizePricingMode(mode)
+  if (listing.combinationMembers?.length) {
+    const parts = listing.combinationMembers.map(member =>
+      getListingPricingForMode(member, pricingMode, saleDiscountPercentage, legalMiscRateOverride)
+    )
+    const sum = key => roundPricingMoney(parts.reduce((total, part) => total + part[key], 0))
+    const baseSellingPrice = sum('baseSellingPrice')
+    const lotAreaSqm = sum('lotAreaSqm')
+    const lmfAmount = sum('lmfAmount')
+    return {
+      pricingMode, lotAreaSqm, baseSellingPrice, lmfAmount,
+      pricePerSqm: lotAreaSqm ? baseSellingPrice / lotAreaSqm : 0,
+      legalMiscRate: baseSellingPrice ? lmfAmount * 100 / baseSellingPrice : 0,
+      saleDiscountPercentage: toNumber(saleDiscountPercentage),
+      saleDiscountAmount: sum('saleDiscountAmount'),
+      netSellingPrice: sum('netSellingPrice'),
+      tcp: sum('tcp'),
+    }
+  }
   const hasLegalMiscRateOverride =
     legalMiscRateOverride !== undefined &&
     legalMiscRateOverride !== null &&

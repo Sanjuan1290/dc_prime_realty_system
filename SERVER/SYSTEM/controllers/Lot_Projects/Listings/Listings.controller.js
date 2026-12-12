@@ -1,6 +1,7 @@
 import { beginHeadReviewTransaction, commitHeadReviewTransaction } from '../../../services/headReviewEdit.service.js';
 import {captureListingReviewSnapshot} from '../../../services/listingReviewSnapshot.service.js';
 import { isOwnerAdministrator } from '../../../config/permissions.js';
+import { assertIndividualListing, combinationAvailable, combinationConflict, groupSaleableListings, loadActiveCombination, loadProjectCombinations, syncCombinationMemberStatus } from '../_shared/listingCombinations.js';
 import {
   db,
   getErrorMessage,
@@ -287,10 +288,15 @@ export const getLotProjectListings = async (req, res) => {
       });
     }
 
+    const showPackages = req.query.saleablePackages === '1' && await combinationAvailable(connection);
+    const activeBuyerFormSelect = showPackages && await tableExists(connection, 'lot_project_buyer_form_links')
+      ? `EXISTS (SELECT 1 FROM lot_project_buyer_form_links link WHERE link.lot_project_listing_id = l.lot_project_listing_id
+          AND link.link_status IN ('active','opened') AND link.expires_at > NOW()) AS hasActiveBuyerForm,`
+      : '';
     const where = ['l.lot_project_id = ?'];
     const params = [project.lot_project_id];
 
-    if (search) {
+    if (search && !showPackages) {
       where.push(`(
         l.lot_project_listing_unit_id LIKE ? OR
         IFNULL(l.lot_project_listing_old_unit_ids, '') LIKE ? OR
@@ -362,6 +368,7 @@ export const getLotProjectListings = async (req, res) => {
       `
         SELECT
           l.*,
+          ${activeBuyerFormSelect}
           ${cadastralSelect}
           cp.buyer_full_name,
           COALESCE(ldoc.listing_document_count, 0) AS listing_document_count,
@@ -399,10 +406,24 @@ export const getLotProjectListings = async (req, res) => {
     );
 
     const overview = overviewRows[0] || {};
+    let items = rows.map(mapListingRow);
+    if (showPackages) {
+      const groups = await loadProjectCombinations(connection, project.lot_project_id);
+      items = groupSaleableListings(items, groups);
+      if (search) {
+        const keyword = search.toLowerCase();
+        items = items.filter(item => [item.unitCode, item.oldUnitIds, item.buyer, item.lotType, ...item.cadastralLots,
+          ...(item.combination?.members.map(member => member.unitId) || []),
+        ].some(value => String(value ?? '').toLowerCase().includes(keyword)));
+      }
+      overview.available = Number(overview.available || 0) - groups.filter(group => group.status === 'available')
+        .reduce((difference, group) => difference + group.members.length - 1, 0);
+    }
 
     return res.json({
       success: true,
-      data: rows.map(mapListingRow),
+      data: items,
+      combinationsEnabled: showPackages,
       overview: {
         total: Number(overview.total || 0),
         available: Number(overview.available || 0),
@@ -1472,6 +1493,7 @@ export const updateLotProjectListing = async (req, res) => {
       return res.status(404).json({ message: 'Listing not found.' });
     }
 
+    const listingCombination = await loadActiveCombination(connection, existingListing.lot_project_listing_id, { lock: true });
     const currentAccount = await getCurrentLotProjectAccount(
       connection,
       existingListing.lot_project_listing_id,
@@ -1485,6 +1507,11 @@ export const updateLotProjectListing = async (req, res) => {
     const statusTransitionAction = String(req.body.statusTransitionAction || '').trim().toLowerCase() || null;
     const cancellationPermission = cancellationPermissionForAction(statusTransitionAction);
     const isCancellationAction = Boolean(cancellationPermission);
+    if (listingCombination && (!isCancellationAction || !currentAccount ||
+        listingStatus.status === existingListing.lot_project_listing_status ||
+        listingCombination.primaryListingId !== Number(existingListing.lot_project_listing_id))) {
+      throw combinationConflict('This listing belongs to a package. Only package cancellation actions are available here.');
+    }
     const canPerformCancellationAction = cancellationPermission
       ? roleHasPermission(req.authUser, cancellationPermission)
       : false;
@@ -1716,7 +1743,7 @@ export const updateLotProjectListing = async (req, res) => {
     const previousUnitId = String(existingListing.lot_project_listing_unit_id || '').trim().toUpperCase();
     const keepsPreviousUnitId = oldUnitIdAliases.includes(previousUnitId);
 
-    if (isProtectedListing && isCancellationAction && !isSuperAdmin) {
+    if (isProtectedListing && isCancellationAction && (!isSuperAdmin || listingCombination)) {
       const requestedLotType = normalizeLotType(req.body.lotType || req.body.lot_type);
       const lotTypeChanged = requestedLotType !== normalizeLotType(existingListing.lot_project_listing_unit_type);
       const oldUnitIdsChanged = String(oldUnitIdsValue || '').trim() !== String(existingListing.lot_project_listing_old_unit_ids || '').trim();
@@ -2309,7 +2336,7 @@ export const updateLotProjectListing = async (req, res) => {
       Array.isArray(req.body.cadastralLots)
       || Object.prototype.hasOwnProperty.call(req.body, 'cadastral_lot_no')
     );
-    if (hasListingCadastralLinks && cadastralWasSubmitted) {
+    if (hasListingCadastralLinks && cadastralWasSubmitted && !listingCombination) {
       const requestedCadastralLots = Array.from(new Set(
         (Array.isArray(req.body.cadastralLots)
           ? req.body.cadastralLots
@@ -2517,6 +2544,7 @@ export const updateLotProjectListing = async (req, res) => {
       },
     });
 
+    await syncCombinationMemberStatus(connection, listingCombination);
     const savedListingReviewSnapshot=await captureListingReviewSnapshot(connection,existingListing.lot_project_listing_id,{accountId:currentAccount?.lot_project_account_id});
 
     // Every governed change reaches the Auditor (and the Head first when Staff
@@ -2995,7 +3023,7 @@ export const deleteLotProjectListing = async (req, res) => {
         FROM lot_project_listings l
         WHERE l.lot_project_id = ?
           AND ${lookup.sql}
-        LIMIT 1
+        LIMIT 1 FOR UPDATE
       `,
       [project.lot_project_id, ...lookup.params]
     );
@@ -3007,6 +3035,7 @@ export const deleteLotProjectListing = async (req, res) => {
     }
 
     // A listing can only be removed when it has never been assigned to a buyer.
+    await assertIndividualListing(connection, existingListing.lot_project_listing_id);
     // Closed buyer accounts are purged through the password + email-code workflow.
     const protectedHistoryTables = [
       'lot_project_accounts',

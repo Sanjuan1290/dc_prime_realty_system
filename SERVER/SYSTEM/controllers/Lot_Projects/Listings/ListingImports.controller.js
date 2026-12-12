@@ -1,3 +1,4 @@
+import { combinationAvailable } from '../_shared/listingCombinations.js';
 import {
   db,
   getErrorMessage,
@@ -556,10 +557,15 @@ export const revertLotProjectListingImport = async (req, res) => {
 
     const safeRows = []
     const protectedRows = []
+    const hasCombinations = await combinationAvailable(connection)
     for (const row of candidates) {
       const listingId = Number(row.lot_project_listing_id || 0)
       if (!listingId) continue
       const reasons = await getListingProtection(connection, listingId)
+      if (hasCombinations) {
+        const [[member]] = await connection.query('SELECT listing_id FROM lot_project_active_combination_members WHERE listing_id = ? FOR UPDATE', [listingId])
+        if (member) reasons.push('active combined listing')
+      }
       if (String(row.lot_project_listing_status || '').toLowerCase() !== 'available') reasons.push(`status is ${row.lot_project_listing_status || 'unknown'}`)
       if (Number(row.current_account_id || 0) > 0) reasons.push('current buyer account')
       if (reasons.length) protectedRows.push({ listingId, unitCode: row.unit_id_snapshot, reasons: [...new Set(reasons)] })
