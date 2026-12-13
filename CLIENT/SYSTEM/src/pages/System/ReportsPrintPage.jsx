@@ -3,6 +3,7 @@ import { useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import PrintPageShell from '../../components/Lot_Projects/ListingProfileComponents/Printouts/PrintPageShell'
 import { useFetch } from '../../utils/useFetch'
+import { grossSalesWithFees } from '../../utils/reportPerformance'
 
 const money = (value) => new Intl.NumberFormat('en-PH', {
   style: 'currency',
@@ -255,7 +256,7 @@ const ReportsPrintPage = () => {
           slug: payload.slug || payload.lot_project_slug || project.slug || project.lot_project_slug,
           name: payload.name || payload.lot_project_name || project.name || project.lot_project_name || 'Project',
           location: payload.location || payload.lot_project_location || project.location || project.lot_project_location || '',
-          stats: { ...dashboard.stats, totalGrossSales: pricing?.gross || 0, totalNetSales: pricing?.net || 0 },
+          stats: { ...dashboard.stats, totalGrossSales: grossSalesWithFees(pricing), totalNetSales: pricing?.net || 0 },
         }
       })
 
@@ -263,7 +264,7 @@ const ReportsPrintPage = () => {
         projects: projectReports,
         summary: {
           ...aggregateProjects(projectReports),
-          totalGrossSales: sales.total.gross,
+          totalGrossSales: grossSalesWithFees(sales.total),
           totalNetSales: sales.total.net,
           totalContractPrice: sales.total.tcp,
           unverifiedPricing: sales.total.unverifiedPricing,
@@ -304,7 +305,7 @@ const ReportsPrintPage = () => {
 
       <ReportPage title="Management Summary Report" subtitle={subtitle} page={1} totalPages={totalPages}>
         <div className="grid grid-cols-2 gap-3">
-          <MetricCard label="Total Gross Sales" value={money(summary.totalGrossSales)} helper="Saved Base Selling Price." emphasis />
+          <MetricCard label="Total Gross Sales" value={money(summary.totalGrossSales)} helper="Saved Base Selling Price + Legal / Misc. Fees." emphasis />
           <MetricCard label="Total Net Sales" value={money(summary.totalNetSales)} helper="Saved Net Selling Price, after sale discounts and before legal / misc. fees." />
           <MetricCard label="Cash Collected" value={money(summary.cashCollected)} helper="Verified collections included in the selected period." />
           <MetricCard label="Net Cash Collectibles" value={money(summary.netCashCollectibles)} helper="Gross cash collectibles less applied discounts." />

@@ -4,13 +4,22 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { buildPerformanceRankings, loadProjectPerformance } from '../controllers/Lot_Projects/Dashboard/reportPerformance.service.js'
-import { includeUnrankedSellers, mergePerformance, rankPerformance } from '../../../CLIENT/SYSTEM/src/utils/reportPerformance.js'
+import { applyContractSalesToTrend, grossSalesWithFees, includeUnrankedSellers, mergePerformance, rankPerformance } from '../../../CLIENT/SYSTEM/src/utils/reportPerformance.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (relative) => readFileSync(path.join(root, relative), 'utf8')
 
 const sale = (account_id, seller_id, group_id, group_type, value = 780000) => ({ account_id, seller_id, seller_name: `Seller ${seller_id}`, group_id, group_name: `Network ${group_id}`, group_type, sale_amount: value, cash_collected: 221600 })
 const earned = (seller_id, group_id, group_type, gross) => ({ seller_id, seller_name: `Seller ${seller_id}`, group_id, group_name: `Network ${group_id}`, group_type, gross_commission: gross, released_commission: gross / 5, remaining_commission: gross * .8, eligible_commission: gross / 5 })
+
+test('report gross sales add saved fees to the pre-discount price, including in the sales trend', () => {
+  const sale = { key: '2026-12', gross: 1000000, lmf: 100000, net: 900000, tcp: 1000000 }
+  assert.equal(grossSalesWithFees(sale), 1100000)
+  assert.deepEqual(applyContractSalesToTrend([{ period: sale.key }, { period: '2026-11' }], { periods: { day: [], month: [sale] } }), [
+    { period: sale.key, totalGrossSales: 1100000, totalNetSales: 900000 },
+    { period: '2026-11', totalGrossSales: 0, totalNetSales: 0 },
+  ])
+})
 
 test('one buyer account counts once for originating seller and network even with four earners', () => {
   const result = buildPerformanceRankings({ sales: [sale(30001,4,8,'in_house'), sale(30001,4,8,'in_house')], commissions: [earned(4,8,'in_house',31200),earned(5,8,'in_house',12480),earned(6,8,'in_house',9870),earned(7,8,'in_house',8850)] })

@@ -21,11 +21,16 @@ const PerformanceLeaderboard = ({ sellers = [], networks = [], salesAnalytics, s
   const sellerMetrics = useMemo(() => new Map((salesAnalytics?.sellers || []).map(row => [Number(row.id), row])), [salesAnalytics])
   const roster = useMemo(() => includeUnrankedSellers(sellers,
     (salesAnalytics?.sellers || []).map(row => row.identity).filter(Boolean)), [sellers, salesAnalytics])
+  const eligibleRoster = useMemo(() => {
+    if (!enhanced) return roster
+    if (salesBasis === 'team') return roster.filter(seller => seller.role !== 'sales_agent')
+    return roster.filter(seller => ['sales_agent', 'external_group'].includes(seller.role))
+  }, [enhanced, roster, salesBasis])
   const networkOptions = useMemo(() => [...new Map(roster.filter(row => row.groupId).map(row => [String(row.groupId), row.group])).entries()]
     .sort(([, left], [, right]) => String(left).localeCompare(String(right))), [roster])
   const sellerRows = useMemo(() => {
-    if (!enhanced) return roster
-    return roster.flatMap(row => {
+    if (!enhanced) return eligibleRoster
+    return eligibleRoster.flatMap(row => {
       const stats = sellerMetrics.get(Number(row.id))
       const projectTotals = project === 'all' ? row : row.projects?.find(item => String(item.id) === project)
       const sales = (project === 'all' ? stats : stats?.projects?.[project])?.[salesBasis]
@@ -39,10 +44,10 @@ const PerformanceLeaderboard = ({ sellers = [], networks = [], salesAnalytics, s
         cashCollected: sales?.collected || 0,
       }]
     }).filter(row => network === 'all' || String(row.groupId) === network)
-  }, [enhanced, network, project, salesBasis, sellerMetrics, roster])
+  }, [enhanced, network, project, salesBasis, sellerMetrics, eligibleRoster])
   const rankMetric = !enhanced && metric === 'transactions' ? 'salesAmount' : metric
   const zeroSaleSellers = sellerRows.filter((seller) => Number(seller.units || 0) === 0).length
-  const roles = useMemo(() => [...new Set(roster.map((seller) => seller.role).filter(Boolean))].sort(), [roster])
+  const roles = useMemo(() => [...new Set(eligibleRoster.map(seller => seller.role).filter(Boolean))].sort(), [eligibleRoster])
   const filtered = useMemo(() => rankPerformance(tab === 'network' ? networks : sellerRows, { metric: rankMetric, search, networkType: type, role: tab === 'seller' ? role : 'all' }), [tab, networks, sellerRows, rankMetric, search, type, role])
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize))
   const current = Math.min(page, totalPages)
@@ -73,7 +78,7 @@ const PerformanceLeaderboard = ({ sellers = [], networks = [], salesAnalytics, s
         {enhanced ? <>
           <label className="flex flex-col gap-1 text-xs font-black text-slate-500">Network<select className={selectClass} value={network} onChange={event => changeFilter(setNetwork)(event.target.value)}><option value="all">All Networks</option>{networkOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
           {scope === 'system' ? <label className="flex flex-col gap-1 text-xs font-black text-slate-500">Project<select className={selectClass} value={project} onChange={event => changeFilter(setProject)(event.target.value)}><option value="all">All Lot Projects</option>{salesAnalytics.projects.map(row => <option key={row.id} value={row.id}>{row.label}</option>)}</select></label> : null}
-          <label className="flex flex-col gap-1 text-xs font-black text-slate-500">Sales Attribution<select className={selectClass} value={salesBasis} onChange={event => changeFilter(setSalesBasis)(event.target.value)}><option value="direct">Direct Sales</option><option value="team">Team Sales</option></select></label>
+          <label className="flex flex-col gap-1 text-xs font-black text-slate-500">Sales Attribution<select className={selectClass} value={salesBasis} onChange={event => { changeFilter(setSalesBasis)(event.target.value); setRole('all') }}><option value="direct">Direct Sales</option><option value="team">Team Sales</option></select></label>
         </> : null}
         <label className="flex flex-col gap-1 text-xs font-black text-slate-500">Rank By<select aria-label="Rank By" value={rankMetric} className={selectClass} onChange={(event) => changeFilter(setMetric)(event.target.value)}>{metrics.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}{enhanced ? <option value="transactions">Transactions</option> : null}</select></label>
       </div>

@@ -7,6 +7,7 @@ const card = 'rounded-2xl border border-slate-200 bg-white p-5 shadow-sm'
 const heading = 'text-base font-black text-slate-950'
 const modes = [['cash', 'Cash Sales'], ['installment', 'Installment Sales'], ['unclassified', 'Unclassified']]
 const levels = { country: 'Country', region: 'Region', province: 'Province / State', city: 'City / Municipality' }
+const salesWithFees = ({ net, lmf }) => Number(net ?? 0) + Number(lmf ?? 0)
 
 function Distribution({ items }) {
   return (
@@ -26,6 +27,7 @@ function Distribution({ items }) {
 export default function SalesAnalytics({ data, isLoading, error, company = false }) {
   const [period, setPeriod] = useState('month')
   const [location, setLocation] = useState('city')
+  const [includeFees, setIncludeFees] = useState(false)
   if (isLoading) return <p role="status" className={card}>Loading sales analytics…</p>
   if (error) return <p role="status" className={card}>{error.message || 'Sales analytics could not load.'}</p>
   if (!data) return null
@@ -34,21 +36,35 @@ export default function SalesAnalytics({ data, isLoading, error, company = false
   const topProject = company && data.projects.find(row => row.transactions)
   const largestAge = data.ages.filter(row => row.label !== 'Unknown' && row.count).sort((a, b) => b.count - a.count)[0]
   const visibleModes = modes.filter(([key]) => key !== 'unclassified' || data.modes[key].transactions)
+  const totalWithFees = salesWithFees(data.total)
   const origins = data.locations[location]
 
   return (
     <section aria-label="Sales analytics" className="space-y-4">
       <div className={card}>
-        <h2 className={heading}>Cash and Installment Sales</h2>
-        <p className="mt-1 text-sm text-slate-600">Transaction counts and net selling prices for active, pending-cancellation and fully paid reservations.</p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className={heading}>Cash and Installment Sales</h2>
+            <p className="mt-1 text-sm text-slate-600">
+              {includeFees ? 'Transaction counts and net selling prices plus legal / misc. fees.' : 'Transaction counts and net selling prices.'}
+              {' Includes active, pending-cancellation and fully paid reservations.'}
+            </p>
+          </div>
+          <label className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-3 text-xs font-bold text-slate-700">
+            <input type="checkbox" checked={includeFees} onChange={event => setIncludeFees(event.target.checked)} className="h-4 w-4 accent-blue-600" />
+            Include legal / misc. fees
+          </label>
+        </div>
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           {visibleModes.map(([key, label]) => {
-            const { transactions, net, share } = data.modes[key]
+            const mode = data.modes[key]
+            const value = includeFees ? salesWithFees(mode) : mode.net
+            const share = includeFees ? (totalWithFees ? Math.round(value / totalWithFees * 1000) / 10 : 0) : mode.share
             return (
               <div key={key} className="rounded-xl bg-blue-50 p-3">
                 <p className="text-sm font-semibold text-slate-700">{label}</p>
-                <p className="text-xl font-black text-blue-950">{number(transactions)} : {money(net)}</p>
-                <p className="text-xs text-slate-600">{share}% of net sales</p>
+                <p className="text-xl font-black text-blue-950">{number(mode.transactions)} : {money(value)}</p>
+                <p className="text-xs text-slate-600">{share}% of {includeFees ? 'sales with fees' : 'net sales'}</p>
               </div>
             )
           })}

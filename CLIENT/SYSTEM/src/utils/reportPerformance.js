@@ -1,3 +1,5 @@
+import { roundPricingMoney } from './listingPricing.js'
+
 // Stable entity IDs prevent the same seller or Network from being counted as separate
 // people/organizations across projects. Project rows remain available for drill-down.
 const metricFields = ['units','salesAmount','cashCollected','grossCommission','eligibleCommission','releasedCommission','remainingCommission','companyProfit']
@@ -56,12 +58,14 @@ export const includeUnrankedSellers = (ranked = [], roster = []) => {
 }
 
 
+export const grossSalesWithFees = (sales) => roundPricingMoney(Number(sales?.gross ?? 0) + Number(sales?.lmf ?? 0))
+
 export const applyContractSalesToTrend = (trend = [], analytics) => {
   if (!analytics) return trend.map(row => ({ ...row, totalGrossSales: null, totalNetSales: null }))
   const salesByPeriod = new Map([...analytics.periods.day, ...analytics.periods.month].map(row => [row.key, row]))
   return trend.map(row => {
     const sales = salesByPeriod.get(row.period)
-    return { ...row, totalGrossSales: sales?.gross ?? 0, totalNetSales: sales?.net ?? 0 }
+    return { ...row, totalGrossSales: grossSalesWithFees(sales), totalNetSales: sales?.net ?? 0 }
   })
 }
 
