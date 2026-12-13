@@ -1,13 +1,33 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
+import { FiInfo } from 'react-icons/fi'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 
 const money = value => new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(value || 0)
 const number = value => new Intl.NumberFormat('en-PH').format(value || 0)
 const card = 'rounded-2xl border border-slate-200 bg-white p-5 shadow-sm'
 const heading = 'text-base font-black text-slate-950'
-const modes = [['cash', 'Cash Sales'], ['installment', 'Installment Sales'], ['unclassified', 'Unclassified']]
+const modes = [
+  ['cash', 'Cash Sales', 'Sales using the cash price.'],
+  ['installment', 'Installment Sales', 'Sales where the buyer pays over time.'],
+  ['unclassified', 'Unclassified', 'Sales with no cash or installment choice on file.'],
+]
 const levels = { country: 'Country', region: 'Region', province: 'Province / State', city: 'City / Municipality' }
 const salesWithFees = ({ net, lmf }) => Number(net ?? 0) + Number(lmf ?? 0)
+
+function SalesHelp({ label, description }) {
+  const id = useId()
+
+  return (
+    <>
+      <button type="button" aria-describedby={id} onClick={event => event.currentTarget.focus()} className="inline-flex items-center gap-1 rounded text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600">
+        {label}<FiInfo aria-hidden="true" className="h-3 w-3 shrink-0 text-slate-500" />
+      </button>
+      <span id={id} role="tooltip" className="invisible absolute bottom-full left-0 z-20 w-56 max-w-full rounded-lg bg-slate-900 px-3 py-2 text-xs font-medium leading-relaxed text-white shadow-lg group-focus-within/sales-help:visible group-hover/sales-help:visible">
+        {description}
+      </span>
+    </>
+  )
+}
 
 function Distribution({ items }) {
   return (
@@ -47,7 +67,7 @@ export default function SalesAnalytics({ data, isLoading, error, company = false
             <h2 className={heading}>Cash and Installment Sales</h2>
             <p className="mt-1 text-sm text-slate-600">
               {includeFees ? 'Net selling prices plus legal / misc. fees.' : 'Net selling prices.'}
-              {' One combined sale counts as one transaction. Each lot counts separately toward units sold. Finalized cancellations are shown separately by original reservation date.'}
+              {' Cancelled sales are shown under the date they were reserved.'}
             </p>
           </div>
           <label className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-3 text-xs font-bold text-slate-700">
@@ -56,25 +76,32 @@ export default function SalesAnalytics({ data, isLoading, error, company = false
           </label>
         </div>
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          {visibleModes.map(([key, label]) => {
+          {visibleModes.map(([key, label, description]) => {
             const mode = data.modes[key]
             const value = includeFees ? salesWithFees(mode) : mode.net
             const share = includeFees ? (totalWithFees ? Math.round(value / totalWithFees * 1000) / 10 : 0) : mode.share
-            const counts = [['Units sold', mode.units], ['Sales transactions', mode.transactions]]
+            const counts = [
+              ['Units sold', mode.units, 'Counts each lot sold, including lots paid in full. Cancelled sales are left out.'],
+              ['Sales transactions', mode.transactions, 'Counts each sale once, even when it includes several lots. Cancelled sales are left out.'],
+            ]
             if (mode.activeUnits != null) {
-              counts.push(['Active / sold units', mode.activeUnits], ['Fully paid units', mode.fullyPaidUnits], ['Cancelled units', mode.cancelledUnits])
-              if (mode.pendingCancellationUnits > 0) counts.push(['Units pending cancellation', mode.pendingCancellationUnits])
-              if (mode.cancelledTransactions > 0) counts.push(['Cancelled transactions', mode.cancelledTransactions])
+              counts.push(['Active / sold units', mode.activeUnits, 'Sold lots with an active account that has not been marked paid in full.'])
+              if (key !== 'cash') counts.push(['Fully paid units', mode.fullyPaidUnits, 'Lots marked as paid in full.'])
+              counts.push(['Cancelled units', mode.cancelledUnits, 'Counts each lot from a sale that was cancelled.'])
+              if (mode.pendingCancellationUnits > 0) counts.push(['Units pending cancellation', mode.pendingCancellationUnits, 'Lots waiting for cancellation to finish.'])
+              if (mode.cancelledTransactions > 0) counts.push(['Cancelled transactions', mode.cancelledTransactions, 'Counts each cancelled sale once, even when it included several lots.'])
             }
             return (
               <div key={key} role="group" aria-label={label} className="rounded-xl bg-blue-50 p-3">
-                <p className="text-sm font-semibold text-slate-700">{label}</p>
+                <div className="group/sales-help relative text-sm font-semibold text-slate-700">
+                  <SalesHelp label={label} description={description} />
+                </div>
                 <p className="text-xl font-black text-blue-950">{money(value)}</p>
                 <p className="text-xs text-slate-600">{share}% of {includeFees ? 'sales with fees' : 'net sales'}</p>
                 <dl className="mt-3 grid gap-x-5 gap-y-2 border-t border-blue-100 pt-3 text-xs text-slate-700 sm:grid-cols-2">
-                  {counts.map(([metric, count]) => (
-                    <div key={metric} className="flex items-baseline justify-between gap-2">
-                      <dt>{metric}</dt><dd className="font-black tabular-nums text-slate-950">{number(count)}</dd>
+                  {counts.map(([metric, count, help]) => (
+                    <div key={metric} className="group/sales-help relative flex items-baseline justify-between gap-2">
+                      <dt><SalesHelp label={metric} description={help} /></dt><dd className="font-black tabular-nums text-slate-950">{number(count)}</dd>
                     </div>
                   ))}
                 </dl>
