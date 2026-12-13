@@ -433,7 +433,7 @@ const UnitStatus = ({
               Listing Details - {unitId}
             </h2>
             <p className="mt-1 text-sm font-semibold text-slate-500">
-              {member ? `Buyer and payment details apply to the entire ${combination.reference} package.` : 'Main listing information from the database.'}
+              {member ? `Buyer and payment details apply to the entire ${combination.unitLabel || combination.reference} package.` : 'Main listing information from the database.'}
             </p>
             {member ? (
               <label className="mt-3 flex flex-wrap items-center gap-2 text-sm font-bold text-slate-700">

@@ -6,6 +6,17 @@ export const combinationConflict = message => Object.assign(new Error(message), 
 export const combinationReference = id => `COMB-${String(id).padStart(6, '0')}`;
 export const combinationAvailable = connection => tableExists(connection, 'lot_project_active_combination_members');
 
+export function formatCombinationUnitLabel(group, projectCode) {
+  const unitIds = group.members.map(member => member.unitId).filter(Boolean)
+    .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+  if (!unitIds.length) return group.reference;
+  const prefix = `${projectCode}-`;
+  if (projectCode && unitIds.every(unitId => unitId.startsWith(prefix) && unitId.length > prefix.length)) {
+    return `${prefix}${unitIds.map(unitId => unitId.slice(prefix.length)).join('/')}`;
+  }
+  return unitIds.join('/');
+}
+
 export function combinationMemberDetails(row) {
   return {
     lotType: row.lot_project_listing_unit_type ? lotTypeLabel(row.lot_project_listing_unit_type) : null,
@@ -45,12 +56,12 @@ export async function loadProjectCombinations(connection, projectId) {
   return withActiveMemberDetails(connection, projectId, rows.map(describeCombination));
 }
 
-export function groupSaleableListings(listings, groups) {
+export function groupSaleableListings(listings, groups, projectCode) {
   const byMember = new Map(groups.flatMap(group => group.members.map(member => [member.id, group])));
   return listings.flatMap(listing => {
     const group = byMember.get(Number(listing.id));
     if (!group) return [listing];
-    return group.primaryListingId === Number(listing.id) ? [packageListing(listing, group)] : [];
+    return group.primaryListingId === Number(listing.id) ? [packageListing(listing, group, projectCode)] : [];
   });
 }
 
@@ -166,10 +177,11 @@ export async function syncCombinationMemberStatus(connection, group) {
   );
 }
 
-export function packageListing(listing, group) {
+export function packageListing(listing, group, projectCode) {
   return {
     ...listing,
-    unit_id: group.reference, unitCode: group.reference, unitLabel: group.reference,
+    unit_id: group.reference, unitCode: group.reference,
+    unitLabel: projectCode ? formatCombinationUnitLabel(group, projectCode) : group.reference,
     lotAreaSqm: group.area, area: group.area,
     installmentPricePerSqm: roundPricingMoney(group.installmentBase / group.area),
     cashPricePerSqm: roundPricingMoney(group.cashBase / group.area),

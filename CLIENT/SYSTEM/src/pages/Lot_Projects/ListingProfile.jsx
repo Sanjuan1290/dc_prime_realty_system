@@ -789,7 +789,7 @@ const ListingProfile = () => {
 
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-          <div className="flex items-start gap-4">
+          <div className="flex min-w-0 items-start gap-4">
             <button
               type="button"
               onClick={() => navigate(historicalAccount ? `/portal/lot-projects/${projectSlug}/listings/${listingId}` : `/portal/lot-projects/${projectSlug}/listings`)}
@@ -799,11 +799,11 @@ const ListingProfile = () => {
               <FiArrowLeft className="h-4 w-4" />
             </button>
 
-            <div>
+            <div className="min-w-0">
               <p className="text-xs font-black uppercase tracking-wide text-blue-700">{historicalAccount ? 'Historical Buyer Account' : 'Listing Details'}</p>
 
-              <h1 className="mt-1 text-2xl font-black text-slate-950 sm:text-3xl">
-                {combination?.reference || listing.unit_id || listing.unitCode || '-'}
+              <h1 className="mt-1 text-2xl font-black text-slate-950 [overflow-wrap:anywhere] sm:text-3xl">
+                {combination?.unitLabel || combination?.reference || listing.unit_id || listing.unitCode || '-'}
               </h1>
 
               {listing.buyer_name || listing.buyerName || listing.clientName || account?.buyerName ? (

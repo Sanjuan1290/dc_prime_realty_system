@@ -72,6 +72,16 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   const jwtSecret = randomBytes(32).toString('hex');
   Object.assign(process.env, { TIDB_HOST: host, TIDB_PORT: String(port), TIDB_USERNAME: username, TIDB_PASSWORD: password, TIDB_DATABASE: database, TIDB_SSL: 'false', JWT_SECRET: jwtSecret });
   pool = (await import('../db/connect.js')).db;
+  await t.test('combined listing labels show sorted Unit IDs with a shared project prefix', async () => {
+    const { formatCombinationUnitLabel } = await import('../controllers/Lot_Projects/_shared/listingCombinations.js');
+    const format = (...unitIds) => formatCombinationUnitLabel({
+      reference: 'COMB-000001', members: unitIds.map(unitId => ({ unitId })),
+    }, 'LA');
+    assert.equal(format('LA-1806', 'LA-1804', 'LA-1805'), 'LA-1804/1805/1806');
+    assert.equal(format('LA-100', 'LA-010'), 'LA-010/100');
+    assert.equal(format('LA-1804', 'PE-1805'), 'LA-1804/PE-1805');
+    assert.equal(format(), 'COMB-000001');
+  });
 
   const [project] = await admin.query("INSERT INTO lot_projects(lot_project_name,lot_project_slug,lot_project_location,lot_project_location_code) VALUES ('QA Combined','qa-combined','Test','QA')");
   const [actorRow] = await admin.query("INSERT INTO users(first_name,last_name,email,password_hash,role) VALUES ('QA','Administrator','combined-admin@qa.invalid','synthetic','super_admin')");
@@ -156,11 +166,19 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   const view = await call(getLotProjectListings, { query: { saleablePackages: '1', search: 'QA-3' } });
   assert.equal(ok(view).length, 1);
   assert.equal(view.data[0].lotType, 'Combined');
+  assert.equal(view.data[0].unitLabel, 'QA-1/2/3');
+  assert.equal(view.data[0].unitCode, combination.reference);
+  for (const search of [view.data[0].unitLabel, combination.reference]) {
+    const matches = ok(await call(getLotProjectListings, { query: { saleablePackages: '1', search } }));
+    assert.deepEqual(matches.map(listing => listing.id), [ids[0]]);
+  }
   assert.deepEqual(view.data[0].combination.members.map(member => member.lotType), ['Inner', 'Corner', 'End']);
   assert.equal(view.overview.available, 1);
   const unreserved = ok(await call(profileHandlers.getLotProjectListingProfile, { params: { listingId: ids[1] } }));
   assert.equal(unreserved.account, null);
   assert.equal(unreserved.combination.canEditMembers, true);
+  assert.equal(unreserved.combination.unitLabel, view.data[0].unitLabel);
+  assert.equal(unreserved.combination.reference, combination.reference);
   assert.equal(unreserved.listing.balance, '—');
   assert.equal(unreserved.listing.balanceAmount, null);
   assert.deepEqual(unreserved.combination.members.map(member => member.lotType), ['Inner', 'Corner', 'End']);

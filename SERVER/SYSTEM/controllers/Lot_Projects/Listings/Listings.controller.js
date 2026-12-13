@@ -409,10 +409,10 @@ export const getLotProjectListings = async (req, res) => {
     let items = rows.map(mapListingRow);
     if (showPackages) {
       const groups = await loadProjectCombinations(connection, project.lot_project_id);
-      items = groupSaleableListings(items, groups);
+      items = groupSaleableListings(items, groups, project.lot_project_location_code);
       if (search) {
         const keyword = search.toLowerCase();
-        items = items.filter(item => [item.unitCode, item.oldUnitIds, item.buyer, item.lotType, ...item.cadastralLots,
+        items = items.filter(item => [item.unitCode, item.unitLabel, item.oldUnitIds, item.buyer, item.lotType, ...item.cadastralLots,
           ...(item.combination?.members.map(member => member.unitId) || []),
         ].some(value => String(value ?? '').toLowerCase().includes(keyword)));
       }

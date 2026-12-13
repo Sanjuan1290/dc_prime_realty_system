@@ -243,7 +243,7 @@ const Listings = ({ projectSlug }) => {
               {!isLoading && paginatedListings.map((listing) => <tr key={listing.id || listing.unitCode} className="transition hover:bg-slate-50">
                 <td className="px-4 py-4 font-black text-slate-950">
                   {canCombine && eligible(listing) ? <input type="checkbox" aria-label={`Select ${listing.unitCode}`} className="mr-2 align-middle" checked={isSelected(listing)} disabled={isPlaceholderData || previewMutation.isPending} onChange={event => setUnitsChecked([listing], event.target.checked)} /> : null}
-                  {listing.unitCode}
+                  <span className="[overflow-wrap:anywhere]">{listing.unitLabel || listing.unitCode}</span>
                   {listing.combination ? (
                     <details className="mt-1 whitespace-nowrap text-xs font-semibold text-blue-700">
                       <summary className="cursor-pointer">{listing.combination.members.length} member lots</summary>
