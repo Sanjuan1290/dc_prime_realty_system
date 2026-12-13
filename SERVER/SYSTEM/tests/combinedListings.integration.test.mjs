@@ -111,10 +111,11 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   const { validateBulkListingEdit, applyBulkListingEdit } = await import('../controllers/Lot_Projects/Listings/ListingBulk.controller.js');
   const { normalizedListing } = await import('../controllers/Lot_Projects/Listings/listingBulkFields.js');
   const { getLotProjectListingAccountHistory } = await import('../controllers/Lot_Projects/Accounts/Accounts.controller.js');
-  const { createLotProjectListingPayment } = await import('../controllers/Lot_Projects/ListingProfile/PaymentsSOA.controller.js');
+  const { createLotProjectListingPayment, getLotProjectListingPaymentPreflight } = await import('../controllers/Lot_Projects/ListingProfile/PaymentsSOA.controller.js');
+  const { getLotProjectCommissions } = await import('../controllers/Lot_Projects/Commissions/Commissions.controller.js');
   const { loadSalesAnalytics } = await import('../controllers/Lot_Projects/Dashboard/salesAnalytics.service.js');
   const { updateLotProjectClientProfile } = await import('../controllers/Lot_Projects/ListingProfile/ClientProfile.controller.js');
-  const { mapListingRow, todayDateOnly } = await import('../controllers/Lot_Projects/_shared/lotProject.shared.js');
+  const { getNextCashReference, mapListingRow, todayDateOnly } = await import('../controllers/Lot_Projects/_shared/lotProject.shared.js');
   const call = async (handler, { body = {}, params = {}, query = {}, role = 'super_admin' } = {}) => {
     let status = 200;
     let result;
@@ -290,6 +291,22 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
     requestKey: 'combined-listings-qa-one-fee',
   } });
   ok(payment, 201);
+  const dateKey = todayDateOnly().replaceAll('-', '');
+  assert.equal(payment.reference_id, `CASH-${dateKey}-QA1-2-3-P${String(payment.payment_id).padStart(4, '0')}`);
+  const preflight = ok(await call(getLotProjectListingPaymentPreflight, { params: { listingId: ids[0] } }));
+  assert.equal(preflight.accountId, reserve.account_id);
+  assert.equal(preflight.unitLabel, 'QA-1/2/3');
+  assert.equal(preflight.unitCount, 3);
+  assert.equal(preflight.latestPayment.referenceId, payment.reference_id);
+  for (const search of ['QA-3', 'QA-1/2/3']) {
+    const commissions = ok(await call(getLotProjectCommissions, { query: { search } }));
+    assert.ok(commissions.length > 0);
+    assert.ok(commissions.every(row => row.accountId === reserve.account_id && row.unit === 'QA-1/2/3' && row.unitCount === 3));
+  }
+  assert.equal(await getNextCashReference(admin, 'QA-1', 1), `CASH-${dateKey}-QA1-P0001`);
+  assert.equal(await getNextCashReference(admin, 'QA-1', 1, {
+    packageUnitLabel: `QA-1/${'100000/'.repeat(30)}2`, packageReference: 'COMB-000002',
+  }), `CASH-${dateKey}-COMB000002-P0001`);
   const member = ok(await call(profileHandlers.getLotProjectListingProfile, { params: { listingId: ids[1] } }));
   assert.equal(member.account.id, reserve.account_id);
   assert.equal(member.listing.balanceAmount, 1315000);

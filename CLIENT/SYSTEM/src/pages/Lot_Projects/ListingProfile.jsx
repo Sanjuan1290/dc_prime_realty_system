@@ -314,10 +314,12 @@ const ListingProfile = () => {
       balance: listing.balanceAmount ?? listing.balance ?? 0,
       accountId: account?.id || null,
       accountReference: account?.accountReference || '',
+      unitLabel: combination?.unitLabel,
+      combinationMembers: combination?.members,
       readOnly,
       financialSnapshot,
     }),
-    [listing, account, readOnly, financialSnapshot]
+    [listing, account, combination, readOnly, financialSnapshot]
   )
 
   const updateListingMutation = useMutation({

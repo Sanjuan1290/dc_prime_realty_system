@@ -630,7 +630,7 @@ const ReleaseDetailsModal = ({ commissionGroup, projectSlug, onClose, onAction, 
 
             <div className="mt-3 grid gap-2 md:grid-cols-4">
               <InfoCard label="Client" value={commission.client || '-'} />
-              <InfoCard label="Unit" value={commission.unit || '-'} />
+              <InfoCard label={commission.unitCount > 1 ? `Units (${commission.unitCount})` : 'Unit'} value={commission.unit || '-'} />
               <InfoCard label="Project" value={commission.project || '-'} />
               <InfoCard label="TCP" value={money(commission.tcp)} />
               <InfoCard label="Paid" value={money(commission.paid)} />

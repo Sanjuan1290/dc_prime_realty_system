@@ -1,6 +1,7 @@
 import { makeCommissionCashReference } from '../../../services/commissionCashReference.js';
 import { buildSellerCommissionReleaseSnapshots } from '../../../services/commissionReleaseReviewSnapshot.service.js';
 import { validateReleaseReceiptDetails } from '../../../services/releaseReceiptDetails.js';
+import { combinationAvailable, formatCombinationUnitLabel } from '../_shared/listingCombinations.js';
 import {
   db,
   getErrorMessage,
@@ -470,7 +471,7 @@ const getAggregateStatus = (commission, reconciliation) => {
   return 'Pending';
 };
 
-const mapCommissionRow = (row = {}, releases = [], releaseDateInfo = {}) => {
+const mapCommissionRow = (row = {}, releases = [], releaseDateInfo = {}, packageUnits) => {
   const gross = toNumber(row.gross_commission_amount);
   const reconciliation = reconcileCommission({
     grossCommission: gross,
@@ -491,7 +492,8 @@ const mapCommissionRow = (row = {}, releases = [], releaseDateInfo = {}) => {
     clientProfileId: row.lot_project_client_profile_id,
     accreditedSellerId: row.accredited_seller_id,
     client: row.buyer_full_name || 'No buyer name',
-    unit: row.lot_project_listing_unit_id || '-',
+    unit: packageUnits?.label || row.lot_project_listing_unit_id || '-',
+    unitCount: packageUnits?.members.length || 1,
     isHistoricalAccount: buildAccountContext({ account: row }).isHistoricalEntry,
     project: row.lot_project_name || '-',
     seller: row.seller_display_name_snapshot || row.seller_name || getUserFullName(row),
@@ -833,6 +835,20 @@ export const getLotProjectCommissions = async (req, res) => {
     const releaseDateInfo = getReleaseDateWarning(settings);
     const where = ['c.lot_project_id = ?'];
     const params = [project.lot_project_id];
+    const packageUnitsByAccount = new Map();
+    if (await combinationAvailable(connection)) {
+      const [packages] = await connection.query(
+        `SELECT link.account_id, g.members
+           FROM lot_project_listing_combinations g
+           JOIN lot_project_combination_accounts link ON link.combination_id = g.id
+          WHERE g.project_id = ?`, [project.lot_project_id]
+      );
+      for (const row of packages) {
+        const members = typeof row.members === 'string' ? JSON.parse(row.members) : row.members;
+        packageUnitsByAccount.set(Number(row.account_id), { members,
+          label: formatCombinationUnitLabel({ members }, project.lot_project_location_code) });
+      }
+    }
 
     if (status !== 'all') {
       const statusMap = {
@@ -850,6 +866,10 @@ export const getLotProjectCommissions = async (req, res) => {
     }
 
     if (search) {
+      const normalizedSearch = search.toLowerCase();
+      const packageMatches = [...packageUnitsByAccount].filter(([, { label, members }]) =>
+        [label, ...members.map(member => member.unitId)].some(unit => String(unit || '').toLowerCase().includes(normalizedSearch))
+      ).map(([accountId]) => accountId);
       // Match the account first, then return every commission recipient for the
       // matched unit. This keeps the seller dropdown complete after searching.
       where.push(`(
@@ -877,9 +897,11 @@ export const getLotProjectCommissions = async (req, res) => {
               OR searchCommission.commission_rate_type LIKE ?
             )
         )
+        ${packageMatches.length ? 'OR c.lot_project_account_id IN (?)' : ''}
       )`);
       const keyword = `%${search}%`;
       params.push(keyword, keyword, keyword, keyword, keyword, keyword, keyword);
+      if (packageMatches.length) params.push(packageMatches);
     }
 
     const [rows] = await connection.query(
@@ -949,7 +971,8 @@ export const getLotProjectCommissions = async (req, res) => {
 
     await syncReleaseStatuses(connection, rows);
     const releasesByCommission = await loadReleaseMilestones(connection, rows, releaseDateInfo);
-    const records = rows.map((row) => mapCommissionRow(row, releasesByCommission.get(row.lot_project_commission_id) || [], releaseDateInfo));
+    const records = rows.map(row => mapCommissionRow(row, releasesByCommission.get(row.lot_project_commission_id) || [],
+      releaseDateInfo, packageUnitsByAccount.get(Number(row.lot_project_account_id))));
     const stats = records.reduce(
       (summary, item) => {
         summary.total += 1;

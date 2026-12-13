@@ -25,6 +25,7 @@ const AmountRow = ({ label, value }) => (
 const SOAPrintPage = () => {
   const { listing = {}, client = {}, soaRows = [] } = readPrintPayload()
 
+  const unitNo = listing.combinationLabel?.replace(/^COMB-\d+\s*·\s*/i, '') || getValue(listing, ['unit_id', 'unitCode'], '-')
   const rows = getNormalizedSoaRows(soaRows)
   const tcp = cleanMoney(getValue(listing, ['tcpAmount', 'tcp'], 0))
   const legalMisc = cleanMoney(getValue(listing, ['lmfAmount', 'legalMiscAmount'], 0))
@@ -75,7 +76,7 @@ const SOAPrintPage = () => {
               />
               <SOAInfoRow
                 label="Unit No:"
-                value={listing.combinationLabel || getValue(listing, ['unit_id', 'unitCode'], '-')}
+                value={unitNo}
               />
 
               <h3 className="border-b-2 border-black py-1 text-center text-base font-black">

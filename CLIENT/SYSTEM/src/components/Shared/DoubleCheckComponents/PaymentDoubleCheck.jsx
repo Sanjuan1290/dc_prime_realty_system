@@ -32,7 +32,7 @@ const PaymentDoubleCheck = ({ request, onConfirm, onCancel }) => {
   const steps = [
     { key: 'account', title: 'Account', content: <DoubleCheckSection title="Account" helper="Verify the buyer account for this payment." tone="blue"><DoubleCheckFields fields={[
       { label: 'Project', value: pick(account, 'project') },
-      { label: 'Unit', value: pick(account, 'unit') },
+      { label: account.unitCount > 1 ? 'Units' : 'Unit', value: pick(account, 'unit') },
       { label: 'Buyer', value: pick(account, 'buyer'), wide: true },
       { label: 'Account Reference', value: pick(account, 'accountReference'), wide: true },
     ]} /></DoubleCheckSection> },

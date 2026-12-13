@@ -5,6 +5,7 @@ import {locksSoaFirstDueDate,planSoaDueDateUpdates} from '../../../services/soaF
 import { isOwnerAdministrator } from '../../../config/permissions.js';
 import { cleanAcknowledgementName, getAcknowledgementBuyers } from '../../../../../CLIENT/shared/paymentAcknowledgement.js';
 import bcrypt from 'bcrypt';
+import { combinationAvailable, formatCombinationUnitLabel, loadAccountCombination } from '../_shared/listingCombinations.js';
 import {
   db,
   getErrorMessage,
@@ -1043,6 +1044,19 @@ const subtractDateOnlyDays = (dateText, days) => {
   return date.toISOString().slice(0, 10);
 };
 
+const getPaymentCombination = async (connection, project, listing) => {
+  if (!listing.lot_project_account_id || !(await combinationAvailable(connection))) return null;
+  return loadAccountCombination(connection, project.lot_project_id, listing.lot_project_account_id);
+};
+
+const getPaymentCashReference = async (connection, project, listing, paymentId) => {
+  const combination = await getPaymentCombination(connection, project, listing);
+  return getNextCashReference(connection, listing.lot_project_listing_unit_id, paymentId, combination ? {
+    packageUnitLabel: formatCombinationUnitLabel(combination, project.lot_project_location_code),
+    packageReference: combination.reference,
+  } : undefined);
+};
+
 export const getLotProjectListingPaymentPreflight = async (req, res) => {
   const connection = await db.getConnection();
   try {
@@ -1074,10 +1088,13 @@ export const getLotProjectListingPaymentPreflight = async (req, res) => {
     );
 
     const latest = recentRows[0] || null;
+    const combination = await getPaymentCombination(connection, project, listing);
     return res.json({
       success: true,
       data: {
         unitId: listing.lot_project_listing_unit_id,
+        unitLabel: combination ? formatCombinationUnitLabel(combination, project.lot_project_location_code) : listing.lot_project_listing_unit_id,
+        unitCount: combination?.members.length || 1,
         buyerName: listing.buyer_full_name || listing.buyer_name_snapshot || '-',
         projectName: project.lot_project_name || project.name || '-',
         accountReference: listing.account_reference || '-',
@@ -1673,11 +1690,7 @@ export const createLotProjectListingPayment = async (req, res) => {
         );
       }
       const referenceId = paymentMethod === 'Cash'
-        ? await getNextCashReference(
-            connection,
-            listing.lot_project_listing_unit_id,
-            paymentId
-          )
+        ? await getPaymentCashReference(connection, project, listing, paymentId)
         : requestedReferenceId;
 
       if (paymentMethod === 'Cash') {
@@ -1902,11 +1915,7 @@ export const updateLotProjectListingPayment = async (req, res) => {
         ? (
             existingPayment.lot_project_payment_method === 'Cash' && existingPayment.lot_project_payment_reference_id
               ? existingPayment.lot_project_payment_reference_id
-              : await getNextCashReference(
-                  connection,
-                  listing.lot_project_listing_unit_id,
-                  paymentId
-                )
+              : await getPaymentCashReference(connection, project, listing, paymentId)
           )
         : toNullable(req.body.referenceId || req.body.reference_id);
 

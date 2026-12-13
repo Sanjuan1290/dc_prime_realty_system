@@ -1,5 +1,6 @@
 import { formatPhilippineCalendarDate } from '../../../../utils/formatDateTime'
 import { locksSoaFirstDueDate } from '../../../../utils/soaFirstDueDate'
+import { getListingPricingForMode } from '../../../../utils/listingPricing.js'
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useParams, useSearchParams } from 'react-router-dom'
@@ -32,6 +33,7 @@ const money = (value) =>
     currency: 'PHP',
     minimumFractionDigits: 2,
   }).format(Number(value || 0))
+const areaNumber = new Intl.NumberFormat('en-PH', { maximumFractionDigits: 4 })
 
 const cleanMoney = (value) => {
   if (typeof value === 'number') return value
@@ -134,7 +136,7 @@ const normalizePayments = (payments = [], listing = {}) => {
     paymentId: payment.paymentId || payment.id,
     soaRowId: payment.soaRowId || payment.lot_project_payment_schedule_id || '',
     client: payment.client || buyerName,
-    unit: payment.unit || unitCode,
+    unit: listing.unitLabel || payment.unit || unitCode,
     project: payment.project || projectName,
     type: payment.type || payment.paymentType || 'Other',
     paymentType: payment.paymentType || payment.type || 'Other',
@@ -229,6 +231,8 @@ const SummaryCard = ({ label, value, tone = 'slate', isMoney = true, hint = '' }
 
 const PaymentAccountConfirmationModal = ({ data, acknowledged, setAcknowledged, isLoading, onClose, onContinue }) => {
   if (!data) return null
+  const unitLabel = data.unitLabel || data.unitId || '-'
+  const unitField = data.unitCount > 1 ? 'Units' : 'Unit'
   const recent = Boolean(data.hasRecentPayment)
   const latest = data.latestPayment || null
   const tone = recent
@@ -264,7 +268,7 @@ const PaymentAccountConfirmationModal = ({ data, acknowledged, setAcknowledged, 
 
           <div className="rounded-2xl border-2 border-blue-200 bg-blue-50/60 p-5">
             <div className="grid gap-4 sm:grid-cols-2">
-              <div><p className="text-[11px] font-black uppercase tracking-wide text-slate-500">Unit</p><p className="mt-1 text-3xl font-black text-blue-800">{data.unitId || '-'}</p></div>
+              <div><p className="text-[11px] font-black uppercase tracking-wide text-slate-500">{unitField}</p><p className="mt-1 break-words text-3xl font-black text-blue-800">{unitLabel}</p></div>
               <div><p className="text-[11px] font-black uppercase tracking-wide text-slate-500">Buyer</p><p className="mt-1 text-xl font-black text-slate-950">{data.buyerName || '-'}</p></div>
               <div><p className="text-[11px] font-black uppercase tracking-wide text-slate-500">Project</p><p className="mt-1 font-black text-slate-800">{data.projectName || '-'}</p></div>
               <div><p className="text-[11px] font-black uppercase tracking-wide text-slate-500">Account</p><p className="mt-1 font-black text-slate-800">{data.accountReference || '-'}</p></div>
@@ -286,10 +290,10 @@ const PaymentAccountConfirmationModal = ({ data, acknowledged, setAcknowledged, 
           {recent ? (
             <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4">
               <input type="checkbox" checked={acknowledged} onChange={(event) => setAcknowledged(event.target.checked)} className="mt-1 h-4 w-4" />
-              <span className="text-sm font-bold text-amber-950">I confirmed that <strong>{data.buyerName || 'this buyer'}</strong> and <strong>Unit {data.unitId || '-'}</strong> are correct, and I intend to record another payment for this account.</span>
+              <span className="text-sm font-bold text-amber-950">I confirmed that <strong>{data.buyerName || 'this buyer'}</strong> and <strong>{unitField} {unitLabel}</strong> are correct, and I intend to record another payment for this account.</span>
             </label>
           ) : (
-            <p className="text-center text-sm font-black text-slate-700">You are about to record a payment for {data.buyerName || 'this buyer'} • Unit {data.unitId || '-'}.</p>
+            <p className="text-center text-sm font-black text-slate-700">You are about to record a payment for {data.buyerName || 'this buyer'} • {unitField} {unitLabel}.</p>
           )}
         </div>
 
@@ -886,6 +890,7 @@ const PaymentsSOA = ({
   const selectedPricePerSqm = cleanMoney(getListingValue(listing, ['pricePerSqm', 'soa_selected_price_per_sqm', 'price_per_sqm'], 0))
   const isCashPricing = String(getListingValue(listing, ['soaModeOfPayment', 'selectedPricingMode', 'modeOfPayment', 'soa_mode_of_payment'], 'installment')).trim().toLowerCase() === 'cash'
   const pricingModeLabel = isCashPricing ? 'Cash' : 'Installment'
+  const packageMembers = listing.combinationMembers || []
   const lmfPaymentTreatment = String(getListingValue(listing, ['soaLegalMiscFeeMode', 'soa_legal_misc_fee_mode', 'legalMiscFeeMode'], 'include_in_monthly')).trim().toLowerCase() === 'separate_soa_row'
     ? 'Pay later'
     : isCashPricing ? 'Included in cash balance' : 'Included in monthly'
@@ -896,7 +901,7 @@ const PaymentsSOA = ({
     [rows]
   )
 
-  const unitCode = getListingValue(listing, ['unit_id', 'unitCode', 'unitNo'], 'Unit')
+  const unitCode = getListingValue(listing, ['unitLabel', 'unit_id', 'unitCode', 'unitNo'], 'Unit')
   const projectName = getListingValue(listing, ['project_name', 'projectName'], 'Project')
   const buyerName = getListingValue(listing, ['buyer_name', 'buyerName', 'clientName'], '-')
   const displayStatus = getListingValue(listing, ['listing_status', 'status'], 'Available')
@@ -998,11 +1003,12 @@ const PaymentsSOA = ({
         doubleCheck: {
           type: 'payment',
           mode: 'create',
-          summary: `${getListingValue(listing, ['buyer_name', 'buyerName', 'clientName'], 'Client')} · ${getListingValue(listing, ['unit_id', 'unitCode', 'unitNo'], 'Unit')}`,
+          summary: `${getListingValue(listing, ['buyer_name', 'buyerName', 'clientName'], 'Client')} · ${unitCode}`,
           data: {
             account: {
               project: getListingValue(listing, ['project_name', 'projectName'], projectSlug),
-              unit: getListingValue(listing, ['unit_id', 'unitCode', 'unitNo'], listingId),
+              unit: unitCode,
+              unitCount: packageMembers.length,
               buyer: getListingValue(listing, ['buyer_name', 'buyerName', 'clientName'], '-'),
               accountReference: getListingValue(listing, ['accountReference', 'account_reference'], '-'),
             },
@@ -1093,11 +1099,12 @@ const PaymentsSOA = ({
       useFetchPut(`/projects/lot-projects/${projectSlug}/listings/${listingId}/soa-terms`, payload, {
         doubleCheck: {
           type: 'soa-terms',
-          summary: `${getListingValue(listing, ['buyer_name', 'buyerName', 'clientName'], 'Client')} · ${getListingValue(listing, ['unit_id', 'unitCode', 'unitNo'], 'Unit')}`,
+          summary: `${getListingValue(listing, ['buyer_name', 'buyerName', 'clientName'], 'Client')} · ${unitCode}`,
           data: {
             account: {
               project: getListingValue(listing, ['project_name', 'projectName'], projectSlug),
-              unit: getListingValue(listing, ['unit_id', 'unitCode', 'unitNo'], listingId),
+              unit: unitCode,
+              unitCount: packageMembers.length,
               buyer: getListingValue(listing, ['buyer_name', 'buyerName', 'clientName'], '-'),
             },
             soaTerms: payload,
@@ -1612,7 +1619,14 @@ const PaymentsSOA = ({
 
       <div role="group" aria-label="Contract price breakdown" className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <SummaryCard label="Base Selling Price" value={baseSellingPrice} hint={<>
-          {lotAreaSqm > 0 && selectedPricePerSqm > 0 ? <span className="block">{new Intl.NumberFormat('en-PH', { maximumFractionDigits: 4 }).format(lotAreaSqm)} sqm × {money(selectedPricePerSqm)}/sqm</span> : null}
+          {packageMembers.length ? packageMembers.map(member => {
+            const pricing = getListingPricingForMode(member, isCashPricing ? 'cash' : 'installment')
+            return (
+              <span key={member.id} className="mb-1 block">
+                <strong>{member.unitId}</strong> · {areaNumber.format(pricing.lotAreaSqm)} sqm × {money(pricing.pricePerSqm)}/sqm = {money(pricing.baseSellingPrice)}
+              </span>
+            )
+          }) : lotAreaSqm > 0 && selectedPricePerSqm > 0 ? <span className="block">{areaNumber.format(lotAreaSqm)} sqm × {money(selectedPricePerSqm)}/sqm</span> : null}
           <span className="mt-1 block font-bold text-slate-700">{pricingModeLabel}</span>
         </>} />
         <SummaryCard label="LMF Amount" value={lmfAmount} tone="amber" hint={lmfPaymentTreatment} />

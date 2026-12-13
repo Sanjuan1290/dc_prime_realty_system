@@ -188,7 +188,8 @@ const AddSOAPaymentModal = ({
     ? rows.find((row) => String(row.id) === String(initialPayment.soaRowId)) || getSuggestedRow(rows)
     : getSuggestedRow(rows)
 
-  const unitCode = getListingValue(listing, ['unit_id', 'unitCode', 'unitNo'], 'Unit')
+  const unitCode = getListingValue(listing, ['unitLabel', 'unit_id', 'unitCode', 'unitNo'], 'Unit')
+  const isPackage = listing.combinationMembers?.length > 1
   const buyerName = getListingValue(listing, ['buyer_name', 'buyerName', 'clientName'], 'Client')
   const projectName = getListingValue(listing, ['project_name', 'projectName'], 'Project')
   const { principal, second } = getAcknowledgementBuyers(client, listing)
@@ -684,7 +685,7 @@ const AddSOAPaymentModal = ({
               <FiCreditCard className="mt-1 h-5 w-5 text-blue-700" />
 
               <div>
-                <p className="text-sm font-black text-blue-900">Selected Unit</p>
+                <p className="text-sm font-black text-blue-900">{isPackage ? 'Selected Units' : 'Selected Unit'}</p>
                 <p className="mt-1 text-sm font-semibold text-blue-800">
                   {buyerName} · {unitCode} · {projectName}
                 </p>
@@ -970,7 +971,7 @@ const AddSOAPaymentModal = ({
               disabled={form.method === 'Cash'}
               helper={
                 form.method === 'Cash'
-                  ? 'Cash payments use the payment record ID, for example CASH-YYYYMMDD-UNIT-P60001.'
+                  ? (isPackage ? 'Cash references identify the package and the payment record.' : 'Cash payments use the payment record ID, for example CASH-YYYYMMDD-UNIT-P60001.')
                   : 'Required for bank, online, check, and other payment methods.'
               }
             />

@@ -3420,15 +3420,23 @@ export const normalizePaymentMethod = (value = '') => {
   return 'Other';
 };
 
-export const getNextCashReference = async (_connection, unitCode, paymentId) => {
+export const getNextCashReference = async (_connection, unitCode, paymentId, { packageUnitLabel, packageReference } = {}) => {
   const numericPaymentId = Number(paymentId || 0);
   if (!numericPaymentId) {
     throw new Error('Payment ID is required before a cash reference can be generated.');
   }
 
   const dateKey = todayDateOnly().replaceAll('-', '');
-  const cleanUnit = String(unitCode || 'UNIT').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
-  return `CASH-${dateKey}-${cleanUnit}-P${String(numericPaymentId).padStart(4, '0')}`;
+  const cleanUnit = value => String(value).replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+  const prefix = `CASH-${dateKey}-`;
+  const suffix = `-P${String(numericPaymentId).padStart(4, '0')}`;
+  let unit = cleanUnit(unitCode || 'UNIT');
+  if (packageReference) {
+    const members = String(packageUnitLabel || '').split('/').map(cleanUnit).filter(Boolean).join('-');
+    // Keep the reference within the payment column limit even for large packages.
+    unit = members && prefix.length + members.length + suffix.length <= 150 ? members : cleanUnit(packageReference);
+  }
+  return `${prefix}${unit}${suffix}`;
 };
 
 export const mapPaymentRow = (row = {}) => ({
