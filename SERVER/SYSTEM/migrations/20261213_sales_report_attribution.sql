@@ -7,3 +7,4 @@ SET @sales_attribution_sql = IF(
 PREPARE sales_attribution_stmt FROM @sales_attribution_sql;
 EXECUTE sales_attribution_stmt;
 DEALLOCATE PREPARE sales_attribution_stmt;
+

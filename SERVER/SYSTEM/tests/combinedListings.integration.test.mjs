@@ -56,6 +56,7 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   await admin.query('SET NAMES utf8mb4');
   const migration = await readFile(new URL('../migrations/20261212_combined_listings.sql', import.meta.url), 'utf8');
   await admin.query(await readFile(new URL('../migrations/20261130_lot_listing_classification.sql', import.meta.url), 'utf8'));
+  await admin.query(await readFile(new URL('../migrations/20261122_review_center_batches.sql', import.meta.url), 'utf8'));
   await admin.query(await readFile(new URL('../migrations/20261209_review_center_priorities.sql', import.meta.url), 'utf8'));
   await admin.query(migration);
   await admin.query(migration);
@@ -97,11 +98,13 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   const profileHandlers = await import('../controllers/Lot_Projects/ListingProfile/ListingProfile.controller.js');
   const { reserveLotProjectListing } = await import('../controllers/Lot_Projects/ListingProfile/ReserveListing.controller.js');
   const { getLotProjectListings, updateLotProjectListing } = await import('../controllers/Lot_Projects/Listings/Listings.controller.js');
+  const { validateBulkListingEdit, applyBulkListingEdit } = await import('../controllers/Lot_Projects/Listings/ListingBulk.controller.js');
+  const { normalizedListing } = await import('../controllers/Lot_Projects/Listings/listingBulkFields.js');
   const { getLotProjectListingAccountHistory } = await import('../controllers/Lot_Projects/Accounts/Accounts.controller.js');
   const { createLotProjectListingPayment } = await import('../controllers/Lot_Projects/ListingProfile/PaymentsSOA.controller.js');
   const { loadSalesAnalytics } = await import('../controllers/Lot_Projects/Dashboard/salesAnalytics.service.js');
   const { updateLotProjectClientProfile } = await import('../controllers/Lot_Projects/ListingProfile/ClientProfile.controller.js');
-  const { todayDateOnly } = await import('../controllers/Lot_Projects/_shared/lotProject.shared.js');
+  const { mapListingRow, todayDateOnly } = await import('../controllers/Lot_Projects/_shared/lotProject.shared.js');
   const call = async (handler, { body = {}, params = {}, query = {}, role = 'super_admin' } = {}) => {
     let status = 200;
     let result;
@@ -114,6 +117,18 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   const previewSelection = () => call(listingHandlers.previewListingCombination, { body: { listingIds: ids } });
   const createSelection = previewVersion => call(listingHandlers.createListingCombination, { body: { listingIds: ids, previewVersion } });
   const setClassification = classification => admin.query('UPDATE lot_project_listings SET lot_project_listing_classification = ? WHERE lot_project_listing_id = ?', [classification, ids[1]]);
+  const makeBulkRows = async (listingIds, values) => {
+    const [listings] = await admin.query(
+      'SELECT * FROM lot_project_listings WHERE lot_project_listing_id IN (?) ORDER BY lot_project_listing_id', [listingIds]
+    );
+    return listings.map((listing, index) => {
+      const original = normalizedListing(listing);
+      return { listingId: listing.lot_project_listing_id, excelRowNumber: index + 2,
+        expectedStatus: mapListingRow(listing).status, original, values: { ...original, ...values } };
+    });
+  };
+  const validateBulk = rows => call(validateBulkListingEdit, { body: { rows } });
+  const saveBulk = rows => call(applyBulkListingEdit, { body: { rows, reason: 'Synthetic bulk classification' } });
 
   const firstPreview = ok(await previewSelection());
   assert.deepEqual(firstPreview.members.map(member => member.lotType), ['Inner', 'Corner', 'End']);
@@ -151,6 +166,50 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   assert.deepEqual(unreserved.combination.members.map(member => member.lotType), ['Inner', 'Corner', 'End']);
   const [[original]] = await admin.query("SELECT JSON_CONTAINS_PATH(members, 'one', '$[1].lotType') AS hasLotType FROM lot_project_listing_combinations WHERE id = ?", [combination.id]);
   assert.equal(original.hasLotType, 0);
+  await t.test('bulk classification checks the whole package and saves its members together', async () => {
+    const partial = await makeBulkRows([ids[1]], { classification: 'Agricultural' });
+    const preview = await validateBulk(partial);
+    assert.equal(preview.valid, false, preview.message);
+    assert.equal(preview.errors[0].unitCode, 'QA-2');
+    assert.match(preview.errors[0].errors[0], new RegExp(`${combination.reference} would have different classifications`));
+    const rejected = await saveBulk(partial);
+    assert.equal(rejected.status, 409);
+    assert.deepEqual(rejected.errors, preview.errors);
+
+    const mixedFields = await validateBulk(await makeBulkRows(ids, { classification: 'Agricultural', lotAreaSqm: 999 }));
+    assert.equal(mixedFields.valid, false);
+    assert.match(mixedFields.errors[0].errors[0], /only Classification/);
+    const clearing = await validateBulk(await makeBulkRows(ids, { classification: '' }));
+    assert.equal(clearing.valid, false);
+    assert.match(clearing.errors[0].errors[0], /Enter a classification/);
+
+    const rows = await makeBulkRows(ids, { classification: 'Agricultural' });
+    const full = await validateBulk(rows);
+    assert.equal(full.valid, true, JSON.stringify(full.errors));
+    assert.equal(full.changedCount, 3);
+    const attempts = await Promise.all([saveBulk(rows), saveBulk(rows)]);
+    assert.deepEqual(attempts.map(attempt => attempt.status).sort(), [200, 409], JSON.stringify(attempts));
+    const saved = attempts.find(attempt => attempt.status === 200);
+    assert.equal(saved.changedCount, 3);
+    assert.ok(saved.reviewId);
+    const [history] = await admin.query(
+      `SELECT after_snapshot_json->>'$.classification' AS classification, changed_fields_json AS changes
+         FROM lot_project_listing_bulk_rows WHERE batch_id = ? ORDER BY lot_project_listing_id`, [saved.batchId]
+    );
+    assert.deepEqual(history.map(row => row.classification), ['Agricultural', 'Agricultural', 'Agricultural']);
+    assert.ok(history.every(row => Object.keys(row.changes).join() === 'classification'));
+    assert.ok((await makeBulkRows(ids, {})).every(row => row.original.classification === 'Agricultural'));
+    const profile = ok(await call(profileHandlers.getLotProjectListingProfile, { params: { listingId: ids[1] } }));
+    assert.notEqual(profile.combination.memberVersion, unreserved.combination.memberVersion);
+    assert.equal(profile.combination.installmentTcp, unreserved.combination.installmentTcp);
+    assert.deepEqual(profile.combination.members.map(member => member.classification), ['Agricultural', 'Agricultural', 'Agricultural']);
+
+    await setClassification(null);
+    const fillMissing = await makeBulkRows([ids[1]], { classification: 'Agricultural' });
+    assert.equal((await validateBulk(fillMissing)).valid, true);
+    ok(await saveBulk(fillMissing));
+    ok(await saveBulk(await makeBulkRows(ids, { classification: 'Residential' })));
+  });
   assert.equal((await call(profileHandlers.holdLotProjectListing, { body: { clientName: 'QA Buyer' }, params: { listingId: ids[1] } })).status, 409);
   ok(await call(profileHandlers.holdLotProjectListing, { body: { clientName: 'QA Buyer', combinationId: combination.id }, params: { listingId: ids[0] } }));
   const getStatuses = async () => (await admin.query(
@@ -345,6 +404,11 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   assert.equal(activityAfterCancellation.cancelledUnits, 3);
   await transition('available', 'reset_to_available', { confirmSaleDataDeletion: true });
   assert.deepEqual(await getStatuses(), ['available', 'available', 'available']);
+  const archivedPackageEdit = await makeBulkRows(ids, { classification: 'Agricultural' });
+  const archivedPackagePreview = await validateBulk(archivedPackageEdit);
+  assert.equal(archivedPackagePreview.valid, false);
+  assert.match(archivedPackagePreview.errors[0].errors[0], /locked for member edits/);
+  assert.equal((await saveBulk(archivedPackageEdit)).status, 409);
   assert.equal((await editMember({ ...packageEdit, combinationMemberEdit: { id: combination.id, version: edited.combination.memberVersion } })).status, 409);
   ok(await call(listingHandlers.uncombineListings, { params: { combinationId: combination.id } }));
   const archived = ok(await call(profileHandlers.getLotProjectListingProfile, { params: { listingId: ids[2], accountId: reserve.account_id } }));

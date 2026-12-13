@@ -81,10 +81,14 @@ export const prepareBulkListingRow = (before, workbookOriginal, workbookValues) 
   const original = normalizeBulkInput(workbookOriginal, { classification: before.classification });
   const edited = normalizeBulkInput(workbookValues, original);
   const intendedEdits = Object.keys(listingChanges(original, edited)).length > 0;
+  const after = intendedEdits ? normalizeBulkInput(workbookValues, before) : before;
+  if (intendedEdits && original.classification === edited.classification) after.classification = before.classification;
   return {
     intendedEdits,
-    stale: intendedEdits && BULK_FIELDS.some((field) => original[field] !== before[field]),
-    after: intendedEdits ? normalizeBulkInput(workbookValues, before) : before,
+    stale: intendedEdits && BULK_FIELDS.some((field) => original[field] !== (
+      field === 'classification' ? normalizeListingClassification(before.classification) : before[field]
+    )),
+    after,
   };
 };
 export const validateBulkListing = (next, locationCode) => {

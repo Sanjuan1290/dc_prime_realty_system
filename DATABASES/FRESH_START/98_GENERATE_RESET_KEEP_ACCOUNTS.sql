@@ -1,9 +1,11 @@
 -- D&C Prime Realty, HR and Finance reset planner.
--- Run this file on the intended server to generate the complete SQL batch.
+-- Run this file on the intended test server to generate the complete SQL batch.
 -- This planner reads metadata only. It never truncates a table.
 -- Review the output. Copy the reset_sql value into the same connection only
 -- when plan_status is READY. Stop application writes before running the batch.
 -- Existing account rows, credential hashes and permission defaults stay in place.
+-- Targets are discovered from the installed schema. This includes buyer addresses,
+-- reservation demographics, seller attribution and combined listings when present.
 
 SET @dc_reset_previous_concat_limit = @@SESSION.group_concat_max_len;
 SET SESSION group_concat_max_len = 1048576;
@@ -36,6 +38,38 @@ targets AS (
   JOIN reset_schemas s ON s.schema_name = t.TABLE_SCHEMA
   LEFT JOIN retained r ON r.schema_name = t.TABLE_SCHEMA AND r.table_name = t.TABLE_NAME
   WHERE t.TABLE_TYPE = 'BASE TABLE' AND r.table_name IS NULL
+),
+reporting_targets AS (
+  SELECT table_name
+  FROM targets
+  WHERE schema_name = 'dc_prime_realty_system_db'
+    AND table_name IN (
+      'lot_project_accounts',
+      'lot_project_client_profiles',
+      'lot_project_reservation_history',
+      'lot_project_reservation_demographics',
+      'lot_project_assigned_seller_changes',
+      'lot_project_listing_combinations',
+      'lot_project_active_combination_members',
+      'lot_project_combination_accounts',
+      'lot_project_payments',
+      'lot_project_commissions'
+    )
+),
+reporting_verification AS (
+  SELECT COUNT(*) AS reporting_tables_to_clear,
+    GROUP_CONCAT(CONCAT('SELECT ''', table_name, ''' AS reporting_table, COUNT(*) AS rows_after_reset FROM ',
+      '`dc_prime_realty_system_db`.`', table_name, '`') ORDER BY table_name SEPARATOR '\nUNION ALL\n') AS commands
+  FROM reporting_targets
+),
+reporting_features AS (
+  SELECT COALESCE(MAX(TABLE_NAME = 'lot_project_client_profiles' AND COLUMN_NAME = 'structured_addresses'), 0)
+      AS structured_addresses_installed,
+    COALESCE(MAX(TABLE_NAME = 'lot_project_reservation_demographics' AND COLUMN_NAME = 'seller_attribution'), 0)
+      AS seller_attribution_installed
+  FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = 'dc_prime_realty_system_db'
+    AND TABLE_NAME IN ('lot_project_client_profiles', 'lot_project_reservation_demographics')
 ),
 blockers AS (
   SELECT CONCAT('Missing access table: ', r.schema_name, '.', r.table_name) AS problem
@@ -83,6 +117,9 @@ blocker_summary AS (
 SELECT
   CASE WHEN blocker_summary.total = 0 AND reset_batch.tables_to_truncate > 0 THEN 'READY' ELSE 'BLOCKED' END AS plan_status,
   reset_batch.tables_to_truncate,
+  reporting_verification.reporting_tables_to_clear,
+  reporting_features.structured_addresses_installed,
+  reporting_features.seller_attribution_installed,
   blocker_summary.details AS blockers,
   CASE WHEN blocker_summary.total = 0 AND reset_batch.tables_to_truncate > 0 THEN CONCAT_WS('\n',
     '-- DESTRUCTIVE: this batch clears business data in the three named schemas.',
@@ -96,8 +133,10 @@ SELECT
     '       (SELECT COUNT(*) FROM `dc_prime_hr_db`.`hr_users`) AS hr_accounts,',
     '       (SELECT COUNT(*) FROM `dc_prime_finance_db`.`finance_users`) AS finance_accounts,',
     '       (SELECT COUNT(*) FROM `dc_prime_realty_system_db`.`role_permission_defaults`) AS system_default_grants,',
-    '       (SELECT COUNT(*) FROM `dc_prime_hr_db`.`hr_role_permissions`) AS hr_default_grants;'
+    '       (SELECT COUNT(*) FROM `dc_prime_hr_db`.`hr_role_permissions`) AS hr_default_grants;',
+    CONCAT(reporting_verification.commands, ';')
   ) ELSE NULL END AS reset_sql
-FROM reset_batch CROSS JOIN seed_batch CROSS JOIN blocker_summary;
+FROM reset_batch CROSS JOIN seed_batch CROSS JOIN blocker_summary
+CROSS JOIN reporting_verification CROSS JOIN reporting_features;
 
 SET SESSION group_concat_max_len = @dc_reset_previous_concat_limit;

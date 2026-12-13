@@ -1,6 +1,7 @@
 import {createBulkListingReview} from '../../../services/bulkListingReview.service.js';
 import {createHash} from 'node:crypto';
-import { assertIndividualListing } from '../_shared/listingCombinations.js';
+import { canEditCombinationMembers, combinationAvailable, loadActiveCombination } from '../_shared/listingCombinations.js';
+import { normalizeListingClassification } from '../_shared/listingClassification.js';
 import {
   db, getProjectBySlug, getErrorMessage, mapListingRow, tableExists,
 } from '../_shared/lotProject.shared.js';
@@ -80,13 +81,88 @@ export const auditBulkListingExport = async (req, res) => {
   finally { connection.release(); }
 };
 
+const loadPackageMemberships = async (connection, ids, lock = false) => {
+  const [memberships] = await connection.query(
+    `SELECT m.listing_id, g.primary_listing_id
+       FROM lot_project_active_combination_members m
+       JOIN lot_project_listing_combinations g ON g.id = m.combination_id
+      WHERE m.listing_id IN (?) AND g.ended_at IS NULL${lock ? ' FOR UPDATE' : ''}`, [ids]
+  );
+  return memberships;
+};
+
+const planPackageClassifications = async (connection, changed, errors, lockedIds) => {
+  const changedById = new Map(changed.map(item => [Number(item.listing.lot_project_listing_id), item]));
+  const memberships = await loadPackageMemberships(connection, [...changedById.keys()], Boolean(lockedIds));
+  const changesByPackage = new Map();
+  for (const member of memberships) {
+    const anchorId = Number(member.primary_listing_id);
+    const items = changesByPackage.get(anchorId) || [];
+    items.push(changedById.get(Number(member.listing_id)));
+    changesByPackage.set(anchorId, items);
+  }
+
+  const updates = [];
+  for (const [anchorId, items] of changesByPackage) {
+    const addErrors = message => {
+      for (const item of items) errors.push({ listingId: item.listing.lot_project_listing_id,
+        excelRowNumber: item.excelRowNumber, unitCode: item.before.unitCode, errors: [message] });
+    };
+    if (lockedIds && !lockedIds.has(anchorId)) {
+      addErrors('This unit joined a combined listing while the batch was being saved. Validate the workbook again.');
+      continue;
+    }
+    const lock = Boolean(lockedIds);
+    const group = await loadActiveCombination(connection, anchorId, { lock });
+    if (!group) {
+      addErrors('The combined listing changed during validation. Validate the workbook again.');
+      continue;
+    }
+    if (items.some(item => !item.changes.classification || Object.keys(item.changes).length !== 1)) {
+      addErrors(`Bulk Edit can change only Classification for members of ${group.reference}. Open the package to edit other fields.`);
+      continue;
+    }
+    if (!(await canEditCombinationMembers(connection, group, { lock }))) {
+      addErrors(`${group.reference} is locked for member edits. Check its status, buyer account history, and open buyer forms.`);
+      continue;
+    }
+    if (items.some(item => !item.after.classification)) {
+      addErrors(`Enter a classification for each edited lot in ${group.reference}.`);
+      continue;
+    }
+
+    const proposed = new Map(items.map(item => [Number(item.listing.lot_project_listing_id), item.after.classification]));
+    const [current] = await connection.query(
+      `SELECT lot_project_listing_id AS id, lot_project_listing_classification AS classification
+         FROM lot_project_listings WHERE lot_project_listing_id IN (?)${lock ? ' FOR UPDATE' : ''}`,
+      [group.members.map(member => member.id)]
+    );
+    const classifications = current.map(member => normalizeListingClassification(proposed.get(Number(member.id)) ?? member.classification));
+    // Like the member editor, allow missing classifications on legacy lots to be filled one at a time.
+    if (new Set(classifications.filter(Boolean).map(value => value.toLowerCase())).size > 1) {
+      addErrors(`${group.reference} would have different classifications. Use the same classification for all lots in the package.`);
+      continue;
+    }
+    updates.push({ id: group.id, members: group.members.map(member => proposed.has(member.id)
+      ? { ...member, classification: proposed.get(member.id) } : member) });
+  }
+  return updates;
+};
+
 const planRows = async (connection, project, rows, { forUpdate = false } = {}) => {
   if (!Array.isArray(rows) || !rows.length || rows.length > MAX_BATCH_ROWS) throw fail(`Select 1–${MAX_BATCH_ROWS} listing rows per batch.`);
   const ids = rows.map((row) => Number(row.listingId));
   if (ids.some((id) => !Number.isSafeInteger(id) || id <= 0) || new Set(ids).size !== ids.length) throw fail('Listing IDs must be unique positive integers.');
-  const allRows = await loadListings(connection, project.lot_project_id, ids, 'all', forUpdate);
-  if (allRows.length !== ids.length) throw fail('One or more listings no longer exist in the selected project.', 409);
+  const hasPackages = await combinationAvailable(connection);
+  const listingIds = new Set(ids);
+  if (forUpdate && hasPackages) {
+    // Lock the package anchor along with the uploaded lots, in the same ID order as package creation.
+    const memberships = await loadPackageMemberships(connection, ids);
+    for (const member of memberships) listingIds.add(Number(member.primary_listing_id));
+  }
+  const allRows = await loadListings(connection, project.lot_project_id, [...listingIds], 'all', forUpdate);
   const byId = new Map(allRows.map((row) => [Number(row.lot_project_listing_id), row]));
+  if (ids.some(id => !byId.has(id))) throw fail('One or more listings no longer exist in the selected project.', 409);
   const allCadastral = new Map();
   const [lots] = await connection.query('SELECT lot_project_cadastral_lot_number, lot_project_cadastral_lot_number_id FROM lot_project_cadastral_lot_numbers WHERE lot_project_id = ?', [project.lot_project_id]);
   for (const lot of lots) allCadastral.set(String(lot.lot_project_cadastral_lot_number).toUpperCase(), lot.lot_project_cadastral_lot_number_id);
@@ -179,7 +255,9 @@ const planRows = async (connection, project, rows, { forUpdate = false } = {}) =
       }
     }
   }
-  return { planned, changed, errors };
+  const packageUpdates = hasPackages && changed.length
+    ? await planPackageClassifications(connection, changed, errors, forUpdate ? listingIds : null) : [];
+  return { planned, changed, errors, packageUpdates };
 };
 
 export const validateBulkListingEdit = async (req, res) => {
@@ -219,7 +297,6 @@ export const applyBulkListingEdit = async (req, res) => {
       return res.status(409).json({ message: 'Some rows need correction. Read the messages below, fix the Excel file, and validate again. No changes were saved.', errors: plan.errors });
     }
     if (!plan.changed.length) { await connection.rollback(); return res.status(400).json({ message: 'No listing values were changed.' }); }
-    for (const item of plan.changed) await assertIndividualListing(connection, item.listing.lot_project_listing_id);
     // One protected approval covers the exact mixed batch; inventory remains
     // unchanged until the required Operations Head approval is consumed.
     const rows = plan.changed.map((item) => {
@@ -353,6 +430,9 @@ export const applyBulkListingEdit = async (req, res) => {
         metadata: { batchId, reason, before: beforeSnapshot, after: afterSnapshot, changes:savedChanges },
       });
 
+    }
+    for (const { id, members } of plan.packageUpdates) {
+      await connection.query('UPDATE lot_project_listing_combinations SET members = ? WHERE id = ?', [JSON.stringify(members), id]);
     }
     const parentReview=await createBulkListingReview(connection,{actor:req.authUser,project,batchId,reason,changedCount:plan.changed.length,
       changedFieldCount:savedChangedFieldCount,headPreApprovedByUserId:batchGovernance?.headPreApprovedByUserId||null,
