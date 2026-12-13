@@ -110,10 +110,10 @@ test('Accounting Payment create saves first then creates Head/Auditor review', (
   assert.match(paymentController, /review: result\.operationalReview \|\| null/);
 });
 
-test('Accounting Staff correction requires a returned Head review', () => {
+test('Accounting Staff correction requires a returned Head review or exact approved APR', () => {
   assert.match(paymentController, /status='returned_for_correction'/);
   assert.match(paymentController, /authorizationType: 'returned_review'/);
-  assert.match(paymentController, /Accounting Staff can correct a recorded payment only after the Accounting Head returns its review for correction/);
+  assert.match(paymentController, /Accounting Staff need an approved pre-approval request \(APR\) or a payment review returned to them/);
   assert.match(paymentController, /status='pending_head_review'/);
   assert.match(paymentController, /staff_correction_submitted|staff_void_submitted/);
 });
@@ -132,12 +132,12 @@ test("Both owners use the exact assigned payment case and independent verificati
  assert.ok(paymentController.includes('advanceAuditCaseToRecheck(connection'));
 });
 
-test('Super Admin remains emergency fallback with password and email code only', () => {
+test('Super Admin emergency corrections use a transaction-bound email code without password re-entry', () => {
   assert.match(paymentController, /isOwnerAdministrator\(actor\)/);
-  assert.match(paymentController, /bcrypt\.compare\(password, actor\.password_hash\)/);
+  assert.doesNotMatch(paymentController, /bcrypt\.compare\(password, actor\.password_hash\)/);
   assert.match(paymentController, /Emergency verification code sent/);
   assert.match(paymentController, /authorizationType: 'emergency_super_admin'/);
-  assert.match(paymentUi, /Emergency correction\. Your current password and an email verification code are required\./);
+  assert.match(paymentUi, /Emergency correction requires an email verification code\./);
 });
 
 test('Payment correction UI sends Review/Audit Case IDs and supports direct authority without an email code', () => {

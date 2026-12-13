@@ -30,9 +30,9 @@ test('project settings role name changes in emergency title, password and code e
   assert.doesNotMatch(project, /<FiLock \/> Super Admin Password/)
 })
 
-test('payment correction uses signed-in administrator role for its password and email text', () => {
+test('payment correction uses the signed-in administrator role for the email verification text', () => {
   assert.match(payment, /const administratorLabel = getSettingsAuthorizationLabel\(actorRole\)/)
-  assert.match(payment, /\{administratorLabel\} Password \*/)
+  assert.doesNotMatch(payment, /type="password"|paymentCorrectionPassword/)
   assert.match(payment, /`your \$\{administratorLabel\} email`/)
   assert.doesNotMatch(payment, />Super Admin Password/)
 })

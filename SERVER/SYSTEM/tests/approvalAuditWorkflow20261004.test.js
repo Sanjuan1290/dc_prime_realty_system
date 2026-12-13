@@ -130,7 +130,7 @@ test('Accounting Payment pilot saves normal entries then creates an independent 
 });
 
 test('recorded payment corrections use Head approval or Auditor-approved System Admin cases, with Super Admin only as emergency fallback', () => {
-  assert.match(paymentController, /Accounting Staff can correct a recorded payment only after the Accounting Head returns its review for correction/);
+  assert.match(paymentController, /Accounting Staff need an approved pre-approval request \(APR\) or a payment review returned to them/);
   assert.match(paymentController, /authorizationType: 'head_approval'/);
   assert.match(paymentController, /authorizationType: 'audit_case'/);
   assert.match(paymentController, /authorizationType: 'emergency_super_admin'/);

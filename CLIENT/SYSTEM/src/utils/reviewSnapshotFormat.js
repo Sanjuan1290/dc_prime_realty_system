@@ -197,7 +197,7 @@ export const reviewComparisonSnapshots = (before, after) => {
 export const approvalProposalSnapshots = (value, requestReason) => {
   const payload = parseSnapshotValue(value)
   if (!isPlainObject(payload)) return { before: null, after: null }
-  const { before, current, after, proposed, settings, actorId, entityId, action, reason, ...subject } = payload
+  const { before, current, after, proposed, settings, actorId, entityId, action, reason, paymentApprovalHash, ...subject } = payload
   const savedBefore = [before, current].find(isPlainObject) || null
   const proposal = [after, proposed, settings].find(isPlainObject)
   return { before: savedBefore, after: { ...subject, ...proposal, ...(reason && reason !== requestReason ? { proposalReason: reason } : {}) } }

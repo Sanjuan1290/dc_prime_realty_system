@@ -116,11 +116,12 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   const { loadSalesAnalytics } = await import('../controllers/Lot_Projects/Dashboard/salesAnalytics.service.js');
   const { updateLotProjectClientProfile } = await import('../controllers/Lot_Projects/ListingProfile/ClientProfile.controller.js');
   const { getNextCashReference, mapListingRow, todayDateOnly } = await import('../controllers/Lot_Projects/_shared/lotProject.shared.js');
-  const call = async (handler, { body = {}, params = {}, query = {}, role = 'super_admin' } = {}) => {
+  const call = async (handler, { body = {}, params = {}, query = {}, role = 'super_admin', actor } = {}) => {
     let status = 200;
     let result;
-    await handler({ params: { projectSlug: 'qa-combined', ...params }, body, query, headers: { authorization: `Bearer ${token}` },
-      authUser: { id: actorRow.insertId, role, first_name: 'QA', last_name: 'Administrator' } },
+    const authToken = actor ? jwt.sign({ id: actor.id, authVersion: 0 }, jwtSecret) : token;
+    await handler({ params: { projectSlug: 'qa-combined', ...params }, body, query, headers: { authorization: `Bearer ${authToken}` },
+      authUser: actor || { id: actorRow.insertId, role, first_name: 'QA', last_name: 'Administrator' } },
       { status(code) { status = code; return this; }, json(value) { result = value; return this; } });
     return { status, ...result };
   };
@@ -496,5 +497,129 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
     const existing = ok(await runImport(validateLotProjectListingImport, ['LA-0101', '0102']));
     assert.equal(existing.invalidRows, 2);
     assert.ok(existing.rows.every(row => row.errors[0].includes('already exists')));
+  });
+
+  await t.test('staff payment corrections notify the Head through an exact APR and owners use email verification alone', async qa => {
+    const [correctionProject] = await admin.query(
+      "INSERT INTO lot_projects(lot_project_name,lot_project_slug,lot_project_location,lot_project_location_code) VALUES ('QA Corrections','qa-corrections','Test','QC')"
+    );
+    await admin.query("INSERT INTO seller_group_lot_project_rates(seller_group_id,lot_project_id,commission_structure_type,seller_group_pool_rate) VALUES (?,?,'external',8)", [group.insertId, correctionProject.insertId]);
+    const [unit] = await admin.query(
+      `INSERT INTO lot_project_listings(lot_project_id,lot_project_listing_unit_id,lot_project_listing_unit_type,
+        lot_project_listing_area_sqm,lot_project_listing_price_per_sqm,lot_project_listing_installment_price_per_sqm,
+        lot_project_listing_cash_price_per_sqm,lot_project_listing_reservation_fee)
+       VALUES (?,'QC-1','Inner',100,4000,4000,3900,50000)`, [correctionProject.insertId]
+    );
+    const actorFor = async (role, name) => {
+      const email = `${name}@qa.invalid`;
+      const [created] = await admin.query(
+        'INSERT INTO users(first_name,last_name,email,password_hash,role,all_projects_access) VALUES (?,?,?,?,?,1)',
+        ['QA', name, email, 'synthetic', role]
+      );
+      return { id: created.insertId, role, email, first_name: 'QA', last_name: name, all_projects_access: 1 };
+    };
+    const staff = await actorFor('accounting_staff', 'correction-staff');
+    const head = await actorFor('accounting_head', 'correction-head');
+    const otherStaff = await actorFor('accounting_staff', 'other-correction-staff');
+    const owner = { id: actorRow.insertId, role: 'super_admin', email: 'combined-admin@qa.invalid' };
+    const { requestLotProjectPaymentCorrectionCode, deleteLotProjectListingPayment } = await import('../controllers/Lot_Projects/ListingProfile/PaymentsSOA.controller.js');
+    const { listInternalNotifications, listProtectedChangeRequests, reviewProtectedChangeRequest } = await import('../controllers/System/workflow.controller.js');
+    const params = { projectSlug: 'qa-corrections', listingId: unit.insertId };
+    const reserved = await call(reserveLotProjectListing, { params, body: {
+      clientProfile: body.clientProfile,
+      reservation: { paymentTerms: { sellerId: seller.insertId, reservationFee: 50000, modeOfPayment: 'cash' } },
+    } });
+    ok(reserved, 201);
+    const [[fee]] = await admin.query("SELECT lot_project_payment_schedule_id AS id FROM lot_project_payment_schedules WHERE lot_project_account_id = ? AND description LIKE '%Reservation%'", [reserved.account_id]);
+    const createFee = async label => {
+      const result = await call(createLotProjectListingPayment, { params, actor: staff, body: {
+        amount: 50000, paymentType: 'reservation', method: 'Cash', soaRowId: fee.id, requestKey: `payment-correction-qa-${label}`,
+      } });
+      ok(result, 201);
+      return result.payment_id;
+    };
+    const paymentId = await createFee('apr');
+    const paymentParams = { ...params, paymentId };
+    const reason = 'Correct a synthetic duplicate payment';
+    const check = (actor = staff) => call(requestLotProjectPaymentCorrectionCode, { params: paymentParams, actor, body: { action: 'void', reason } });
+    const apply = (actor, approvalRequestId, correctionReason = reason) => call(deleteLotProjectListingPayment, {
+      params: paymentParams, actor, body: { reason: correctionReason, approvalRequestId },
+    });
+    const approval = ok(await check(), 202);
+    assert.equal(approval.status, 'pending');
+    assert.equal(ok(await check(), 202).approvalRequestId, approval.approvalRequestId);
+    assert.equal((await apply(staff, approval.approvalRequestId)).status, 409);
+    const inbox = ok(await call(listInternalNotifications, { actor: head }));
+    assert.equal(inbox.filter(item => item.message.includes(approval.requestNumber)).length, 1);
+    const queue = ok(await call(listProtectedChangeRequests, { actor: head, query: { status: 'pending' } }));
+    assert.ok(queue.some(item => item.request_number === approval.requestNumber));
+    ok(await call(reviewProtectedChangeRequest, { actor: head, params: { requestId: approval.approvalRequestId }, body: { decision: 'approve' } }));
+    assert.equal(ok(await check()).approvalRequestId, approval.approvalRequestId);
+    assert.equal((await apply(otherStaff, approval.approvalRequestId)).status, 403);
+    assert.equal((await apply(staff, approval.approvalRequestId, 'Different proposed reason')).status, 409);
+    const applied = await apply(staff, approval.approvalRequestId);
+    ok(applied);
+    assert.equal(applied.review.status, 'pending_auditor_review');
+    const [[used]] = await admin.query('SELECT status FROM protected_change_requests WHERE protected_change_request_id = ?', [approval.approvalRequestId]);
+    assert.equal(used.status, 'used');
+
+    const ownerPaymentId = await createFee('owner');
+    const ownerParams = { ...params, paymentId: ownerPaymentId };
+    const mockFetch = qa.mock.method(globalThis, 'fetch', async (url, options) => {
+      assert.equal(url, 'https://api.resend.com/emails');
+      assert.deepEqual(JSON.parse(options.body).to, [owner.email]);
+      return new Response(JSON.stringify({ id: 'qa-email' }));
+    });
+    let verification;
+    let code;
+    try {
+      const previousApiKey = process.env.RESEND_API_KEY;
+      const previousFrom = process.env.EMAIL_FROM;
+      process.env.RESEND_API_KEY = 'qa-resend-key';
+      process.env.EMAIL_FROM = 'qa@qa.invalid';
+      try {
+        verification = ok(await call(requestLotProjectPaymentCorrectionCode, { params: ownerParams, actor: owner, body: { action: 'void', reason } }));
+        const email = JSON.parse(mockFetch.mock.calls[0].arguments[1].body);
+        code = email.text.match(/verification code is (\d{6})/)[1];
+      } finally {
+        if (previousApiKey === undefined) delete process.env.RESEND_API_KEY;
+        else process.env.RESEND_API_KEY = previousApiKey;
+        if (previousFrom === undefined) delete process.env.EMAIL_FROM;
+        else process.env.EMAIL_FROM = previousFrom;
+      }
+    } finally {
+      mockFetch.mock.restore();
+    }
+    assert.equal((await call(deleteLotProjectListingPayment, { params: ownerParams, actor: owner, body: { reason } })).status, 400);
+    const ownerApplied = await call(deleteLotProjectListingPayment, { params: ownerParams, actor: owner, body: { reason, verificationId: verification.verificationId, code } });
+    ok(ownerApplied);
+    assert.equal(ownerApplied.review.status, 'pending_auditor_review');
+
+    const returnedPaymentId = await createFee('returned');
+    const returnedParams = { ...params, paymentId: returnedPaymentId };
+    const [[originalReview]] = await admin.query(
+      "SELECT operational_review_id AS id FROM operational_reviews WHERE entity_type = 'lot_project_payment' AND entity_id = ? AND initiated_by_user_id = ?",
+      [String(returnedPaymentId), staff.id]
+    );
+    await admin.query("UPDATE operational_reviews SET status = 'returned_for_correction' WHERE operational_review_id = ?", [originalReview.id]);
+    const returned = ok(await call(requestLotProjectPaymentCorrectionCode, { params: returnedParams, actor: staff,
+      body: { action: 'void', reason, reviewId: originalReview.id } }));
+    assert.equal(returned.authorizationType, 'returned_review');
+    assert.equal((await call(deleteLotProjectListingPayment, { params: returnedParams, actor: otherStaff,
+      body: { reason, reviewId: originalReview.id } })).status, 409);
+    const returnedApplied = await call(deleteLotProjectListingPayment, { params: returnedParams, actor: staff,
+      body: { reason, reviewId: originalReview.id } });
+    ok(returnedApplied);
+    assert.equal(returnedApplied.review.reviewId, originalReview.id);
+    assert.equal(returnedApplied.review.status, 'pending_head_review');
+
+    const headPaymentId = await createFee('head');
+    const headParams = { ...params, paymentId: headPaymentId };
+    const headCheck = ok(await call(requestLotProjectPaymentCorrectionCode, { params: headParams, actor: head,
+      body: { action: 'void', reason } }));
+    assert.equal(headCheck.authorizationType, 'department_head');
+    const headApplied = await call(deleteLotProjectListingPayment, { params: headParams, actor: head, body: { reason } });
+    ok(headApplied);
+    assert.equal(headApplied.review.status, 'pending_auditor_review');
   });
 });

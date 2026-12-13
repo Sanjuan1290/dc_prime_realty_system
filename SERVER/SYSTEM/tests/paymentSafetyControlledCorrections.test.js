@@ -79,7 +79,7 @@ test('recorded payment edits and voids use granular permissions plus governed He
   assert.match(paymentsController, /createSensitiveActionVerification/);
   assert.match(paymentsController, /verifyAndConsumeSensitiveAction/);
   assert.match(paymentsUi, /Check Correction Authority/);
-  assert.match(paymentsUi, /Verify Password & Send Code/);
+  assert.match(paymentsUi, /Send Email Code/);
   assert.match(paymentsUi, /Email Verification Code/);
 });
 

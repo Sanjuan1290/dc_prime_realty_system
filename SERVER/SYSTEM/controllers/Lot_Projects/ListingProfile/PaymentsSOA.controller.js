@@ -4,7 +4,6 @@ import { normalizeFullPaymentReview, readFullPaymentSettlement } from '../../../
 import {locksSoaFirstDueDate,planSoaDueDateUpdates} from '../../../services/soaFirstDueDate.service.js';
 import { isOwnerAdministrator } from '../../../config/permissions.js';
 import { cleanAcknowledgementName, getAcknowledgementBuyers } from '../../../../../CLIENT/shared/paymentAcknowledgement.js';
-import bcrypt from 'bcrypt';
 import { combinationAvailable, formatCombinationUnitLabel, loadAccountCombination } from '../_shared/listingCombinations.js';
 import {
   db,
@@ -95,7 +94,7 @@ import { automaticReviewPriority, highestReviewPriority, reviewRevisionPriority 
 import { assertHeadReviewEditCompleted, prepareHeadReviewEdit } from '../../../services/headReviewEdit.service.js';
 import { createPaymentStorageCode } from '../../../services/storageCodes.service.js';
 import { syncCommissionProgressForListing } from '../../../services/commissionProgress.service.js';
-import { appendReviewEvent, assertEntityNotReviewLocked, createOperationalReview } from '../../../services/operationalReview.service.js';
+import { appendReviewEvent, assertEntityNotReviewLocked, buildReviewPayloadHash, createOperationalReview } from '../../../services/operationalReview.service.js';
 import { createProtectedChangeRequest, consumeProtectedChange } from '../../../services/protectedChange.service.js';
 import { notifyAuditors, notifyDepartmentHeads, notifySystemAdmins } from '../../../services/internalNotification.service.js';
 import { getPendingAuditCorrectionCase, advanceAuditCaseToRecheck } from '../../../services/auditCaseAuthorization.service.js';
@@ -407,6 +406,29 @@ const validatePaymentCorrectionRequest = ({ action, reason, payload }) => {
   }
 };
 
+const buildPaymentApprovalPayload = (payload, payment) => {
+  const before = {
+    amount: Number(payment.lot_project_payment_amount),
+    paymentDate: plainDate(payment.lot_project_payment_date),
+    paymentType: payment.lot_project_payment_type,
+    method: payment.lot_project_payment_method,
+    bankName: payment.lot_project_payment_bank_name,
+    accountNumber: payment.lot_project_payment_account_number ? maskPaymentAccountNumber(payment.lot_project_payment_account_number) : null,
+    referenceId: payment.lot_project_payment_reference_id,
+    scheduleId: payment.lot_project_payment_schedule_id,
+    status: payment.lot_project_payment_status,
+  };
+  const proposed = { ...before, ...payload.proposed };
+  if (proposed.accountNumber) proposed.accountNumber = maskPaymentAccountNumber(proposed.accountNumber);
+  return {
+    before,
+    proposed,
+    reason: payload.reason,
+    paymentApprovalHash: buildReviewPayloadHash({ payload, before,
+      accountNumber: payment.lot_project_payment_account_number, updatedAt: payment.lot_project_payment_updated_at }),
+  };
+};
+
 const sendPaymentCorrectionCodeEmail = async ({ actor, code, action, listing, payment, payload }) => {
   const companyName = cleanPaymentCorrectionValue(process.env.COMPANY_NAME) || 'D&C Prime Realty';
   const actionLabel = action === 'void' ? 'void payment' : 'edit payment';
@@ -471,8 +493,17 @@ const requirePaymentCorrectionVerification = async (connection, req, { action, l
   // and Super Admin may also arrive from Review Center with both reviewId and
   // auditCaseId; an unrelated reviewId must never shadow the Audit Case check.
   if (actor.role === 'accounting_staff') {
-    // Staff may correct only a payment that the Accounting Head explicitly returned.
-    // The same review is reused and goes back to Head review after the correction.
+    const approvalRequestId = Number(req.body.approvalRequestId || req.body.approval_request_id || 0);
+    if (approvalRequestId) {
+      const approval = await consumeProtectedChange(connection, {
+        requestId: approvalRequestId, actor, actionKey: `payment.${action}`,
+        entityType: 'lot_project_payment', entityId: existingPayment.lot_project_payment_id,
+        payload: buildPaymentApprovalPayload(payload, existingPayment),
+      });
+      return { ok: true, actor, reason, payload, approvalRequestId, authorizationType: 'head_approval',
+        headPreApprovedByUserId: approval.reviewed_by_head_user_id, approvalPriority: approval.priority };
+    }
+
     const returnedReviewId = Number(req.body.reviewId || req.body.review_id || 0);
     const returnedParams = returnedReviewId
       ? [returnedReviewId, String(existingPayment.lot_project_payment_id), actor.id]
@@ -501,11 +532,10 @@ const requirePaymentCorrectionVerification = async (connection, req, { action, l
     if (returnedReviewId) {
       throw createHttpError(409, 'This returned-review correction is no longer valid for your account.');
     }
-    throw createHttpError(409, 'Accounting Staff can correct a recorded payment only after the Accounting Head returns its review for correction.');
+    throw createHttpError(409, 'Accounting Staff need an approved pre-approval request (APR) or a payment review returned to them by the Accounting Head.');
   }
 
-  // Super Admin remains the owner-level emergency fallback and keeps the existing
-  // email-code verification path. Password is checked when the code is requested.
+  // Emergency owner correction requires an email code bound to this operation.
   if (isOwnerAdministrator(actor)) {
     const verificationId = Number(req.body.verificationId || req.body.verification_id || 0);
     const code = cleanPaymentCorrectionValue(req.body.code || req.body.verificationCode || req.body.verification_code);
@@ -1147,10 +1177,9 @@ export const requestLotProjectPaymentCorrectionCode = async (req, res) => {
     const payload = buildPaymentCorrectionPayload({ action, actor, listing, existingPayment, body, reason });
     validatePaymentCorrectionRequest({ action, reason, payload });
 
-    // Returned operational reviews are the Accounting Staff path only. Owner
-    // administrators must be authorized by the exact Audit Case supplied from
-    // Review Center, even when the request also carries workflowReviewId.
+    // A returned review belongs to the staff member who submitted the payment.
     if (actor.role === 'accounting_staff') {
+      const returnedReviewId = Number(req.body.reviewId || req.body.review_id || 0);
       const [returnedRows] = await connection.query(
         `SELECT operational_review_id, review_number
          FROM operational_reviews
@@ -1158,9 +1187,10 @@ export const requestLotProjectPaymentCorrectionCode = async (req, res) => {
            AND entity_id=?
            AND initiated_by_user_id=?
            AND status='returned_for_correction'
+           ${returnedReviewId ? 'AND operational_review_id=?' : ''}
          ORDER BY operational_review_id DESC
          LIMIT 1 FOR UPDATE`,
-        [String(existingPayment.lot_project_payment_id), actor.id]
+        [String(existingPayment.lot_project_payment_id), actor.id, ...(returnedReviewId ? [returnedReviewId] : [])]
       );
       if (returnedRows[0]) {
         await connection.commit();
@@ -1175,6 +1205,22 @@ export const requestLotProjectPaymentCorrectionCode = async (req, res) => {
           },
         });
       }
+      if (returnedReviewId) throw createHttpError(409, 'This returned-review correction is no longer valid for your account.');
+
+      const approval = await createProtectedChangeRequest(connection, {
+        actor, actionKey: `payment.${action}`, department: 'accounting', projectId: project.lot_project_id,
+        entityType: 'lot_project_payment', entityId: paymentId,
+        entityLabel: `${existingPayment.lot_project_payment_reference_id || `Payment #${paymentId}`} · ${listing.lot_project_listing_unit_id}`,
+        payload: buildPaymentApprovalPayload(payload, existingPayment), reason,
+      });
+      await connection.commit();
+      return res.status(approval.status === 'approved' ? 200 : 202).json({
+        success: true,
+        message: approval.status === 'approved'
+          ? `${approval.requestNumber} was approved. You can now apply this correction.`
+          : `${approval.requestNumber} is in the Accounting Head’s Pre-Approval Requests. Check again after approval.`,
+        data: { status: approval.status, approvalRequestId: approval.requestId, requestNumber: approval.requestNumber },
+      });
     }
 
     if ((isOwnerAdministrator(actor) && Number(req.body?.auditCaseId || req.body?.audit_case_id || 0) > 0)) {
@@ -1216,18 +1262,13 @@ export const requestLotProjectPaymentCorrectionCode = async (req, res) => {
     }
 
     if (!isOwnerAdministrator(actor)) {
-      throw createHttpError(409, 'Accounting Staff can correct this payment only after the Accounting Head returns its review for correction.');
+      throw createHttpError(403, 'You are not authorized to request this payment correction.');
     }
 
     if (!(await tableExists(connection, 'destructive_action_verifications'))) {
       throw createHttpError(500, 'Sensitive-action verification table is missing. Apply the latest database schema first.');
     }
     if (!actor.email) throw createHttpError(400, 'Super Admin email is required for emergency verification.');
-    const password = String(req.body?.password || '');
-    if (!password) throw createHttpError(400, 'Your password is required for emergency verification.');
-    if (!actor.password_hash || !(await bcrypt.compare(password, actor.password_hash))) {
-      throw createHttpError(401, 'Your password is incorrect.');
-    }
 
     const { verificationId, code } = await createSensitiveActionVerification(connection, {
       userId: actor.id,

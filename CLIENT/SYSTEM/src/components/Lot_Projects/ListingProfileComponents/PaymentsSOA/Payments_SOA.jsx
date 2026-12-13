@@ -308,14 +308,13 @@ const PaymentAccountConfirmationModal = ({ data, acknowledged, setAcknowledged, 
   )
 }
 
-const PaymentCorrectionAuthorizationModal = ({ request, actorRole, auditCaseId = null, authorization, reason, setReason, password, setPassword, verificationId, code, setCode, maskedEmail, alert, isSending, isApplying, onClose, onCheckAuthorization, onApply }) => {
+const PaymentCorrectionAuthorizationModal = ({ request, actorRole, auditCaseId = null, authorization, reason, setReason, verificationId, code, setCode, maskedEmail, alert, isSending, isApplying, onClose, onCheckAuthorization, onApply }) => {
   if (!request) return null
   const isVoid = request.action === 'void'
   const payment = request.payment || {}
   const proposed = request.proposed || {}
   // Super Admin and System Admin are both owner-level. Opened from an Auditor
-  // case they use the case-correction flow; otherwise the emergency flow
-  // (current password + email code).
+  // case they use the case-correction flow; emergency corrections use an email code.
   const isOwner = ['super_admin', 'system_admin'].includes(actorRole)
   const isSuperAdmin = isOwner && !(Number(auditCaseId || 0) > 0)
   const administratorLabel = getSettingsAuthorizationLabel(actorRole)
@@ -323,14 +322,14 @@ const PaymentCorrectionAuthorizationModal = ({ request, actorRole, auditCaseId =
   const isSystemAdmin = isOwner && Number(auditCaseId || 0) > 0
   const isStaff = actorRole === 'accounting_staff'
   const directAuthorized = Boolean(authorization?.approved)
-  const readyForCheck = reason.trim().length >= 5 && (!isSuperAdmin || password.trim().length > 0)
+  const readyForCheck = reason.trim().length >= 5
   const readyToApply = reason.trim().length >= 5 && (directAuthorized || (verificationId && code.trim().length === 6))
   const authorityLabel = isHead
     ? 'Accounting Head correction'
     : isSystemAdmin
       ? 'Auditor-approved correction'
       : isStaff
-        ? 'Returned Accounting Head review correction'
+        ? 'Accounting Head approval'
         : isSuperAdmin
           ? 'Emergency owner correction'
           : 'Controlled correction'
@@ -350,10 +349,10 @@ const PaymentCorrectionAuthorizationModal = ({ request, actorRole, auditCaseId =
         <div className="space-y-4 p-5 sm:p-6">
           {alert ? <StatusAlert type={alert.type} message={alert.message} /> : null}
           <div className="rounded-2xl border border-blue-200 bg-blue-50 p-4 text-sm font-semibold text-blue-900">
-            {isStaff ? 'Staff corrections are allowed only when the Accounting Head returned this payment review for correction.' : null}
+            {isStaff ? 'Use the returned payment review or send a pre-approval request to the Accounting Head. After approval, check again to apply the correction.' : null}
             {isHead ? 'Accounting Head corrections skip self-review and go directly to the Auditor.' : null}
             {isSystemAdmin ? 'Only the exact payment authorized by this Auditor Audit Case may be corrected.' : null}
-            {isSuperAdmin ? 'Emergency correction. Your current password and an email verification code are required.' : null}
+            {isSuperAdmin ? 'Emergency correction requires an email verification code.' : null}
           </div>
 
           <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
@@ -381,16 +380,9 @@ const PaymentCorrectionAuthorizationModal = ({ request, actorRole, auditCaseId =
             <textarea rows={3} value={reason} onChange={(event) => setReason(event.target.value)} disabled={Boolean(verificationId) || directAuthorized} placeholder="Explain why this recorded payment must be corrected." className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-semibold outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50 disabled:bg-slate-100" />
           </label>
 
-          {isSuperAdmin && !verificationId && !directAuthorized ? (
-            <label className="block">
-              <span className="text-sm font-black text-slate-700">{administratorLabel} Password *</span>
-              <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" placeholder="Enter current password" className="mt-1.5 h-11 w-full rounded-xl border border-slate-300 px-3 text-sm font-semibold outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50" />
-            </label>
-          ) : null}
-
           {verificationId ? (
             <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
-              <p className="font-black text-emerald-900">Emergency password verified</p>
+              <p className="font-black text-emerald-900">Verification code sent</p>
               <p className="mt-1 text-sm font-semibold text-emerald-800">A 6-digit code was sent to {maskedEmail || `your ${administratorLabel} email`}.</p>
               <label className="mt-3 block">
                 <span className="text-sm font-black text-emerald-950">Email Verification Code *</span>
@@ -410,7 +402,7 @@ const PaymentCorrectionAuthorizationModal = ({ request, actorRole, auditCaseId =
         <div className="flex justify-end gap-2 border-t border-slate-200 px-5 py-4 sm:px-6">
           <button type="button" onClick={onClose} disabled={isSending || isApplying} className="h-10 rounded-xl border border-slate-300 bg-white px-5 text-sm font-black text-slate-700 hover:bg-slate-50 disabled:opacity-50">Cancel</button>
           {!directAuthorized && !verificationId ? (
-            <button type="button" onClick={onCheckAuthorization} disabled={!readyForCheck || isSending} className="h-10 rounded-xl bg-amber-600 px-5 text-sm font-black text-white hover:bg-amber-700 disabled:cursor-not-allowed disabled:bg-amber-300">{isSending ? 'Checking...' : isSuperAdmin ? 'Verify Password & Send Code' : 'Check Correction Authority'}</button>
+            <button type="button" onClick={onCheckAuthorization} disabled={!readyForCheck || isSending} className="h-10 rounded-xl bg-amber-600 px-5 text-sm font-black text-white hover:bg-amber-700 disabled:cursor-not-allowed disabled:bg-amber-300">{isSending ? 'Checking...' : isSuperAdmin ? 'Send Email Code' : 'Check Correction Authority'}</button>
           ) : (
             <button type="button" onClick={onApply} disabled={!readyToApply || isApplying} className="h-10 rounded-xl bg-red-600 px-5 text-sm font-black text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:bg-red-300">{isApplying ? 'Applying...' : isVoid ? 'Confirm & Void Payment' : 'Confirm & Apply Correction'}</button>
           )}
@@ -943,7 +935,6 @@ const PaymentsSOA = ({
   const [paymentAccountAcknowledged, setPaymentAccountAcknowledged] = useState(false)
   const [paymentCorrection, setPaymentCorrection] = useState(null)
   const [paymentCorrectionReason, setPaymentCorrectionReason] = useState('')
-  const [paymentCorrectionPassword, setPaymentCorrectionPassword] = useState('')
   const [paymentCorrectionVerificationId, setPaymentCorrectionVerificationId] = useState(null)
   const [paymentCorrectionCode, setPaymentCorrectionCode] = useState('')
   const [paymentCorrectionMaskedEmail, setPaymentCorrectionMaskedEmail] = useState('')
@@ -1029,12 +1020,12 @@ const PaymentsSOA = ({
   })
 
   const requestPaymentCorrectionCodeMutation = useMutation({
-    mutationFn: ({ action, paymentId, password, reason, proposed, reviewId, auditCaseId }) => useFetchPost(
+    mutationFn: ({ action, paymentId, reason, proposed, reviewId, auditCaseId }) => useFetchPost(
       `/projects/lot-projects/${projectSlug}/listings/${listingId}/payments/${paymentId}/correction-code`,
-      { action, password, reason, proposed, reviewId, auditCaseId },
+      { action, reason, proposed, reviewId, auditCaseId },
       { confirmationHandled: 'technical' }
     ),
-    onMutate: () => setPaymentCorrectionAlert({ type: 'loading', message: ['super_admin', 'system_admin'].includes(actorRole) && !workflowAuditCaseId ? 'Verifying emergency owner credentials...' : 'Checking correction authority...' }),
+    onMutate: () => setPaymentCorrectionAlert({ type: 'loading', message: ['super_admin', 'system_admin'].includes(actorRole) && !workflowAuditCaseId ? 'Sending an email verification code...' : 'Checking correction authority...' }),
     onSuccess: (result) => {
       const verificationId = result?.data?.verificationId || null
       setPaymentCorrectionVerificationId(verificationId)
@@ -1043,7 +1034,7 @@ const PaymentsSOA = ({
       if (!verificationId && result?.data?.status === 'approved') {
         setPaymentCorrectionAuthorization({ approved: true, ...result.data, message: result?.message || 'Correction authority confirmed.' })
       }
-      setPaymentCorrectionAlert({ type: 'success', message: result?.message || (verificationId ? 'Verification code sent.' : 'Correction authority confirmed.') })
+      setPaymentCorrectionAlert({ type: result?.data?.status === 'pending' ? 'info' : 'success', message: result?.message || (verificationId ? 'Verification code sent.' : 'Correction authority confirmed.') })
     },
     onError: (error) => setPaymentCorrectionAlert(getDoubleCheckNotice(error, 'Unable to send payment correction verification code.')),
   })
@@ -1060,7 +1051,6 @@ const PaymentsSOA = ({
       setEditingPayment(null)
       setPaymentCorrection(null)
       setPaymentCorrectionReason('')
-      setPaymentCorrectionPassword('')
       setPaymentCorrectionVerificationId(null)
       setPaymentCorrectionCode('')
       setPaymentCorrectionMaskedEmail('')
@@ -1082,7 +1072,6 @@ const PaymentsSOA = ({
     onSuccess: async (result) => {
       setPaymentCorrection(null)
       setPaymentCorrectionReason('')
-      setPaymentCorrectionPassword('')
       setPaymentCorrectionVerificationId(null)
       setPaymentCorrectionCode('')
       setPaymentCorrectionMaskedEmail('')
@@ -1364,7 +1353,6 @@ const PaymentsSOA = ({
   const resetPaymentCorrection = () => {
     setPaymentCorrection(null)
     setPaymentCorrectionReason('')
-    setPaymentCorrectionPassword('')
     setPaymentCorrectionVerificationId(null)
     setPaymentCorrectionCode('')
     setPaymentCorrectionMaskedEmail('')
@@ -1446,7 +1434,6 @@ const PaymentsSOA = ({
       setShowPaymentModal(false)
       setPaymentCorrection({ action: 'edit', payment: editingPayment || {}, proposed: payload })
       setPaymentCorrectionReason('')
-      setPaymentCorrectionPassword('')
       setPaymentCorrectionVerificationId(null)
       setPaymentCorrectionCode('')
       setPaymentCorrectionMaskedEmail('')
@@ -1465,7 +1452,6 @@ const PaymentsSOA = ({
     }
     setPaymentCorrection({ action: 'void', payment, proposed: null })
     setPaymentCorrectionReason('')
-    setPaymentCorrectionPassword('')
     setPaymentCorrectionVerificationId(null)
     setPaymentCorrectionCode('')
     setPaymentCorrectionMaskedEmail('')
@@ -1478,7 +1464,6 @@ const PaymentsSOA = ({
     requestPaymentCorrectionCodeMutation.mutate({
       action: paymentCorrection.action,
       paymentId: paymentCorrection.payment?.paymentId || paymentCorrection.payment?.id || paymentCorrection.proposed?.paymentId,
-      password: paymentCorrectionPassword,
       reason: paymentCorrectionReason.trim(),
       proposed: paymentCorrection.action === 'edit' ? paymentCorrection.proposed : undefined,
       reviewId: paymentCorrectionAuthorization?.reviewId || workflowReviewId || undefined,
@@ -1495,6 +1480,7 @@ const PaymentsSOA = ({
       reason: paymentCorrectionReason.trim(),
       verificationId: paymentCorrectionVerificationId || undefined,
       code: paymentCorrectionCode.trim() || undefined,
+      approvalRequestId: paymentCorrectionAuthorization?.approvalRequestId,
       reviewId: paymentCorrectionAuthorization?.reviewId || workflowReviewId || undefined,
       auditCaseId: paymentCorrectionAuthorization?.auditCaseId || workflowAuditCaseId || undefined,
     }
@@ -2226,8 +2212,6 @@ const PaymentsSOA = ({
               setPaymentCorrectionMaskedEmail('')
             }
           }}
-          password={paymentCorrectionPassword}
-          setPassword={setPaymentCorrectionPassword}
           verificationId={paymentCorrectionVerificationId}
           code={paymentCorrectionCode}
           setCode={setPaymentCorrectionCode}
