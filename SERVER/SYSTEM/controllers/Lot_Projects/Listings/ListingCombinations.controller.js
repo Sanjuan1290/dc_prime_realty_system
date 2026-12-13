@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { db, getProjectBySlug, tableExists } from '../_shared/lotProject.shared.js';
 import {
-  assertIndividualListing, combinationAvailable, combinationConflict, describeCombination, loadActiveCombination,
+  assertIndividualListing, combinationAvailable, combinationConflict, combinationMemberDetails, describeCombination, loadActiveCombination,
 } from '../_shared/listingCombinations.js';
+import { normalizeListingClassification } from '../_shared/listingClassification.js';
 import { getListingPricingForMode } from '../_shared/listingPricing.js';
 import { writeAuditLog } from '../../System/auditLogs.controller.js';
 import { assertEntityNotReviewLocked } from '../../../services/operationalReview.service.js';
@@ -39,6 +40,14 @@ async function buildPreview(connection, projectId, listingIds, { lock = false, a
       ORDER BY l.lot_project_listing_id${lock ? ' FOR UPDATE' : ''}`, [projectId, ...ids]
   );
   if (rows.length !== ids.length) throw combinationConflict('All selected listings must belong to this project.');
+  const classifications = rows.map(row => normalizeListingClassification(row.lot_project_listing_classification));
+  const missingIndex = classifications.indexOf('');
+  if (missingIndex !== -1) {
+    throw combinationConflict(`Set a classification for ${rows[missingIndex].lot_project_listing_unit_id} before combining.`);
+  }
+  if (new Set(classifications.map(value => value.toLowerCase())).size > 1) {
+    throw combinationConflict('Select listings with the same classification to combine them.');
+  }
 
   const [[openAccount]] = await connection.query(
     `SELECT lot_project_account_id FROM lot_project_accounts
@@ -72,7 +81,7 @@ async function buildPreview(connection, projectId, listingIds, { lock = false, a
     }
   }
   const members = [];
-  for (const row of rows) {
+  for (const [index, row] of rows.entries()) {
     const id = Number(row.lot_project_listing_id);
     await assertIndividualListing(connection, id, { lock });
     if (row.lot_project_listing_status !== 'available' || row.current_account_id || row.pending_buyer_form_submission_id) {
@@ -86,6 +95,7 @@ async function buildPreview(connection, projectId, listingIds, { lock = false, a
     }
     members.push({
       id, unitId: row.lot_project_listing_unit_id, area: installment.lotAreaSqm,
+      ...combinationMemberDetails(row), classification: classifications[index],
       installmentPricePerSqm: installment.pricePerSqm, cashPricePerSqm: cash.pricePerSqm,
       installmentPrice: installment.tcp, cashPrice: cash.tcp,
       lmfRate: installment.legalMiscRate, reservationFee: Number(row.lot_project_listing_reservation_fee || 0),

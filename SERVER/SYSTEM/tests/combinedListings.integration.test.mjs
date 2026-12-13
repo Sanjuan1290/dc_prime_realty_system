@@ -55,6 +55,7 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   await admin.query(schema.replace(/^CREATE DATABASE.*;\r?\n/m, '').replace(/dc_prime_realty_system_db/g, database));
   await admin.query('SET NAMES utf8mb4');
   const migration = await readFile(new URL('../migrations/20261212_combined_listings.sql', import.meta.url), 'utf8');
+  await admin.query(await readFile(new URL('../migrations/20261130_lot_listing_classification.sql', import.meta.url), 'utf8'));
   await admin.query(await readFile(new URL('../migrations/20261209_review_center_priorities.sql', import.meta.url), 'utf8'));
   await admin.query(migration);
   await admin.query(migration);
@@ -73,12 +74,12 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   const [seller] = await admin.query('INSERT INTO accredited_sellers(user_id,seller_group_id) VALUES (?,?)', [sellerUser.insertId, group.insertId]);
   await admin.query("INSERT INTO seller_group_lot_project_rates(seller_group_id,lot_project_id,commission_structure_type,seller_group_pool_rate) VALUES (?,?,'external',8)", [group.insertId, project.insertId]);
   const ids = [];
-  for (const [index, area, price] of [[1, 100, 4000], [2, 150, 3000], [3, 250, 2000]]) {
+  for (const [index, area, price, lotType] of [[1, 100, 4000, 'Inner'], [2, 150, 3000, 'Corner'], [3, 250, 2000, 'End']]) {
     const [unit] = await admin.query(
       `INSERT INTO lot_project_listings(lot_project_id,lot_project_listing_unit_id,lot_project_listing_unit_type,
           lot_project_listing_area_sqm,lot_project_listing_price_per_sqm,lot_project_listing_installment_price_per_sqm,
-          lot_project_listing_cash_price_per_sqm,lot_project_listing_reservation_fee)
-       VALUES (?,?,'Inner',?,?,?,?,50000)`, [project.insertId, `QA-${index}`, area, price, price, price - 100]);
+          lot_project_listing_cash_price_per_sqm,lot_project_listing_reservation_fee,lot_project_listing_classification)
+       VALUES (?,?,?,?,?,?,?,50000,'Residential')`, [project.insertId, `QA-${index}`, lotType, area, price, price, price - 100]);
     ids.push(unit.insertId);
   }
   const [identity] = await admin.query("INSERT INTO documents(document_name) VALUES ('QA Shared ID')");
@@ -101,17 +102,45 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
     return { status, ...result };
   };
   const ok = (result, code = 200) => { assert.equal(result.status, code, result.message); return result.data; };
+  const previewSelection = () => call(listingHandlers.previewListingCombination, { body: { listingIds: ids } });
+  const createSelection = previewVersion => call(listingHandlers.createListingCombination, { body: { listingIds: ids, previewVersion } });
+  const setClassification = classification => admin.query('UPDATE lot_project_listings SET lot_project_listing_classification = ? WHERE lot_project_listing_id = ?', [classification, ids[1]]);
+
+  const firstPreview = ok(await previewSelection());
+  assert.deepEqual(firstPreview.members.map(member => member.lotType), ['Inner', 'Corner', 'End']);
+  await setClassification('Commercial');
+  assert.match((await previewSelection()).message, /same classification/);
+  assert.equal((await createSelection(firstPreview.previewVersion)).status, 409);
+  await setClassification(null);
+  const unclassified = await previewSelection();
+  assert.equal(unclassified.status, 409);
+  assert.match(unclassified.message, /Set a classification for QA-2/);
+  await setClassification(' residential ');
+  const [[packageCount]] = await admin.query('SELECT COUNT(*) AS count FROM lot_project_listing_combinations');
+  assert.equal(packageCount.count, 0);
+
   const combine = async (expectedFee = 50000) => {
-    const preview = ok(await call(listingHandlers.previewListingCombination, { body: { listingIds: ids } }));
+    const preview = ok(await previewSelection());
     assert.equal(preview.area, 500);
     assert.equal(preview.installmentTcp, 1350000);
     assert.equal(preview.reservationFee, expectedFee);
-    return ok(await call(listingHandlers.createListingCombination, { body: { listingIds: ids, previewVersion: preview.previewVersion } }), 201);
+    assert.ok(preview.members.every(member => member.classification === 'Residential'));
+    return ok(await createSelection(preview.previewVersion), 201);
   };
   let combination = await combine();
+  await admin.query("UPDATE lot_project_listing_combinations SET members = JSON_REMOVE(members, '$[1].lotType', '$[1].classification') WHERE id = ?", [combination.id]);
   const view = await call(getLotProjectListings, { query: { saleablePackages: '1', search: 'QA-3' } });
   assert.equal(ok(view).length, 1);
+  assert.equal(view.data[0].lotType, 'Combined');
+  assert.deepEqual(view.data[0].combination.members.map(member => member.lotType), ['Inner', 'Corner', 'End']);
   assert.equal(view.overview.available, 1);
+  const unreserved = ok(await call(profileHandlers.getLotProjectListingProfile, { params: { listingId: ids[1] } }));
+  assert.equal(unreserved.account, null);
+  assert.equal(unreserved.listing.balance, '—');
+  assert.equal(unreserved.listing.balanceAmount, null);
+  assert.deepEqual(unreserved.combination.members.map(member => member.lotType), ['Inner', 'Corner', 'End']);
+  const [[original]] = await admin.query("SELECT JSON_CONTAINS_PATH(members, 'one', '$[1].lotType') AS hasLotType FROM lot_project_listing_combinations WHERE id = ?", [combination.id]);
+  assert.equal(original.hasLotType, 0);
   assert.equal((await call(profileHandlers.holdLotProjectListing, { body: { clientName: 'QA Buyer' }, params: { listingId: ids[1] } })).status, 409);
   ok(await call(profileHandlers.holdLotProjectListing, { body: { clientName: 'QA Buyer', combinationId: combination.id }, params: { listingId: ids[0] } }));
   const getStatuses = async () => (await admin.query('SELECT lot_project_listing_status AS status FROM lot_project_listings ORDER BY lot_project_listing_id'))[0].map(row => row.status);
@@ -148,6 +177,7 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   ok(payment, 201);
   const member = ok(await call(profileHandlers.getLotProjectListingProfile, { params: { listingId: ids[1] } }));
   assert.equal(member.account.id, reserve.account_id);
+  assert.equal(member.listing.balanceAmount, 1300000);
   assert.equal(member.combination.members.length, 3);
   assert.equal(member.payments.length, 1);
   assert.equal(member.documents.length, 2);

@@ -958,6 +958,7 @@ const ListingProfile = () => {
         <UnitStatus
           listing={listing}
           project={project}
+          combination={combination}
           listingDocuments={documents}
           libraryDocuments={documentLibrary}
           projectDefaultDocuments={project.defaultDocuments || []}

@@ -16,6 +16,7 @@ import {
   FiPercent,
 } from 'react-icons/fi'
 import StatusAlert from '../../../Shared/StatusAlert'
+import { getListingPricingForMode } from '../../../../utils/listingPricing.js'
 import EditUnitStatusModal from './EditUnitStatusModal'
 import RecalculateCommissionModal from './RecalculateCommissionModal'
 import ChangeAssignedSellerModal from './ChangeAssignedSellerModal'
@@ -184,6 +185,7 @@ const SectionBlock = ({
 const UnitStatus = ({
   listing = fallbackListing,
   project = {},
+  combination = null,
   listingDocuments = [],
   libraryDocuments = [],
   projectDefaultDocuments = [],
@@ -223,6 +225,7 @@ const UnitStatus = ({
   const [confirmAction, setConfirmAction] = useState(null)
   const [pendingCancellationAuthorization, setPendingCancellationAuthorization] = useState(null)
   const [alert, setAlert] = useState(null)
+  const [memberSelection, setMemberSelection] = useState(null)
 
   useEffect(() => {
     if (autoOpenEdit && canEditListing && !readOnly) setShowEditModal(true)
@@ -237,6 +240,17 @@ const UnitStatus = ({
   }, [autoOpenSellerChange, canChangeAssignedSeller, readOnly])
 
   const unitData = useMemo(() => ({ ...fallbackListing, ...listing }), [listing])
+  const members = combination?.members || []
+  const memberId = memberSelection?.combinationId === combination?.id
+    ? memberSelection?.memberId
+    : combination?.primaryListingId
+  const member = members.find(item => String(item.id) === String(memberId)) || members[0]
+  const memberInstallment = member ? getListingPricingForMode(member) : null
+  const memberCash = member ? getListingPricingForMode(member, 'cash') : null
+  const unitId = member?.unitId || unitData.unit_id || unitData.unitCode || '-'
+  const annualInterestRate = member
+    ? member.annualInterestRate
+    : unitData.soaAnnualInterestRate ?? unitData.annualInterestRate ?? 0
   const commissionRows = useMemo(
     () => (Array.isArray(unitData.commissionAdjustment?.currentHierarchy)
       ? unitData.commissionAdjustment.currentHierarchy
@@ -375,11 +389,23 @@ const UnitStatus = ({
           <div>
             <p className="text-xs font-black uppercase tracking-wide text-blue-700">Unit & Status</p>
             <h2 className="mt-1 text-2xl font-black text-slate-950">
-              Listing Details - {unitData.unit_id || unitData.unitCode || '-'}
+              Listing Details - {unitId}
             </h2>
             <p className="mt-1 text-sm font-semibold text-slate-500">
-              Main listing information from the database.
+              {member ? `Buyer and payment details apply to the entire ${combination.reference} package.` : 'Main listing information from the database.'}
             </p>
+            {member ? (
+              <label className="mt-3 flex flex-wrap items-center gap-2 text-sm font-bold text-slate-700">
+                Package member
+                <select
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2"
+                  value={member.id}
+                  onChange={event => setMemberSelection({ combinationId: combination.id, memberId: event.target.value })}
+                >
+                  {members.map(item => <option key={item.id} value={item.id}>{item.unitId}</option>)}
+                </select>
+              </label>
+            ) : null}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -398,7 +424,7 @@ const UnitStatus = ({
               </button>
             ) : null}
 
-            {!readOnly ? (
+            {!readOnly && !member ? (
               <button
                 type="button"
                 onClick={() => canEditListing && setShowEditModal(true)}
@@ -471,18 +497,18 @@ const UnitStatus = ({
         <DetailBox label="Project Storage Code" value={project?.storageCode || project?.lot_project_storage_code || '-'} />
         <DetailBox label="Project Location" value={unitData.project_location} />
         <DetailBox label="Administrator" value={unitData.administrator} />
-        <DetailBox label="Cadastral Lot No." value={unitData.cadastral_lot_no} />
-        <DetailBox label="Unit ID" value={unitData.unit_id || unitData.unitCode} highlight />
-        <DetailBox label="Listing Storage Code" value={unitData.storageCode || unitData.lot_project_listing_storage_code || '-'} />
+        <DetailBox label="Cadastral Lot No." value={member ? member.cadastralLots?.join(', ') : unitData.cadastral_lot_no} />
+        <DetailBox label="Unit ID" value={unitId} highlight />
+        <DetailBox label="Listing Storage Code" value={member ? member.storageCode : unitData.storageCode || unitData.lot_project_listing_storage_code} />
         <DetailBox
           label="Protected Account Folder"
           value={(unitData.accountReference || unitData.account_reference)
             ? `${project?.storageCode || project?.lot_project_storage_code || 'PRJ-'}/accounts/${unitData.accountReference || unitData.account_reference}`
             : '-'}
         />
-        <DetailBox label="Old Unit IDs" value={unitData.old_unit_ids} />
-        <DetailBox label="Lot Type" value={unitData.lot_type} />
-        <DetailBox label="Classification" value={unitData.classification || '-'} />
+        <DetailBox label="Old Unit IDs" value={member ? member.oldUnitIds : unitData.old_unit_ids} />
+        <DetailBox label="Lot Type" value={member ? member.lotType : unitData.lot_type} />
+        <DetailBox label="Classification" value={member ? member.classification : unitData.classification} />
         <DetailBox label="Listing Status" value={unitData.listing_status} highlight />
       </SectionBlock>
 
@@ -493,11 +519,11 @@ const UnitStatus = ({
         contentClassName="space-y-4 p-5"
       >
         <div className="grid gap-3 sm:grid-cols-3">
-          <DetailBox label="Lot Area SQM" value={unitData.lot_area_sqm} />
-          <DetailBox label="LMF Rate" value={unitData.lmf_rate} />
+          <DetailBox label="Lot Area SQM" value={member ? `${member.area} sqm` : unitData.lot_area_sqm} />
+          <DetailBox label="LMF Rate" value={member ? `${member.lmfRate}%` : unitData.lmf_rate} />
           <DetailBox
-            label="Reservation Fee"
-            value={typeof unitData.reservationFee === 'number' ? `₱${unitData.reservationFee.toLocaleString('en-PH')}.00` : unitData.reservationFee || '₱0.00'}
+            label={member ? 'Reservation Fee Default' : 'Reservation Fee'}
+            value={money(member ? member.reservationFee : unitData.reservationFee)}
           />
         </div>
 
@@ -507,11 +533,11 @@ const UnitStatus = ({
             description="Price, LMF, TCP, and interest for installment payment."
             icon={FiCreditCard}
           >
-            <DetailBox label="Price / SQM" value={money(unitData.installmentPricePerSqm ?? unitData.pricePerSqm)} />
-            <DetailBox label="Net Selling Price" value={money(unitData.installmentNetSellingPrice ?? unitData.netSellingPrice)} />
-            <DetailBox label="LMF Amount" value={money(unitData.installmentLmfAmount ?? unitData.lmfAmount)} />
-            <DetailBox label="TCP" value={money(unitData.installmentTcp ?? unitData.tcpAmount)} highlight />
-            <DetailBox label="Annual Interest Rate" value={`${Number(unitData.soaAnnualInterestRate ?? unitData.annualInterestRate ?? 0).toFixed(2)}%`} long />
+            <DetailBox label="Price / SQM" value={money(memberInstallment?.pricePerSqm ?? unitData.installmentPricePerSqm ?? unitData.pricePerSqm)} />
+            <DetailBox label="Net Selling Price" value={money(memberInstallment?.netSellingPrice ?? unitData.installmentNetSellingPrice ?? unitData.netSellingPrice)} />
+            <DetailBox label="LMF Amount" value={money(memberInstallment?.lmfAmount ?? unitData.installmentLmfAmount ?? unitData.lmfAmount)} />
+            <DetailBox label="TCP" value={money(member?.installmentPrice ?? unitData.installmentTcp ?? unitData.tcpAmount)} highlight />
+            <DetailBox label="Annual Interest Rate" value={annualInterestRate == null ? '—' : `${Number(annualInterestRate).toFixed(2)}%`} long />
           </PricingColumn>
 
           <PricingColumn
@@ -520,10 +546,10 @@ const UnitStatus = ({
             icon={FiDollarSign}
             tone="emerald"
           >
-            <DetailBox label="Price / SQM" value={money(unitData.cashPricePerSqm ?? unitData.pricePerSqm)} />
-            <DetailBox label="Net Selling Price" value={money(unitData.cashNetSellingPrice ?? unitData.netSellingPrice)} />
-            <DetailBox label="LMF Amount" value={money(unitData.cashLmfAmount ?? unitData.lmfAmount)} />
-            <DetailBox label="TCP" value={money(unitData.cashTcp ?? unitData.tcpAmount)} highlight />
+            <DetailBox label="Price / SQM" value={money(memberCash?.pricePerSqm ?? unitData.cashPricePerSqm ?? unitData.pricePerSqm)} />
+            <DetailBox label="Net Selling Price" value={money(memberCash?.netSellingPrice ?? unitData.cashNetSellingPrice ?? unitData.netSellingPrice)} />
+            <DetailBox label="LMF Amount" value={money(memberCash?.lmfAmount ?? unitData.cashLmfAmount ?? unitData.lmfAmount)} />
+            <DetailBox label="TCP" value={money(member?.cashPrice ?? unitData.cashTcp ?? unitData.tcpAmount)} highlight />
             <DetailBox label="Interest" value="Not applicable" long />
           </PricingColumn>
         </div>

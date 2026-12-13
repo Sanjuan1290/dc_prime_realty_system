@@ -1,9 +1,37 @@
-import { tableExists } from './lotProject.shared.js';
+import { lotTypeLabel, tableExists } from './lotProject.shared.js';
 import { getListingPricingForMode, roundPricingMoney } from './listingPricing.js';
 
 export const combinationConflict = message => Object.assign(new Error(message), { statusCode: 409 });
 export const combinationReference = id => `COMB-${String(id).padStart(6, '0')}`;
 export const combinationAvailable = connection => tableExists(connection, 'lot_project_active_combination_members');
+
+export function combinationMemberDetails(row) {
+  return {
+    lotType: row.lot_project_listing_unit_type ? lotTypeLabel(row.lot_project_listing_unit_type) : null,
+    classification: row.lot_project_listing_classification?.trim() || null,
+    storageCode: row.lot_project_listing_storage_code || null,
+    oldUnitIds: row.lot_project_listing_old_unit_ids || null,
+    annualInterestRate: row.annual_interest_rate == null ? null : Number(row.annual_interest_rate),
+  };
+}
+
+export async function withActiveMemberDetails(connection, projectId, combinations) {
+  const fields = Object.keys(combinationMemberDetails({}));
+  const ids = [...new Set(combinations.flatMap(group => group.members
+    .filter(member => fields.some(field => !Object.hasOwn(member, field)))
+    .map(member => member.id)))];
+  if (!ids.length) return combinations;
+
+  const [rows] = await connection.query(
+    'SELECT * FROM lot_project_listings WHERE lot_project_id = ? AND lot_project_listing_id IN (?)',
+    [projectId, ids]
+  );
+  const details = new Map(rows.map(row => [Number(row.lot_project_listing_id), combinationMemberDetails(row)]));
+  return combinations.map(group => ({
+    ...group,
+    members: group.members.map(member => ({ ...details.get(member.id), ...member })),
+  }));
+}
 
 export async function loadProjectCombinations(connection, projectId) {
   const [rows] = await connection.query(
@@ -13,7 +41,7 @@ export async function loadProjectCombinations(connection, projectId) {
        JOIN lot_project_listings l ON l.lot_project_listing_id = g.primary_listing_id
       WHERE g.project_id = ? AND g.ended_at IS NULL`, [projectId]
   );
-  return rows.map(describeCombination);
+  return withActiveMemberDetails(connection, projectId, rows.map(describeCombination));
 }
 
 export function groupSaleableListings(listings, groups) {

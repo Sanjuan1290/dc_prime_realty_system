@@ -2,7 +2,7 @@ import { isOwnerAdministrator } from '../../../config/permissions.js';
 import bcrypt from 'bcrypt';
 import crypto from 'node:crypto';
 
-import { combinationAvailable, combinationConflict, getCombinationAction, loadAccountCombination, loadActiveCombination, syncCombinationMemberStatus } from '../_shared/listingCombinations.js';
+import { combinationAvailable, combinationConflict, getCombinationAction, loadAccountCombination, loadActiveCombination, syncCombinationMemberStatus, withActiveMemberDetails } from '../_shared/listingCombinations.js';
 import { getCombinationDocumentRequirements } from './ReserveListing.controller.js';
 import {
   db,
@@ -809,6 +809,9 @@ export const getLotProjectListingProfile = async (req, res) => {
     const readOnly = Boolean(
       isAccountRoute && Number(row.current_account_id || 0) !== selectedAccountId
     );
+    if (combination && !readOnly) {
+      [combination] = await withActiveMemberDetails(connection, project.lot_project_id, [combination]);
+    }
     const accountContext = buildAccountContext({ account: row, listing: row, readOnly });
     row.isHistoricalEntry = accountContext.isHistoricalEntry;
     row.isAccountHistory = accountContext.isAccountHistory;
@@ -951,6 +954,8 @@ export const getLotProjectListingProfile = async (req, res) => {
         balance: 'Restricted',
         balanceAmount: null,
       };
+    } else if (combination && !selectedAccountId) {
+      mappedListing = { ...mappedListing, balance: '—', balanceAmount: null };
     }
 
     const financialSnapshot = canViewPayments
