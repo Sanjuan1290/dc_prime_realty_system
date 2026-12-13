@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { rankPerformance } from '../../utils/reportPerformance'
+import { includeUnrankedSellers, rankPerformance } from '../../utils/reportPerformance'
 
 const money = (value) => new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(Number(value || 0))
 const number = (value) => new Intl.NumberFormat('en-PH').format(Number(value || 0))
@@ -19,27 +19,30 @@ const PerformanceLeaderboard = ({ sellers = [], networks = [], salesAnalytics, s
   const [network, setNetwork] = useState('all')
   const enhanced = Boolean(salesAnalytics && tab === 'seller')
   const sellerMetrics = useMemo(() => new Map((salesAnalytics?.sellers || []).map(row => [Number(row.id), row])), [salesAnalytics])
-  const networkOptions = useMemo(() => [...new Map(sellers.filter(row => row.groupId).map(row => [String(row.groupId), row.group])).entries()]
-    .sort(([, left], [, right]) => String(left).localeCompare(String(right))), [sellers])
+  const roster = useMemo(() => includeUnrankedSellers(sellers,
+    (salesAnalytics?.sellers || []).map(row => row.identity).filter(Boolean)), [sellers, salesAnalytics])
+  const networkOptions = useMemo(() => [...new Map(roster.filter(row => row.groupId).map(row => [String(row.groupId), row.group])).entries()]
+    .sort(([, left], [, right]) => String(left).localeCompare(String(right))), [roster])
   const sellerRows = useMemo(() => {
-    if (!enhanced) return sellers
-    return sellers.flatMap(row => {
+    if (!enhanced) return roster
+    return roster.flatMap(row => {
       const stats = sellerMetrics.get(Number(row.id))
       const projectTotals = project === 'all' ? row : row.projects?.find(item => String(item.id) === project)
       const sales = (project === 'all' ? stats : stats?.projects?.[project])?.[salesBasis]
       if (project !== 'all' && !projectTotals && !sales?.transactions) return []
       return [{
         ...row, ...(projectTotals || { grossCommission: 0, releasedCommission: 0, remainingCommission: 0 }),
-        id: row.id, projectCount: project === 'all' ? row.projectCount : 1,
+        id: row.id, projectCount: project === 'all' ? Math.max(row.projectCount || 0, Object.keys(stats?.projects || {}).length) : 1,
         transactions: sales?.transactions || 0, units: sales?.units || 0, salesAmount: sales?.net || 0,
+        cancelledUnits: sales?.cancelledUnits || 0,
         area: sales?.area || 0, cashSales: sales?.cashSales || 0, installmentSales: sales?.installmentSales || 0,
         cashCollected: sales?.collected || 0,
       }]
     }).filter(row => network === 'all' || String(row.groupId) === network)
-  }, [enhanced, network, project, salesBasis, sellerMetrics, sellers])
+  }, [enhanced, network, project, salesBasis, sellerMetrics, roster])
   const rankMetric = !enhanced && metric === 'transactions' ? 'salesAmount' : metric
-  const zeroSaleSellers = sellers.filter((seller) => Number(seller.units || 0) === 0).length
-  const roles = useMemo(() => [...new Set(sellers.map((seller) => seller.role).filter(Boolean))].sort(), [sellers])
+  const zeroSaleSellers = sellerRows.filter((seller) => Number(seller.units || 0) === 0).length
+  const roles = useMemo(() => [...new Set(roster.map((seller) => seller.role).filter(Boolean))].sort(), [roster])
   const filtered = useMemo(() => rankPerformance(tab === 'network' ? networks : sellerRows, { metric: rankMetric, search, networkType: type, role: tab === 'seller' ? role : 'all' }), [tab, networks, sellerRows, rankMetric, search, type, role])
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize))
   const current = Math.min(page, totalPages)
@@ -59,8 +62,9 @@ const PerformanceLeaderboard = ({ sellers = [], networks = [], salesAnalytics, s
       </header>
       {rosterLoading ? <p className="border-b border-slate-100 bg-blue-50 px-5 py-3 text-xs font-semibold text-blue-800">Loading accredited seller directory…</p> : null}
       {rosterError ? <p role="alert" className="border-b border-amber-200 bg-amber-50 px-5 py-3 text-xs font-semibold text-amber-800">Accredited seller directory could not load. Sellers with no reported activity may be missing from this list; try refreshing.</p> : null}
+      {enhanced && salesAnalytics.unverifiedAttribution > 0 ? <p className="border-b border-amber-200 bg-amber-50 px-5 py-3 text-xs font-semibold text-amber-800">{number(salesAnalytics.unverifiedAttribution)} reservation(s) have incomplete original seller or team attribution.</p> : null}
       <div className="border-b border-slate-100 px-5 py-3 text-xs font-semibold text-slate-600" aria-live="polite">
-        {tab === 'seller' ? `${number(sellers.length)} accredited sellers ranked · ${number(zeroSaleSellers)} with no sales in selected period` : `${number(networks.length)} Networks ranked`}
+        {tab === 'seller' ? `${number(sellerRows.length)} accredited sellers ranked · ${number(zeroSaleSellers)} with no sales in selected period` : `${number(networks.length)} Networks ranked`}
       </div>
       <div className="flex flex-wrap items-end gap-3 border-b border-slate-100 px-5 py-4">
         <label className="flex min-w-[180px] flex-1 flex-col gap-1 text-xs font-black text-slate-500">Search<input aria-label="Search performance" value={search} onChange={(event) => changeFilter(setSearch)(event.target.value)} placeholder="Seller, Network, payee..." className={selectClass} /></label>
@@ -73,7 +77,7 @@ const PerformanceLeaderboard = ({ sellers = [], networks = [], salesAnalytics, s
         </> : null}
         <label className="flex flex-col gap-1 text-xs font-black text-slate-500">Rank By<select aria-label="Rank By" value={rankMetric} className={selectClass} onChange={(event) => changeFilter(setMetric)(event.target.value)}>{metrics.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}{enhanced ? <option value="transactions">Transactions</option> : null}</select></label>
       </div>
-      <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm"><thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500"><tr>{['Rank',tab === 'network' ? 'Company / Network' : 'Seller','Type / Role','Projects', ...(enhanced ? ['Transactions'] : []),'Units Sold', ...(enhanced ? ['Area Sold (sqm)'] : []),'Sales Value', ...(enhanced ? ['Cash Sales', 'Installment Sales'] : []),'Cash Collected',tab === 'network' ? 'Network Earnings' : 'Gross Commission','Released','Remaining'].map((head) => <th key={head} className="px-3 py-3">{head}</th>)}</tr></thead><tbody className="divide-y divide-slate-100">
+      <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm"><thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500"><tr>{['Rank',tab === 'network' ? 'Company / Network' : 'Seller','Type / Role','Projects', ...(enhanced ? ['Transactions'] : []),'Units Sold', ...(enhanced ? ['Units Cancelled', 'Area Sold (sqm)'] : []),'Sales Value', ...(enhanced ? ['Cash Sales', 'Installment Sales'] : []),'Cash Collected',tab === 'network' ? 'Network Earnings' : 'Gross Commission','Released','Remaining'].map((head) => <th key={head} className="px-3 py-3">{head}</th>)}</tr></thead><tbody className="divide-y divide-slate-100">
         {rows.map((row,idx) => {
           const key = `${tab}:${row.id}`
           return <tr key={key} className="align-top">
@@ -81,7 +85,7 @@ const PerformanceLeaderboard = ({ sellers = [], networks = [], salesAnalytics, s
             <td className="px-3 py-4"><p className="font-black text-slate-900">{tab === 'network' ? row.group : row.seller}</p><p className="mt-1 text-xs text-slate-500">{tab === 'network' ? row.payee : row.group}</p>{tab === 'seller' && row.status === 'inactive' ? <span className="ml-1 inline-block rounded-lg bg-amber-50 px-2 py-1 text-[10px] font-bold text-amber-700">Inactive</span> : null}</td>
             <td className="px-3 py-4 font-semibold capitalize text-slate-600">{tab === 'network' ? (row.groupType === 'in_house' ? 'In-House' : 'External') : String(row.role || '').replaceAll('_',' ')}</td>
             <td className="px-3 py-4">{number(row.projectCount ?? 1)}</td>{enhanced ? <td className="px-3 py-4">{number(row.transactions)}</td> : null}<td className="px-3 py-4 font-black">{number(row.units)}</td>
-            {enhanced ? <td className="px-3 py-4">{number(row.area)}</td> : null}
+            {enhanced ? <><td className="px-3 py-4">{number(row.cancelledUnits)}</td><td className="px-3 py-4">{number(row.area)}</td></> : null}
             <td className="px-3 py-4 font-black text-blue-700">{money(row.salesAmount)}</td>
             {enhanced ? <><td className="px-3 py-4">{money(row.cashSales)}</td><td className="px-3 py-4">{money(row.installmentSales)}</td></> : null}
             <td className="px-3 py-4 font-semibold text-emerald-700">{money(row.cashCollected)}</td>
@@ -89,7 +93,7 @@ const PerformanceLeaderboard = ({ sellers = [], networks = [], salesAnalytics, s
             <td className="px-3 py-4 font-semibold text-emerald-700">{money(row.releasedCommission)}</td><td className="px-3 py-4 font-semibold text-amber-700">{money(row.remainingCommission)}</td>
           </tr>
         })}
-        {!rows.length ? <tr><td colSpan={enhanced ? 14 : 10} className="px-5 py-10 text-center font-semibold text-slate-500">No accredited sellers or Networks match the current filters.</td></tr> : null}
+        {!rows.length ? <tr><td colSpan={enhanced ? 15 : 10} className="px-5 py-10 text-center font-semibold text-slate-500">No accredited sellers or Networks match the current filters.</td></tr> : null}
       </tbody></table></div>
       <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 p-4 text-xs font-semibold text-slate-600"><span>Showing {filtered.length ? (current-1)*pageSize+1 : 0}–{Math.min(current*pageSize,filtered.length)} of {filtered.length} · {scope === 'system' ? 'Cross-project' : 'Project'} ranking</span><div className="flex items-center gap-2"><select aria-label="Rows per page" value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1) }} className={selectClass}>{[5,10,20,50].map((size) => <option key={size} value={size}>{size}</option>)}</select><button type="button" onClick={() => setPage((p) => Math.max(1,p-1))} disabled={current === 1} className="rounded-lg border px-3 py-2 disabled:opacity-40">Previous</button><span>{current} / {totalPages}</span><button type="button" onClick={() => setPage((p) => Math.min(totalPages,p+1))} disabled={current >= totalPages} className="rounded-lg border px-3 py-2 disabled:opacity-40">Next</button></div></footer>
     </section>

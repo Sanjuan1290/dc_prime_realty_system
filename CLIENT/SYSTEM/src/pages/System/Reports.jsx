@@ -1,5 +1,6 @@
 import PerformanceLeaderboard from '../../components/Reports/PerformanceLeaderboard'
 import SalesAnalytics from '../../components/Reports/SalesAnalytics'
+import { applyContractSalesToTrend } from '../../utils/reportPerformance'
 import { includeUnrankedSellers, mergePerformance } from '../../utils/reportPerformance'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -469,6 +470,7 @@ const Reports = () => {
     const dashboard = dashboardList[index]?.data || {}
     const payload = dashboard.project || project
     return {
+      id: payload.id || payload.lot_project_id || project.id || project.lot_project_id,
       name: payload.name || payload.lot_project_name || payload.house_lot_project_name || project.name || project.lot_project_name || project.house_lot_project_name || 'Project',
       projectType: project.projectType,
       stats: dashboard.stats || {},
@@ -541,11 +543,19 @@ const Reports = () => {
     shouldLoadLotProjects ? (sellerRosterQuery.data?.data || []) : [],
   ), [projectReports, shouldLoadLotProjects, sellerRosterQuery.data])
   const crossProjectNetworks = useMemo(() => mergePerformance(projectReports, 'groupPerformance'), [projectReports])
-  const companySalesTrend = useMemo(() => mergeCompanyTrend(projectReports), [projectReports])
+  const reportSales = analytics.data?.data
+  const salesValue = key => analytics.isLoading ? '…' : reportSales ? money(reportSales.total[key]) : 'Unavailable'
+  const companySalesTrend = useMemo(() => {
+    const trend = mergeCompanyTrend(projectReports)
+    return shouldLoadLotProjects ? applyContractSalesToTrend(trend, reportSales) : trend
+  }, [projectReports, reportSales, shouldLoadLotProjects])
+  const salesByProject = new Map(reportSales?.projects.map(project => [Number(project.id), project]))
   const cancellationTrend = useMemo(() => mergeCancellationTrend(projectReports), [projectReports])
   const projectSalesChart = projectReports.map((report) => ({
     project: shortLabel(report.name),
-    totalGrossSales: Number(report.stats?.totalGrossSales ?? report.stats?.totalSales ?? 0),
+    totalGrossSales: report.projectType === 'lot'
+      ? (reportSales ? salesByProject.get(Number(report.id))?.gross ?? 0 : null)
+      : Number(report.stats?.totalGrossSales ?? report.stats?.totalSales ?? 0),
     cashCollected: Number(report.stats?.totalCashCollected || 0),
     discountApplied: Number(report.stats?.discountApplied || 0),
     netCashCollectibles: Number(report.stats?.netCashCollectibles || 0),
@@ -709,12 +719,13 @@ const Reports = () => {
       ) : null}
 
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
-        <MetricCard label="Total Gross Sales" value={isLoading ? '...' : money(summary.totalGrossSales)} formula="Cash Collected + Gross Cash Collectibles" helper="Active and pending-cancellation reservation contracts in the selected range." icon={FiTrendingUp} tone="blue" />
+        <MetricCard label="Total Gross Sales" value={shouldLoadLotProjects ? salesValue('gross') : money(summary.totalGrossSales)} formula="Saved Base Selling Price" helper="Before sale discounts and legal / misc. fees." icon={FiTrendingUp} tone="blue" />
         <MetricCard label="Cash Collected" value={isLoading ? '...' : money(summary.cashCollected)} formula="Verified payments from current buyer accounts" helper="Includes active and pending-cancellation accounts only. Finalized cancelled-account cash stays in the cancellation totals." icon={FiActivity} tone="green" />
         <PenaltySummaryCard paid={summary.penaltyPaid} outstanding={summary.penaltyOutstanding} isLoading={isLoading} />
-        <MetricCard label="Cash Collectibles − Discount" value={isLoading ? '...' : money(summary.netCashCollectibles)} formula="Gross Cash Collectibles − Discount Applied" helper={`${money(summary.grossCashCollectibles)} gross collectibles less ${money(summary.discountApplied)} discount.`} icon={FiGrid} tone="amber" />
+        <MetricCard label="Cash Collectibles − Discount" value={isLoading ? '...' : money(summary.netCashCollectibles)} formula="Gross Cash Collectibles − Earned Downpayment Discount" helper={`${money(summary.grossCashCollectibles)} gross collectibles less ${money(summary.discountApplied)} earned downpayment discount.`} icon={FiGrid} tone="amber" />
         <MetricCard label="Total Number of Reservations" value={isLoading ? '...' : number(summary.reservationCount)} formula="Reservation-history records created in range" helper="Includes active, pending, and later-cancelled reservation events." icon={FiUsers} tone="indigo" />
-        <MetricCard label="Total Net Sales" value={isLoading ? '...' : money(summary.totalNetSales)} formula="Total Gross Sales − Discount Applied" helper="Finalized cancellations are reported separately." icon={FiLayers} tone="slate" />
+        <MetricCard label="Total Net Sales" value={shouldLoadLotProjects ? salesValue('net') : money(summary.totalNetSales)} formula="Saved Net Selling Price" helper="After sale discounts and before legal / misc. fees." icon={FiLayers} tone="slate" />
+        {shouldLoadLotProjects ? <MetricCard label="Total Contract Price" value={salesValue('tcp')} formula="Net Selling Price + Legal / Misc. Fees" icon={FiLayers} tone="indigo" /> : null}
       </section>
 
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">

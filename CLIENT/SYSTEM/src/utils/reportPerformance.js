@@ -56,3 +56,12 @@ export const includeUnrankedSellers = (ranked = [], roster = []) => {
 }
 
 
+export const applyContractSalesToTrend = (trend = [], analytics) => {
+  if (!analytics) return trend.map(row => ({ ...row, totalGrossSales: null, totalNetSales: null }))
+  const salesByPeriod = new Map([...analytics.periods.day, ...analytics.periods.month].map(row => [row.key, row]))
+  return trend.map(row => {
+    const sales = salesByPeriod.get(row.period)
+    return { ...row, totalGrossSales: sales?.gross ?? 0, totalNetSales: sales?.net ?? 0 }
+  })
+}
+

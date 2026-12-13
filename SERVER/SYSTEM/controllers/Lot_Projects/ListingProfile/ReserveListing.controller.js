@@ -1171,7 +1171,7 @@ export const reserveLotProjectListing = async (req, res) => {
     if (!selectedSellerNetwork?.seller_group_id) throw new Error('Choose a valid seller before saving.');
     await connection.query('SELECT seller_group_id FROM seller_groups WHERE seller_group_id=? FOR UPDATE', [selectedSellerNetwork.seller_group_id]);
     await connection.query('SELECT accredited_seller_id FROM accredited_sellers WHERE seller_group_id=? ORDER BY user_id FOR UPDATE', [selectedSellerNetwork.seller_group_id]);
-    await replaceReservationCommissions(
+    const savedCommissions = await replaceReservationCommissions(
       connection,
       project.lot_project_id,
       listing,
@@ -1179,6 +1179,14 @@ export const reserveLotProjectListing = async (req, res) => {
       assignedSellerId,
       saleChannel
     );
+    if (reservationHistoryId && await columnExists(connection, 'lot_project_reservation_demographics', 'seller_attribution')) {
+      const history = {
+        origin: assignedSellerId,
+        team: savedCommissions.filter(row => row.sellerType === 'hierarchy_seller').map(row => row.accreditedSellerId),
+      };
+      await connection.query('UPDATE lot_project_reservation_demographics SET seller_attribution = ? WHERE reservation_history_id = ?',
+        [JSON.stringify(history), reservationHistoryId]);
+    }
 
     if (account?.accountId) {
       await attachAccountToProfileRecords(connection, {

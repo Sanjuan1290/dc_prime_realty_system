@@ -85,3 +85,37 @@ test('buyer address reviews display saved geographic names alongside the formatt
   assert.equal(Object.hasOwn(newView.profile, 'structuredAddresses'), false);
   assert.equal(after.profile.structuredAddresses.present.cityCode, '1381300000');
 });
+
+test('financial periods, seller activity and demographics use their own cancellation rules', () => {
+  const sale = {
+    project_id: 7, project_name: 'Bailen', contract_date: '2026-11-07', age: 40,
+    pricing_mode: 'installment', base_value: 1000000, net_value: 900000,
+    sale_discount: 100000, lmf: 100000, tcp_value: 1000000, collected: 50000,
+    earned_dp_discount: 20000, seller_id: 9, area: 100,
+  };
+  const rows = [
+    { ...sale, account_id: 1, account_status: 'pending_cancellation' },
+    { ...sale, account_id: 2, account_status: 'cancelled', members: [{ area: 100 }, { area: 100 }, { area: 100 }] },
+    { ...sale, account_id: 3, account_status: 'cancelled', present_location: { countryCode: 'PH', cityName: 'Bailen' } },
+  ];
+  const report = aggregateSalesAnalytics(rows, [
+    { account_id: 2, seller_id: 12 }, { account_id: 2, seller_id: 12 }, { account_id: 3, seller_id: 12 },
+  ], { from: '2026-07-15', to: '2026-12-04' });
+  assert.equal(report.total.transactions, 1);
+  assert.equal(report.total.gross, 1000000);
+  assert.equal(report.total.net, 900000);
+  assert.equal(report.total.tcp, 1000000);
+  assert.equal(report.total.collected, 50000);
+  assert.equal(report.demographicsCount, 3);
+  assert.equal(report.locations.city.find(row => row.label === 'Bailen').share, 33.3);
+  assert.deepEqual(report.periods.month.map(row => [row.label, row.net]), [
+    ['2026-Jul', 0], ['2026-Aug', 0], ['2026-Sep', 0], ['2026-Oct', 0], ['2026-Nov', 900000], ['2026-Dec', 0],
+  ]);
+  assert.deepEqual(report.periods.quarter.map(row => row.net), [0, 900000]);
+  assert.equal(report.sellers.find(row => row.id === 9).direct.transactions, 3);
+  const manager = report.sellers.find(row => row.id === 12).team;
+  assert.deepEqual([manager.transactions, manager.units, manager.cancelledUnits, manager.net], [2, 0, 4, 0]);
+  const empty = aggregateSalesAnalytics([], [], { from: '2025-12-30', to: '2026-01-02' });
+  assert.deepEqual(empty.periods.year.map(row => [row.label, row.net]), [['2025', 0], ['2026', 0]]);
+  assert.deepEqual(empty.periods.quarter.map(row => row.label), ['2025 Q4', '2026 Q1']);
+});

@@ -62,6 +62,9 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   const demographicMigration = await readFile(new URL('../migrations/20261213_buyer_demographics.sql', import.meta.url), 'utf8');
   await admin.query(demographicMigration);
   await admin.query(demographicMigration);
+  const attributionMigration = await readFile(new URL('../migrations/20261213_sales_report_attribution.sql', import.meta.url), 'utf8');
+  await admin.query(attributionMigration);
+  await admin.query(attributionMigration);
   await admin.query("CREATE USER 'qa_combined_listings'@'127.0.0.1' IDENTIFIED BY ?", [password]);
   userCreated = true;
   await admin.query("GRANT ALL ON dc_prime_combined_listings_qa.* TO 'qa_combined_listings'@'127.0.0.1'");
@@ -245,20 +248,51 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   const [cashUnit] = await admin.query(
     `INSERT INTO lot_project_listings(lot_project_id,lot_project_listing_unit_id,lot_project_listing_unit_type,
       lot_project_listing_area_sqm,lot_project_listing_price_per_sqm,lot_project_listing_installment_price_per_sqm,
-      lot_project_listing_cash_price_per_sqm,lot_project_listing_reservation_fee)
-     VALUES (?,'QB-1','Inner',100,4000,4000,3900,50000)`, [anotherProject.insertId]
+      lot_project_listing_cash_price_per_sqm,lot_project_listing_reservation_fee,lot_project_listing_lmf_rate)
+     VALUES (?,'QB-1','Inner',100,4000,4000,3900,50000,10)`, [anotherProject.insertId]
   );
-  ok(await call(reserveLotProjectListing, { params: { projectSlug: 'qa-cash', listingId: cashUnit.insertId }, body: {
+  const cashReservation = await call(reserveLotProjectListing, { params: { projectSlug: 'qa-cash', listingId: cashUnit.insertId }, body: {
     clientProfile: { ...body.clientProfile, structuredAddresses: undefined, presentAddress: 'Saved Legacy Address', presentZipCode: '4100' },
     reservation: { paymentTerms: { sellerId: seller.insertId, modeOfPayment: 'cash', reservationFee: 50000, saleDiscountPercentage: 5 } },
-  } }), 201);
+  } });
+  ok(cashReservation, 201);
+  const [replacementUser] = await admin.query("INSERT INTO users(first_name,last_name,email,password_hash,role) VALUES ('QA','Replacement','combined-replacement@qa.invalid','synthetic','external_group')");
+  const [replacement] = await admin.query('INSERT INTO accredited_sellers(user_id,seller_group_id) VALUES (?,?)', [replacementUser.insertId, group.insertId]);
+  // Model the persisted results of a later seller reassignment.
+  await admin.query('UPDATE lot_project_client_profiles SET assigned_accredited_seller_id = ? WHERE lot_project_client_profile_id = ?',
+    [replacement.insertId, cashReservation.client_profile_id]);
+  await admin.query('UPDATE lot_project_commissions SET accredited_seller_id = ?, sale_origin_accredited_seller_id = ? WHERE lot_project_account_id = ?',
+    [replacement.insertId, replacement.insertId, cashReservation.account_id]);
+  await admin.query(
+    `INSERT INTO lot_project_assigned_seller_changes (lot_project_id, lot_project_listing_id, lot_project_account_id,
+       lot_project_client_profile_id, old_seller_id, new_seller_id, old_sale_channel, new_sale_channel, before_snapshot_json,
+       after_snapshot_json, changed_by_user_id, reason, authorization_type)
+     VALUES (?, ?, ?, ?, ?, ?, 'external_group', 'external_group', ?, ?, ?, 'Synthetic reassignment', 'direct')`,
+    [anotherProject.insertId, cashUnit.insertId, cashReservation.account_id, cashReservation.client_profile_id,
+      seller.insertId, replacement.insertId, JSON.stringify({ hierarchy: [] }), '{}', actorRow.insertId]
+  );
+  await admin.query("UPDATE lot_project_accounts SET account_status = 'closed_fully_paid' WHERE lot_project_account_id = ?", [cashReservation.account_id]);
   const company = await loadSalesAnalytics(admin, { projectIds: null, from: reportDate, to: reportDate });
   const cashOnly = await loadSalesAnalytics(admin, { projectIds: [anotherProject.insertId], from: reportDate, to: reportDate });
   assert.equal(company.total.transactions, 2);
   assert.equal(company.total.net, historicalReport.total.net + cashOnly.total.net);
   assert.equal(company.modes.cash.net, 370500);
+  assert.equal(company.modes.cash.gross, 390000);
   assert.equal(company.modes.cash.discount, 19500);
+  assert.equal(company.modes.cash.lmf, 39000);
+  assert.equal(company.modes.cash.tcp, 409500);
   assert.equal(cashOnly.locations.city[0].label, 'Unclassified');
+  assert.equal(cashOnly.sellers.find(row => row.id === seller.insertId).direct.transactions, 1);
+  assert.equal(cashOnly.sellers.some(row => row.id === replacement.insertId), false);
+  // A pre-migration reservation can still use its original reservation audit.
+  await admin.query(
+    `UPDATE lot_project_reservation_demographics d JOIN lot_project_accounts a
+       ON a.lot_project_reservation_history_id = d.reservation_history_id
+       SET d.seller_attribution = NULL WHERE a.lot_project_account_id = ?`, [cashReservation.account_id]
+  );
+  const legacyCash = await loadSalesAnalytics(admin, { projectIds: [anotherProject.insertId], from: reportDate, to: reportDate });
+  assert.equal(legacyCash.sellers.find(row => row.id === seller.insertId).direct.transactions, 1);
+  assert.equal(legacyCash.sellers.some(row => row.id === replacement.insertId), false);
   assert.equal(member.combination.members.length, 3);
   assert.equal(member.payments.length, 1);
   assert.equal(member.documents.length, 2);
@@ -289,6 +323,9 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   };
   await transition('pending_for_cancellation', 'start_cancellation');
   assert.deepEqual(await getStatuses(), ['pending_for_cancellation', 'pending_for_cancellation', 'pending_for_cancellation']);
+  const pending = await loadSalesAnalytics(admin, { projectIds: [project.insertId], from: reportDate, to: reportDate });
+  assert.equal(pending.total.units, 3);
+  assert.equal(pending.sellers.find(row => row.id === seller.insertId).direct.cancelledUnits, 0);
   await transition('sold', 'cancel_cancellation');
   assert.deepEqual(await getStatuses(), ['sold', 'sold', 'sold']);
   await transition('pending_for_cancellation', 'start_cancellation');
@@ -298,6 +335,14 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   assert.deepEqual(await getStatuses(), ['cancelled', 'cancelled', 'cancelled']);
   const afterCancellation = await loadSalesAnalytics(admin, { projectIds: [project.insertId], from: reportDate, to: reportDate });
   assert.equal(afterCancellation.total.transactions, 0);
+  assert.equal(afterCancellation.total.net, 0);
+  assert.equal(afterCancellation.total.collected, 0);
+  assert.equal(afterCancellation.demographicsCount, 1);
+  assert.deepEqual(afterCancellation.locations, report.locations);
+  const activityAfterCancellation = afterCancellation.sellers.find(row => row.id === seller.insertId).direct;
+  assert.equal(activityAfterCancellation.transactions, 1);
+  assert.equal(activityAfterCancellation.units, 0);
+  assert.equal(activityAfterCancellation.cancelledUnits, 3);
   await transition('available', 'reset_to_available', { confirmSaleDataDeletion: true });
   assert.deepEqual(await getStatuses(), ['available', 'available', 'available']);
   assert.equal((await editMember({ ...packageEdit, combinationMemberEdit: { id: combination.id, version: edited.combination.memberVersion } })).status, 409);
@@ -305,6 +350,16 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   const archived = ok(await call(profileHandlers.getLotProjectListingProfile, { params: { listingId: ids[2], accountId: reserve.account_id } }));
   assert.equal(archived.readOnly, true);
   assert.equal(archived.combination.members.length, 3);
+  const archivedReport = await loadSalesAnalytics(admin, { projectIds: [project.insertId], from: reportDate, to: reportDate });
+  assert.equal(archivedReport.sellers.find(row => row.id === seller.insertId).direct.cancelledUnits, 3);
+  await admin.query(
+    `INSERT INTO lot_project_reservation_history (lot_project_id, lot_project_listing_id, unit_id_snapshot, reserved_at, reservation_status)
+     VALUES (?, ?, 'QB-1', ?, 'cancelled')`, [anotherProject.insertId, cashUnit.insertId, reportDate]
+  );
+  const legacyHistoryOnly = await loadSalesAnalytics(admin, { projectIds: [anotherProject.insertId], from: reportDate, to: reportDate });
+  assert.equal(legacyHistoryOnly.total.transactions, 1);
+  assert.equal(legacyHistoryOnly.demographicsCount, 2);
+  assert.equal(legacyHistoryOnly.unverifiedAttribution, 1);
   const activity = ok(await call(listingHandlers.listCombinationActivity));
   assert.equal(activity.length, 4);
 });

@@ -235,26 +235,40 @@ const ReportsPrintPage = () => {
       const projects = projectsResponse?.data || []
       const query = new URLSearchParams({ range, from, to }).toString()
 
-      const dashboardResponses = await Promise.all(projects.map((project) => {
-        const slug = project.slug || project.lot_project_slug
-        return useFetch(`/projects/lot-projects/${slug}/dashboard?${query}`)
-      }))
+      const [salesResponse, dashboardResponses] = await Promise.all([
+        useFetch(`/projects/reports/sales-analytics?${query}`),
+        Promise.all(projects.map((project) => {
+          const slug = project.slug || project.lot_project_slug
+          return useFetch(`/projects/lot-projects/${slug}/dashboard?${query}`)
+        })),
+      ])
+      const sales = salesResponse.data
+      const salesByProject = new Map(sales.projects.map(row => [Number(row.id), row]))
 
       const projectReports = projects.map((project, index) => {
         const dashboard = dashboardResponses[index]?.data || {}
         const payload = dashboard.project || project
+        const id = payload.id || payload.lot_project_id || project.id || project.lot_project_id
+        const pricing = salesByProject.get(Number(id))
         return {
-          id: payload.id || payload.lot_project_id || project.id || project.lot_project_id,
+          id,
           slug: payload.slug || payload.lot_project_slug || project.slug || project.lot_project_slug,
           name: payload.name || payload.lot_project_name || project.name || project.lot_project_name || 'Project',
           location: payload.location || payload.lot_project_location || project.location || project.lot_project_location || '',
-          stats: dashboard.stats || {},
+          stats: { ...dashboard.stats, totalGrossSales: pricing?.gross || 0, totalNetSales: pricing?.net || 0 },
         }
       })
 
       return {
         projects: projectReports,
-        summary: aggregateProjects(projectReports),
+        summary: {
+          ...aggregateProjects(projectReports),
+          totalGrossSales: sales.total.gross,
+          totalNetSales: sales.total.net,
+          totalContractPrice: sales.total.tcp,
+          unverifiedPricing: sales.total.unverifiedPricing,
+        },
+        collectionContractValue: dashboardResponses.reduce((total, item) => total + Number(item.data?.stats?.totalSales || 0), 0),
       }
     },
     enabled: Boolean(from && to),
@@ -274,7 +288,8 @@ const ReportsPrintPage = () => {
 
   const projects = summaryQuery.data?.projects || []
   const summary = summaryQuery.data?.summary || { ...emptySummary }
-  const collectionProgress = summary.totalGrossSales > 0 ? (summary.cashCollected / summary.totalGrossSales) * 100 : 0
+  const collectionContractValue = summaryQuery.data?.collectionContractValue || 0
+  const collectionProgress = collectionContractValue > 0 ? (summary.cashCollected / collectionContractValue) * 100 : 0
   const subtitle = `${dateOnly(from)} – ${dateOnly(to)} · Lot Projects · ${number(projects.length)} project${projects.length === 1 ? '' : 's'} · Generated ${generatedAt}`
 
   return (
@@ -289,22 +304,24 @@ const ReportsPrintPage = () => {
 
       <ReportPage title="Management Summary Report" subtitle={subtitle} page={1} totalPages={totalPages}>
         <div className="grid grid-cols-2 gap-3">
-          <MetricCard label="Total Gross Sales" value={money(summary.totalGrossSales)} helper="Active and pending-cancellation reservation contracts in the selected period." emphasis />
-          <MetricCard label="Total Net Sales" value={money(summary.totalNetSales)} helper="Gross sales less applied discounts." />
+          <MetricCard label="Total Gross Sales" value={money(summary.totalGrossSales)} helper="Saved Base Selling Price." emphasis />
+          <MetricCard label="Total Net Sales" value={money(summary.totalNetSales)} helper="Saved Net Selling Price, after sale discounts and before legal / misc. fees." />
           <MetricCard label="Cash Collected" value={money(summary.cashCollected)} helper="Verified collections included in the selected period." />
           <MetricCard label="Net Cash Collectibles" value={money(summary.netCashCollectibles)} helper="Gross cash collectibles less applied discounts." />
           <MetricCard label="Total Reservations" value={number(summary.reservationCount)} helper="Reservation activity included in the selected period." />
           <MetricCard label="Finalized Cancellations" value={number(summary.cancelledCount)} helper={money(summary.cancelledValue)} />
         </div>
+        {summary.unverifiedPricing ? <p className="mt-2 text-xs text-amber-800">{number(summary.unverifiedPricing)} reservation(s) have incomplete saved pricing.</p> : null}
 
         <div className="mt-4 grid gap-3">
           <SectionCard title="Sales & Collections" description="High-level sales and collection position for the selected reporting period.">
             <SummaryRow label="Gross Cash Collectibles" value={money(summary.grossCashCollectibles)} />
-            <SummaryRow label="Discount Applied" value={money(summary.discountApplied)} />
+            <SummaryRow label="Total Contract Price" value={money(summary.totalContractPrice)} />
+            <SummaryRow label="Earned Downpayment Discount" value={money(summary.discountApplied)} />
             <SummaryRow label="Net Cash Collectibles" value={money(summary.netCashCollectibles)} strong />
             <SummaryRow label="Paid Penalties" value={money(summary.penaltyPaid)} />
             <SummaryRow label="Outstanding Penalties" value={money(summary.penaltyOutstanding)} />
-            <SummaryRow label="Collection Progress" value={percent(collectionProgress)} helper="Cash collected ÷ total gross sales" strong />
+            <SummaryRow label="Collection Progress" value={percent(collectionProgress)} helper="Cash collected ÷ contract value" strong />
           </SectionCard>
 
           <SectionCard title="Cancellation Summary" description="Current pending cancellations plus finalized cancellation activity in the selected period.">

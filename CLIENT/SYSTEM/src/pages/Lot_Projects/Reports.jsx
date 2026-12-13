@@ -1,5 +1,6 @@
 import PerformanceLeaderboard from '../../components/Reports/PerformanceLeaderboard'
 import SalesAnalytics from '../../components/Reports/SalesAnalytics'
+import { applyContractSalesToTrend } from '../../utils/reportPerformance'
 import { useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
@@ -391,17 +392,20 @@ const Reports = () => {
   })
   const recentUnits = data?.data?.recentUnits || []
   const groupPerformance = data?.data?.groupPerformance || []
-  const salesTrend = data?.data?.salesTrend || []
+  const reportSales = analytics.data?.data
+  const salesTrend = applyContractSalesToTrend(data?.data?.salesTrend, reportSales)
   const stats = data?.data?.stats || {}
+  const salesValue = key => analytics.isLoading ? '…' : reportSales ? money(reportSales.total[key]) : 'Unavailable'
 
 
 
   const primarySnapshotStats = [
-    { label: 'Total Gross Sales', value: isLoading ? '...' : money(stats.totalGrossSales ?? stats.totalSales), formula: 'Cash Collected + Gross Cash Collectibles', helper: 'Active and pending-cancellation reservation contracts in the selected range.', tone: 'blue', icon: FiTrendingUp },
+    { label: 'Total Gross Sales', value: salesValue('gross'), formula: 'Saved Base Selling Price', helper: 'Before sale discounts and legal / misc. fees.', tone: 'blue', icon: FiTrendingUp },
     { label: 'Cash Collected', value: isLoading ? '...' : money(stats.totalCashCollected ?? stats.totalCollected), formula: 'Verified payments from current buyer accounts', helper: 'Includes active and pending-cancellation accounts only. Finalized cancelled-account cash stays in the cancellation totals.', tone: 'green', icon: FiActivity },
-    { label: 'Cash Collectibles − Discount', value: isLoading ? '...' : money(stats.netCashCollectibles), formula: 'Gross Cash Collectibles − Discount Applied', helper: `${money(stats.grossCashCollectibles ?? stats.cashCollectibles)} gross collectibles less ${money(stats.discountApplied)} discount.`, tone: 'amber', icon: FiGrid },
+    { label: 'Cash Collectibles − Discount', value: isLoading ? '...' : money(stats.netCashCollectibles), formula: 'Gross Cash Collectibles − Earned Downpayment Discount', helper: `${money(stats.grossCashCollectibles ?? stats.cashCollectibles)} gross collectibles less ${money(stats.discountApplied)} earned downpayment discount.`, tone: 'amber', icon: FiGrid },
     { label: 'Total Number of Reservations', value: isLoading ? '...' : number(stats.reservationCount), formula: 'Reservation-history records created in range', helper: 'Includes active, pending, and later-cancelled reservation events.', tone: 'indigo', icon: FiUsers },
-    { label: 'Total Net Sales', value: isLoading ? '...' : money(stats.totalNetSales), formula: 'Total Gross Sales − Discount Applied', helper: 'Finalized cancellations are reported separately.', tone: 'slate', icon: FiLayers },
+    { label: 'Total Net Sales', value: salesValue('net'), formula: 'Saved Net Selling Price', helper: 'After sale discounts and before legal / misc. fees.', tone: 'slate', icon: FiLayers },
+    { label: 'Total Contract Price', value: salesValue('tcp'), formula: 'Net Selling Price + Legal / Misc. Fees', tone: 'indigo', icon: FiLayers },
   ]
 
   const cancellationSnapshotStats = [
@@ -517,7 +521,7 @@ const Reports = () => {
       </section>
 
       <section className="grid gap-6 grid-cols-1">
-        <ChartCard title="Network Sales Comparison" description="Column-line chart for sales value and sales count by Network.">
+        <ChartCard title="Network Sales Comparison" description="Contract value and sales count by Network.">
           {groupChartData.length ? (
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart data={groupChartData} margin={{ top: 5, right: 20, left: 0, bottom: 5 }}>
@@ -527,7 +531,7 @@ const Reports = () => {
                 <YAxis yAxisId="count" orientation="right" allowDecimals={false} tick={{ fontSize: 11 }} />
                 <Tooltip content={<ChartTooltip />} />
                 <Legend />
-                <Bar yAxisId="money" dataKey="salesAmount" name="Sales Value" fill={chartColors.indigo} radius={[8, 8, 0, 0]} />
+                <Bar yAxisId="money" dataKey="salesAmount" name="Contract Value (TCP)" fill={chartColors.indigo} radius={[8, 8, 0, 0]} />
                 <Line yAxisId="count" type="monotone" dataKey="salesCount" name="Sales Count" stroke={chartColors.amber} strokeWidth={3} dot />
               </ComposedChart>
             </ResponsiveContainer>
@@ -536,7 +540,7 @@ const Reports = () => {
       </section>
 
       <section className="grid gap-6 xl:grid-cols-2">
-        <ChartCard title="Sales and Settlement Trend" description="Uses the same Total Sales, Cash Collected, Discount Applied, Settled Value, Outstanding Value, and Payable Commission definitions as the Business Snapshot.">
+        <ChartCard title="Sales and Settlement Trend" description="Gross and net sales use the contract date. Collections, downpayment discounts and balances follow the existing settlement rules.">
           {salesTrend.length ? (
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart data={salesTrend} margin={{ top: 5, right: 20, left: 0, bottom: 5 }}>
@@ -545,9 +549,10 @@ const Reports = () => {
                 <YAxis yAxisId="money" tickFormatter={compactMoney} tick={{ fontSize: 11 }} />
                 <Tooltip content={<ChartTooltip />} />
                 <Legend />
-                <Area yAxisId="money" type="monotone" dataKey="totalSales" name="Total Sales" stroke={chartColors.blue} fill={chartColors.blue} fillOpacity={0.12} strokeWidth={3} />
+                <Area yAxisId="money" type="monotone" dataKey="totalGrossSales" name="Gross Sales" stroke={chartColors.blue} fill={chartColors.blue} fillOpacity={0.12} strokeWidth={3} />
+                <Line yAxisId="money" type="monotone" dataKey="totalNetSales" name="Net Sales" stroke="#7e22ce" strokeWidth={3} dot={false} />
                 <Line yAxisId="money" type="monotone" dataKey="collected" name="Cash Collected" stroke={chartColors.green} strokeWidth={3} dot={false} />
-                <Line yAxisId="money" type="monotone" dataKey="discountApplied" name="Discount Applied" stroke={chartColors.amber} strokeWidth={3} dot={false} />
+                <Line yAxisId="money" type="monotone" dataKey="discountApplied" name="Earned Downpayment Discount" stroke={chartColors.amber} strokeWidth={3} dot={false} />
                 <Line yAxisId="money" type="monotone" dataKey="settledValue" name="Settled Value" stroke={chartColors.indigo} strokeWidth={3} dot={false} />
                 <Line yAxisId="money" type="monotone" dataKey="outstandingValue" name="Outstanding Value" stroke={chartColors.red} strokeWidth={3} dot={false} />
                 <Line yAxisId="money" type="monotone" dataKey="payableCommission" name="Payable Commission" stroke={chartColors.violet} strokeWidth={3} dot={false} />
