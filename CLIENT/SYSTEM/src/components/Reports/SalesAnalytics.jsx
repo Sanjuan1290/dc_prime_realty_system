@@ -35,7 +35,7 @@ export default function SalesAnalytics({ data, isLoading, error, company = false
   const best = series.filter(row => row.transactions).reduce((highest, row) => !highest || row.net > highest.net ? row : highest, null)
   const topProject = company && data.projects.find(row => row.transactions)
   const largestAge = data.ages.filter(row => row.label !== 'Unknown' && row.count).sort((a, b) => b.count - a.count)[0]
-  const visibleModes = modes.filter(([key]) => key !== 'unclassified' || data.modes[key].transactions)
+  const visibleModes = modes.filter(([key]) => key !== 'unclassified' || data.modes[key].transactions || data.modes[key].cancelledTransactions)
   const totalWithFees = salesWithFees(data.total)
   const origins = data.locations[location]
 
@@ -46,8 +46,8 @@ export default function SalesAnalytics({ data, isLoading, error, company = false
           <div>
             <h2 className={heading}>Cash and Installment Sales</h2>
             <p className="mt-1 text-sm text-slate-600">
-              {includeFees ? 'Transaction counts and net selling prices plus legal / misc. fees.' : 'Transaction counts and net selling prices.'}
-              {' Includes active, pending-cancellation and fully paid reservations.'}
+              {includeFees ? 'Net selling prices plus legal / misc. fees.' : 'Net selling prices.'}
+              {' One combined sale counts as one transaction. Each lot counts separately toward units sold. Finalized cancellations are shown separately by original reservation date.'}
             </p>
           </div>
           <label className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-3 text-xs font-bold text-slate-700">
@@ -60,11 +60,24 @@ export default function SalesAnalytics({ data, isLoading, error, company = false
             const mode = data.modes[key]
             const value = includeFees ? salesWithFees(mode) : mode.net
             const share = includeFees ? (totalWithFees ? Math.round(value / totalWithFees * 1000) / 10 : 0) : mode.share
+            const counts = [['Units sold', mode.units], ['Sales transactions', mode.transactions]]
+            if (mode.activeUnits != null) {
+              counts.push(['Active / sold units', mode.activeUnits], ['Fully paid units', mode.fullyPaidUnits], ['Cancelled units', mode.cancelledUnits])
+              if (mode.pendingCancellationUnits > 0) counts.push(['Units pending cancellation', mode.pendingCancellationUnits])
+              if (mode.cancelledTransactions > 0) counts.push(['Cancelled transactions', mode.cancelledTransactions])
+            }
             return (
-              <div key={key} className="rounded-xl bg-blue-50 p-3">
+              <div key={key} role="group" aria-label={label} className="rounded-xl bg-blue-50 p-3">
                 <p className="text-sm font-semibold text-slate-700">{label}</p>
-                <p className="text-xl font-black text-blue-950">{number(mode.transactions)} : {money(value)}</p>
+                <p className="text-xl font-black text-blue-950">{money(value)}</p>
                 <p className="text-xs text-slate-600">{share}% of {includeFees ? 'sales with fees' : 'net sales'}</p>
+                <dl className="mt-3 grid gap-x-5 gap-y-2 border-t border-blue-100 pt-3 text-xs text-slate-700 sm:grid-cols-2">
+                  {counts.map(([metric, count]) => (
+                    <div key={metric} className="flex items-baseline justify-between gap-2">
+                      <dt>{metric}</dt><dd className="font-black tabular-nums text-slate-950">{number(count)}</dd>
+                    </div>
+                  ))}
+                </dl>
               </div>
             )
           })}
@@ -88,7 +101,7 @@ export default function SalesAnalytics({ data, isLoading, error, company = false
           </div>
           <div className="max-h-56 overflow-auto">
             <table className="w-full text-sm">
-              <thead className="sticky top-0 bg-slate-50 text-slate-600"><tr>{['Period', 'Transactions', 'Units sold', 'Net sales'].map(label => <th scope="col" key={label} className="p-2 text-left">{label}</th>)}</tr></thead>
+              <thead className="sticky top-0 bg-slate-50 text-slate-600"><tr>{['Period', 'Sales transactions', 'Units sold', 'Net sales'].map(label => <th scope="col" key={label} className="p-2 text-left">{label}</th>)}</tr></thead>
               <tbody className="divide-y divide-slate-100">{series.map(row => <tr key={row.label}><th scope="row" className="p-2 text-left">{row.label}</th><td className="p-2">{number(row.transactions)}</td><td className="p-2">{number(row.units)}</td><td className="p-2">{money(row.net)}</td></tr>)}</tbody>
             </table>
           </div>

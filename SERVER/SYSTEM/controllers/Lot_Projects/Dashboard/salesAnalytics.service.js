@@ -7,6 +7,7 @@ const toCents = value => Math.round((Number(value || 0) + Number.EPSILON) * 100)
 const money = value => value / 100;
 const cleanMode = value => ['cash', 'installment'].includes(String(value).toLowerCase()) ? value.toLowerCase() : 'unclassified';
 const metrics = () => ({ transactions: 0, units: 0, cancelledUnits: 0, area: 0, gross: 0, net: 0, discount: 0, lmf: 0, tcp: 0, collected: 0, cash: 0, installment: 0, unverifiedPricing: 0 });
+const modeMetrics = () => ({ ...metrics(), activeUnits: 0, pendingCancellationUnits: 0, fullyPaidUnits: 0, cancelledTransactions: 0 });
 const add = (total, transaction) => {
   total.transactions++;
   total.units += transaction.units;
@@ -36,7 +37,7 @@ const periodKeys = date => {
 
 export function aggregateSalesAnalytics(rows, attribution = [], { from, to } = {}) {
   const total = metrics();
-  const modes = { cash: metrics(), installment: metrics(), unclassified: metrics() };
+  const modes = { cash: modeMetrics(), installment: modeMetrics(), unclassified: modeMetrics() };
   const ageCounts = new Array(ageLabels.length).fill(0);
   const locations = Object.fromEntries(levels.map(level => [level, new Map()]));
   const periods = { day: new Map(), month: new Map(), quarter: new Map(), year: new Map() };
@@ -94,9 +95,16 @@ export function aggregateSalesAnalytics(rows, attribution = [], { from, to } = {
     transactions.set(account, transaction);
     const project = getBucket(projects, row.project_id);
     projectNames.set(row.project_id, row.project_name);
-    if (!transaction.cancelled && !row.activity_only) {
+    const mode = modes[transaction.mode];
+    if (transaction.cancelled) {
+      mode.cancelledTransactions++;
+      mode.cancelledUnits += transaction.units;
+    } else if (!row.activity_only) {
       add(total, transaction);
-      add(modes[transaction.mode], transaction);
+      add(mode, transaction);
+      if (row.account_status === 'pending_cancellation') mode.pendingCancellationUnits += transaction.units;
+      else if (row.account_status === 'closed_fully_paid' || Number(row.current_listing_fully_paid) === 1) mode.fullyPaidUnits += transaction.units;
+      else mode.activeUnits += transaction.units;
       for (const [grain, key] of Object.entries(periodKeys(row.contract_date))) add(getBucket(periods[grain], key), transaction);
       add(project, transaction);
     }
@@ -136,7 +144,11 @@ export function aggregateSalesAnalytics(rows, attribution = [], { from, to } = {
     total: serialize(total),
     demographicsCount,
     unverifiedAttribution,
-    modes: Object.fromEntries(Object.entries(modes).map(([mode, value]) => [mode, { ...serialize(value), share: percent(value.net, total.net) }])),
+    modes: Object.fromEntries(Object.entries(modes).map(([mode, value]) => [mode, {
+      ...serialize(value), share: percent(value.net, total.net), activeUnits: value.activeUnits,
+      pendingCancellationUnits: value.pendingCancellationUnits, fullyPaidUnits: value.fullyPaidUnits,
+      cancelledTransactions: value.cancelledTransactions,
+    }])),
     ages: ageLabels.map((label, index) => ({ label, count: ageCounts[index], share: percent(ageCounts[index], demographicsCount) })),
     locations: Object.fromEntries(levels.map(level => [level, [...locations[level].values()]
       .map(row => ({ ...row, share: percent(row.count, demographicsCount) })).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))])),
@@ -169,6 +181,8 @@ export async function loadSalesAnalytics(connection, { projectIds, from, to }) {
   const savedLmf = `CASE WHEN ${savedPricing} THEN h.lmf_amount_snapshot ELSE p.soa_selected_lmf_amount END`;
   const [rows] = await connection.query(
     `SELECT a.lot_project_account_id AS account_id, a.account_status,
+       (l.current_account_id = a.lot_project_account_id AND l.lot_project_listing_status = 'sold'
+         AND l.lot_project_listing_sold_substatus = 'fully_paid') AS current_listing_fully_paid,
        a.lot_project_id AS project_id, project.lot_project_name AS project_name,
        DATE_FORMAT(${date}, '%Y-%m-%d') AS contract_date,
        ${historySnapshots ? `CASE WHEN d.reservation_history_id IS NULL THEN ${age} ELSE d.buyer_age END` : age} AS age,
@@ -208,6 +222,7 @@ export async function loadSalesAnalytics(connection, { projectIds, from, to }) {
   const [unlinkedHistory] = await connection.query(
     `SELECT h.lot_project_reservation_history_id AS reservation_id, h.lot_project_id AS project_id,
        project.lot_project_name AS project_name, h.reservation_status AS account_status,
+       COALESCE(h.pricing_mode_snapshot, p.soa_mode_of_payment) AS pricing_mode,
        DATE_FORMAT(${historicalDate}, '%Y-%m-%d') AS contract_date, 1 AS activity_only,
        ${historySnapshots ? `CASE WHEN d.reservation_history_id IS NULL THEN ${historicalAge} ELSE d.buyer_age END` : historicalAge} AS age,
        ${historySnapshots ? 'd.present_location' : 'NULL'} AS present_location,

@@ -403,7 +403,10 @@ const Reports = () => {
     { label: 'Total Gross Sales', value: salesValue(grossSalesWithFees(reportSales?.total)), formula: 'Saved Base Selling Price + Legal / Misc. Fees', helper: 'Before sale discounts.', tone: 'blue', icon: FiTrendingUp },
     { label: 'Cash Collected', value: isLoading ? '...' : money(stats.totalCashCollected ?? stats.totalCollected), formula: 'Verified payments from current buyer accounts', helper: 'Includes active and pending-cancellation accounts only. Finalized cancelled-account cash stays in the cancellation totals.', tone: 'green', icon: FiActivity },
     { label: 'Cash Collectibles − Discount', value: isLoading ? '...' : money(stats.netCashCollectibles), formula: 'Gross Cash Collectibles − Earned Downpayment Discount', helper: `${money(stats.grossCashCollectibles ?? stats.cashCollectibles)} gross collectibles less ${money(stats.discountApplied)} earned downpayment discount.`, tone: 'amber', icon: FiGrid },
-    { label: 'Total Number of Reservations', value: isLoading ? '...' : number(stats.reservationCount), formula: 'Reservation-history records created in range', helper: 'Includes active, pending, and later-cancelled reservation events.', tone: 'indigo', icon: FiUsers },
+    { label: 'Total Number of Reservations', value: isLoading ? '...' : number(stats.reservationCount), formula: 'Reservation-history records created in range', helper: <>
+      <span className="block font-black text-slate-700">Units sold {analytics.isLoading ? '…' : reportSales ? number(reportSales.total.units) : 'unavailable'}</span>
+      <span>Reservation count includes finalized cancellations.</span>
+    </>, tone: 'indigo', icon: FiUsers },
     { label: 'Total Net Sales', value: salesValue(reportSales?.total?.net), formula: 'Saved Net Selling Price', helper: 'After sale discounts and before legal / misc. fees.', tone: 'slate', icon: FiLayers },
   ]
 

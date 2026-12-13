@@ -72,6 +72,38 @@ test('analytics count each account once, group ages at reservation, and reconcil
   assert.equal(report.projects.reduce((sum, row) => sum + row.net, 0), report.total.net);
 });
 
+test('sales mode counts combined lots and separates final cancellations from sales transactions', () => {
+  const sale = {
+    project_id: 7, project_name: 'Bailen', contract_date: '2026-12-13', pricing_mode: 'installment',
+    base_value: 2310000, net_value: 2310000, sale_discount: 0, lmf: 231000,
+    members: [{ area: 300 }, { area: 300 }, { area: 300 }],
+  };
+  const combined = { ...sale, account_id: 1, account_status: 'active' };
+  const report = aggregateSalesAnalytics([
+    combined, combined,
+    { ...sale, account_id: 2, account_status: 'cancelled' },
+    { ...sale, account_id: 3, account_status: 'active', current_listing_fully_paid: 1, pricing_mode: 'cash', members: null },
+    { ...sale, account_id: 4, account_status: 'closed_fully_paid', pricing_mode: 'cash', members: null },
+    { ...sale, account_id: 5, account_status: 'pending_cancellation', pricing_mode: 'cash', members: null },
+    { ...sale, reservation_id: 6, account_status: 'cancelled', activity_only: 1, pricing_mode: null, members: null },
+  ]);
+  const { installment, cash, unclassified } = report.modes;
+  assert.equal(installment.transactions, 1);
+  assert.equal(installment.units, 3);
+  assert.equal(installment.activeUnits, 3);
+  assert.equal(installment.cancelledTransactions, 1);
+  assert.equal(installment.cancelledUnits, 3);
+  assert.equal(installment.net, 2310000);
+  assert.equal(cash.fullyPaidUnits, 2);
+  assert.equal(cash.pendingCancellationUnits, 1);
+  assert.equal(cash.activeUnits, 0);
+  assert.equal(unclassified.transactions, 0);
+  assert.equal(unclassified.cancelledUnits, 1);
+  assert.equal(report.total.transactions, 4);
+  assert.equal(report.total.units, 6);
+  assert.equal(report.demographicsCount, 6);
+});
+
 test('buyer address reviews display saved geographic names alongside the formatted address', () => {
   const before = { profile: { presentAddress: 'Saved free-text address' } };
   const after = { profile: {

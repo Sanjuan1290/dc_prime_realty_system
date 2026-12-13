@@ -319,12 +319,19 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   const report = await loadSalesAnalytics(admin, { projectIds: [project.insertId], from: reportDate, to: reportDate });
   assert.equal(report.modes.installment.net, 1365000);
   assert.equal(report.modes.installment.collected, 50000);
+  assert.equal(report.modes.installment.transactions, 1);
+  assert.equal(report.modes.installment.activeUnits, 3);
   assert.equal(report.modes.cash.net, 0);
   assert.equal(report.total.transactions, 1);
   assert.equal(report.total.units, 3);
   assert.match(report.locations.city[0].label, /Bacoor/);
   assert.equal(report.ages.reduce((sum, row) => sum + row.count, 0), 1);
   assert.equal(JSON.stringify(report).includes('Original Street'), false);
+  await admin.query("UPDATE lot_project_listings SET lot_project_listing_sold_substatus = 'fully_paid' WHERE lot_project_listing_id = ?", [ids[0]]);
+  const fullyPaid = await loadSalesAnalytics(admin, { projectIds: [project.insertId], from: reportDate, to: reportDate });
+  assert.equal(fullyPaid.modes.installment.fullyPaidUnits, 3);
+  assert.equal(fullyPaid.modes.installment.activeUnits, 0);
+  await admin.query("UPDATE lot_project_listings SET lot_project_listing_sold_substatus = 'active' WHERE lot_project_listing_id = ?", [ids[0]]);
   const moved = {
     ...body.clientProfile,
     structuredAddresses: {
@@ -372,6 +379,7 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   assert.equal(company.total.transactions, 2);
   assert.equal(company.total.net, historicalReport.total.net + cashOnly.total.net);
   assert.equal(company.modes.cash.net, 370500);
+  assert.equal(company.modes.cash.fullyPaidUnits, 1);
   assert.equal(company.modes.cash.gross, 390000);
   assert.equal(company.modes.cash.discount, 19500);
   assert.equal(company.modes.cash.lmf, 39000);
@@ -420,6 +428,7 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   assert.deepEqual(await getStatuses(), ['pending_for_cancellation', 'pending_for_cancellation', 'pending_for_cancellation']);
   const pending = await loadSalesAnalytics(admin, { projectIds: [project.insertId], from: reportDate, to: reportDate });
   assert.equal(pending.total.units, 3);
+  assert.equal(pending.modes.installment.pendingCancellationUnits, 3);
   assert.equal(pending.sellers.find(row => row.id === seller.insertId).direct.cancelledUnits, 0);
   await transition('sold', 'cancel_cancellation');
   assert.deepEqual(await getStatuses(), ['sold', 'sold', 'sold']);
@@ -430,6 +439,9 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   assert.deepEqual(await getStatuses(), ['cancelled', 'cancelled', 'cancelled']);
   const afterCancellation = await loadSalesAnalytics(admin, { projectIds: [project.insertId], from: reportDate, to: reportDate });
   assert.equal(afterCancellation.total.transactions, 0);
+  assert.equal(afterCancellation.modes.installment.transactions, 0);
+  assert.equal(afterCancellation.modes.installment.cancelledTransactions, 1);
+  assert.equal(afterCancellation.modes.installment.cancelledUnits, 3);
   assert.equal(afterCancellation.total.net, 0);
   assert.equal(afterCancellation.total.collected, 0);
   assert.equal(afterCancellation.demographicsCount, 1);

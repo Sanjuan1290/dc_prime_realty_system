@@ -723,7 +723,10 @@ const Reports = () => {
         <MetricCard label="Cash Collected" value={isLoading ? '...' : money(summary.cashCollected)} formula="Verified payments from current buyer accounts" helper="Includes active and pending-cancellation accounts only. Finalized cancelled-account cash stays in the cancellation totals." icon={FiActivity} tone="green" />
         <PenaltySummaryCard paid={summary.penaltyPaid} outstanding={summary.penaltyOutstanding} isLoading={isLoading} />
         <MetricCard label="Cash Collectibles − Discount" value={isLoading ? '...' : money(summary.netCashCollectibles)} formula="Gross Cash Collectibles − Earned Downpayment Discount" helper={`${money(summary.grossCashCollectibles)} gross collectibles less ${money(summary.discountApplied)} earned downpayment discount.`} icon={FiGrid} tone="amber" />
-        <MetricCard label="Total Number of Reservations" value={isLoading ? '...' : number(summary.reservationCount)} formula="Reservation-history records created in range" helper="Includes active, pending, and later-cancelled reservation events." icon={FiUsers} tone="indigo" />
+        <MetricCard label="Total Number of Reservations" value={isLoading ? '...' : number(summary.reservationCount)} formula="Reservation-history records created in range" helper={<>
+          {shouldLoadLotProjects && <span className="block font-black text-slate-700">Units sold {analytics.isLoading ? '…' : reportSales ? number(reportSales.total.units) : 'unavailable'}</span>}
+          <span>Reservation count includes finalized cancellations.</span>
+        </>} icon={FiUsers} tone="indigo" />
         <MetricCard label="Total Net Sales" value={shouldLoadLotProjects ? salesValue(reportSales?.total?.net) : money(summary.totalNetSales)} formula="Saved Net Selling Price" helper="After sale discounts and before legal / misc. fees." icon={FiLayers} tone="slate" />
       </section>
 
