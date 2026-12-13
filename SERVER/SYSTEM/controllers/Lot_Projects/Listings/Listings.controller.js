@@ -142,8 +142,13 @@ const listingReviewFinancialsAfterEdit = ({ installmentPricePerSqm, cashPricePer
   annualInterestRate,
 });
 
-// Fields a reserved/sold listing edit can change. The Head approves exactly
-// these values; submitting different values needs a new approval.
+const normalizeRequestedCadastralLots = (body) => Array.from(new Set(
+  (Array.isArray(body.cadastralLots) ? body.cadastralLots : String(body.cadastral_lot_no || '').split(','))
+    .map(item => String(item).trim())
+    .filter((item) => item && item !== '-' && item !== '—')
+));
+
+// Bind the Head's approval to the exact listing edit being submitted.
 const buildProtectedListingEditPayload = (body = {}, listing = {}, classification) => {
   const text = (value) => String(value ?? '').trim();
   const number = (value) => (value === undefined || value === null || value === '' ? null : Number(Number(value).toFixed(4)));
@@ -160,7 +165,11 @@ const buildProtectedListingEditPayload = (body = {}, listing = {}, classificatio
     annualInterestRate: number(body.annualInterestRate),
     reservationFee: number(body.reservationFee),
     status: text(body.status || body.listing_status).toLowerCase(),
-    cadastralLots: Array.isArray(body.cadastralLots) ? body.cadastralLots.map((item) => text(item)).filter(Boolean).sort() : null,
+    cadastralLots: Array.isArray(body.cadastralLots) || Object.hasOwn(body, 'cadastral_lot_no')
+      ? normalizeRequestedCadastralLots(body).sort() : null,
+    ...(body.combinationMemberEdit ? {
+      combinationMemberEdit: { id: Number(body.combinationMemberEdit.id), version: body.combinationMemberEdit.version },
+    } : {}),
   };
 };
 
@@ -1394,37 +1403,13 @@ export const updateLotProjectListing = async (req, res) => {
     const requestedClassification = Object.hasOwn(req.body, 'classification')
       ? normalizeListingClassification(req.body.classification) || null
       : undefined;
-    const legacyPricePerSqm = Number(req.body.pricePerSqm ?? req.body.price_per_sqm ?? 0);
-    const installmentPricePerSqm = Number(
-      req.body.installmentPricePerSqm ??
-        req.body.installment_price_per_sqm ??
-        legacyPricePerSqm
-    );
-    const cashPricePerSqm = Number(
-      req.body.cashPricePerSqm ??
-        req.body.cash_price_per_sqm ??
-        installmentPricePerSqm
-    );
-    const lotAreaSqm = Number(req.body.lotAreaSqm ?? req.body.area ?? 0);
-    const legalMiscRate = Number(req.body.legalMiscRate ?? req.body.lmfRate ?? 0);
-    const reservationFee = Number(req.body.reservationFee ?? 0);
-    const annualInterestRate = Number(req.body.annualInterestRate ?? 0);
     let listingStatus = normalizeListingStatusPayload(req.body.status || req.body.rawStatus || req.body.listing_status);
 
     if (!unitCode) return res.status(400).json({ message: 'Unit ID is required.' });
     if (!unitCode.startsWith(`${project.lot_project_location_code}-`)) {
       return res.status(400).json({ message: `Unit ID must start with ${project.lot_project_location_code}-.` });
     }
-    if (installmentPricePerSqm <= 0) return res.status(400).json({ message: 'Installment price per SQM must be greater than 0.' });
-    if (cashPricePerSqm <= 0) return res.status(400).json({ message: 'Cash price per SQM must be greater than 0.' });
-    if (lotAreaSqm <= 0) return res.status(400).json({ message: 'Lot area SQM must be greater than 0.' });
-
     const lookup = getListingLookupWhere(listingLookup);
-    const installmentPricing = calculateContractPricing({
-      lotAreaSqm,
-      pricePerSqm: installmentPricePerSqm,
-      legalMiscRate,
-    });
     const hasInstallmentPriceColumn = await columnExists(
       connection,
       'lot_project_listings',
@@ -1508,6 +1493,32 @@ export const updateLotProjectListing = async (req, res) => {
       return res.status(404).json({ message: 'Listing not found.' });
     }
 
+    const currentListingStatus = String(existingListing.lot_project_listing_status || '').trim().toLowerCase();
+    const isInventoryEditable = ['available', 'hold'].includes(currentListingStatus);
+    const isProtectedListing = !isInventoryEditable;
+    const inventoryFieldsLocked = currentListingStatus !== 'available';
+    const existingInstallmentPricePerSqm = Number(existingListing.lot_project_listing_installment_price_per_sqm
+      ?? existingListing.lot_project_listing_price_per_sqm ?? 0);
+    const existingCashPricePerSqm = Number(existingListing.lot_project_listing_cash_price_per_sqm
+      ?? existingListing.lot_project_listing_price_per_sqm ?? 0);
+    const legacyPricePerSqm = req.body.pricePerSqm ?? req.body.price_per_sqm;
+    const installmentPricePerSqm = Number(req.body.installmentPricePerSqm ?? req.body.installment_price_per_sqm
+      ?? legacyPricePerSqm ?? (inventoryFieldsLocked ? existingInstallmentPricePerSqm : 0));
+    const cashPricePerSqm = Number(req.body.cashPricePerSqm ?? req.body.cash_price_per_sqm
+      ?? (inventoryFieldsLocked ? legacyPricePerSqm ?? existingCashPricePerSqm : installmentPricePerSqm));
+    const lotAreaSqm = Number(req.body.lotAreaSqm ?? req.body.area ?? (inventoryFieldsLocked ? existingListing.lot_project_listing_area_sqm : 0));
+    const legalMiscRate = Number(req.body.legalMiscRate ?? req.body.lmfRate ?? (inventoryFieldsLocked ? existingListing.lot_project_listing_lmf_rate : 0));
+    const reservationFee = Number(req.body.reservationFee ?? (inventoryFieldsLocked ? existingListing.lot_project_listing_reservation_fee : 0));
+    const annualInterestRate = Number(req.body.annualInterestRate ?? (inventoryFieldsLocked ? existingListing.annual_interest_rate : 0));
+    if (!inventoryFieldsLocked) {
+      for (const [label, value] of [['Installment price per SQM', installmentPricePerSqm], ['Cash price per SQM', cashPricePerSqm], ['Lot area SQM', lotAreaSqm]]) {
+        if (!Number.isFinite(value) || value <= 0) {
+          throw Object.assign(new Error(`${label} must be greater than 0.`), { statusCode: 400 });
+        }
+      }
+    }
+    const installmentPricing = calculateContractPricing({ lotAreaSqm, pricePerSqm: installmentPricePerSqm, legalMiscRate });
+
     const listingCombination = await loadActiveCombination(connection, existingListing.lot_project_listing_id, { lock: true });
     const currentAccount = await getCurrentLotProjectAccount(
       connection,
@@ -1530,9 +1541,11 @@ export const updateLotProjectListing = async (req, res) => {
       if (!listingCombination || listingCombination.id !== Number(id) || listingCombination.memberVersion !== version) {
         throw combinationConflict('The package has changed. Refresh it before editing the member.');
       }
-      if (currentAccount || statusTransitionAction || listingStatus.status !== existingListing.lot_project_listing_status ||
-          !(await canEditCombinationMembers(connection, listingCombination, { lock: true }))) {
-        throw combinationConflict('Edit members of an available or held package before reservation. Revoke any open buyer form first.');
+      if (statusTransitionAction || listingStatus.status !== currentListingStatus) {
+        throw combinationConflict('Use the package actions to change its status.');
+      }
+      if (isInventoryEditable && !(await canEditCombinationMembers(connection, listingCombination, { lock: true }))) {
+        throw combinationConflict('Package member edits are locked while a buyer form is open or the available package has buyer account history.');
       }
       if (Array.isArray(req.body.documentRequirements)) {
         throw combinationConflict('Edit package member details separately from document requirements.');
@@ -1650,15 +1663,40 @@ export const updateLotProjectListing = async (req, res) => {
     ) {
       listingStatus = {
         ...listingStatus,
-        soldSubstatus: existingListing.lot_project_listing_sold_substatus || 'active',
+        soldSubstatus: existingListing.lot_project_listing_sold_substatus,
       };
     }
 
-    const sameNumber = (left, right) => Math.abs(Number(left || 0) - Number(right || 0)) < 0.000001;
-    const currentListingStatus = String(existingListing.lot_project_listing_status || '').trim().toLowerCase();
-    const isInventoryEditable = ['available', 'hold'].includes(currentListingStatus);
-    const isProtectedListing = !isInventoryEditable;
     const isSuperAdmin = isOwnerAdministrator(req.authUser);
+    const statusChanged = listingStatus.status !== currentListingStatus
+      || String(listingStatus.soldSubstatus || '') !== String(existingListing.lot_project_listing_sold_substatus || '');
+    if (inventoryFieldsLocked && !isCancellationAction && statusChanged) {
+      throw combinationConflict('Use the dedicated listing actions to change its status.');
+    }
+
+    const sameNumber = (left, right) => Math.abs(Number(left || 0) - Number(right || 0)) < 0.000001;
+    const pricingChanges = [
+      ['Lot Area SQM', lotAreaSqm, existingListing.lot_project_listing_area_sqm],
+      ['Installment Price / SQM', installmentPricePerSqm, existingInstallmentPricePerSqm],
+      ['Cash Price / SQM', cashPricePerSqm, existingCashPricePerSqm],
+      ['Legal / Misc Rate', legalMiscRate, existingListing.lot_project_listing_lmf_rate],
+      ['Reservation Fee', reservationFee, existingListing.lot_project_listing_reservation_fee],
+    ].filter(([, requested, saved]) => !sameNumber(requested, saved)).map(([label]) => label);
+    const annualInterestChanged = hasAnnualInterestRate
+      && !sameNumber(annualInterestRate, existingListing.annual_interest_rate);
+    const protectedContractFieldChanges = [...pricingChanges];
+    if (annualInterestChanged) {
+      protectedContractFieldChanges.push('Annual Interest Rate');
+    }
+
+    if (inventoryFieldsLocked && protectedContractFieldChanges.length) {
+      await connection.rollback();
+      return res.status(409).json({
+        code: 'PROTECTED_LISTING_CONTRACT_FIELDS_LOCKED',
+        message: `Pricing and contract fields can only be changed while the listing is Available. Locked fields: ${protectedContractFieldChanges.join(', ')}.`,
+        lockedFields: protectedContractFieldChanges,
+      });
+    }
 
     // Available and Hold are inventory states and remain editable by users with
     // LOT_LISTINGS_MANAGE. Once a real sale/reservation state exists, the
@@ -1742,43 +1780,7 @@ export const updateLotProjectListing = async (req, res) => {
     }
     void isSuperAdmin;
 
-    const existingInstallmentPricePerSqm = Number(
-      existingListing.lot_project_listing_installment_price_per_sqm
-      ?? existingListing.lot_project_listing_price_per_sqm
-      ?? 0
-    );
-    const existingCashPricePerSqm = Number(
-      existingListing.lot_project_listing_cash_price_per_sqm
-      ?? existingListing.lot_project_listing_price_per_sqm
-      ?? 0
-    );
-
-    const pricingChanges = [
-      ['Lot Area SQM', lotAreaSqm, existingListing.lot_project_listing_area_sqm],
-      ['Installment Price / SQM', installmentPricePerSqm, existingInstallmentPricePerSqm],
-      ['Cash Price / SQM', cashPricePerSqm, existingCashPricePerSqm],
-      ['Legal / Misc Rate', legalMiscRate, existingListing.lot_project_listing_lmf_rate],
-      ['Reservation Fee', reservationFee, existingListing.lot_project_listing_reservation_fee],
-    ].filter(([, requested, saved]) => !sameNumber(requested, saved)).map(([label]) => label);
-    const annualInterestChanged = hasAnnualInterestRate
-      && !sameNumber(annualInterestRate, existingListing.annual_interest_rate);
-    const protectedContractFieldChanges = [...pricingChanges];
-    if (annualInterestChanged) {
-      protectedContractFieldChanges.push('Annual Interest Rate');
-    }
-
-    if (isProtectedListing && protectedContractFieldChanges.length) {
-      await connection.rollback();
-      return res.status(409).json({
-        code: 'PROTECTED_LISTING_CONTRACT_FIELDS_LOCKED',
-        message: `Pricing and contract fields cannot be changed after this listing has been reserved. Locked field(s): ${protectedContractFieldChanges.join(', ')}.`,
-        lockedFields: protectedContractFieldChanges,
-      });
-    }
-
     const unitIdChanged = unitCode !== String(existingListing.lot_project_listing_unit_id || '').trim().toUpperCase();
-    const statusChanged = listingStatus.status !== existingListing.lot_project_listing_status
-      || String(listingStatus.soldSubstatus || '') !== String(existingListing.lot_project_listing_sold_substatus || '');
     const oldUnitIdsValue = req.body.oldUnitIds ?? req.body.old_unit_ids ?? existingListing.lot_project_listing_old_unit_ids ?? '';
     const oldUnitIdAliases = String(oldUnitIdsValue || '')
       .split(/[,;\n]+/)
@@ -1926,7 +1928,7 @@ export const updateLotProjectListing = async (req, res) => {
     // in a protected sale state. Even unchanged values are intentionally not
     // written so this endpoint cannot become an accidental financial mutation
     // path for an existing buyer account.
-    const updateInventoryPricing = !isProtectedListing && (!classificationChanged || pricingChanges.length > 0);
+    const updateInventoryPricing = !inventoryFieldsLocked && (!classificationChanged || pricingChanges.length > 0);
     if (updateInventoryPricing) {
       updateColumns.splice(3, 0,
         'lot_project_listing_area_sqm = ?',
@@ -1970,7 +1972,7 @@ export const updateLotProjectListing = async (req, res) => {
         : (existingListing.lot_project_listing_cancellation_type || 'discontinued')
     );
 
-    if (hasCancellationType) {
+    if (hasCancellationType && isCancellationAction) {
       if (
         req.body.statusTransitionAction === LISTING_STATUS_ACTIONS.CANCEL_CANCELLATION ||
         req.body.statusTransitionAction === LISTING_STATUS_ACTIONS.VOID_UNPAID_CANCELLATION
@@ -2381,13 +2383,7 @@ export const updateLotProjectListing = async (req, res) => {
       || Object.prototype.hasOwnProperty.call(req.body, 'cadastral_lot_no')
     );
     if (hasListingCadastralLinks && cadastralWasSubmitted && (!listingCombination || editsPackageMember)) {
-      const requestedCadastralLots = Array.from(new Set(
-        (Array.isArray(req.body.cadastralLots)
-          ? req.body.cadastralLots
-          : String(req.body.cadastral_lot_no || '').split(','))
-          .map((item) => String(item).trim())
-          .filter((item) => item && item !== '-' && item !== '—')
-      ));
+      const requestedCadastralLots = normalizeRequestedCadastralLots(req.body);
 
       const [currentLotRows] = await connection.query(
         `
@@ -2488,7 +2484,7 @@ export const updateLotProjectListing = async (req, res) => {
           before: snapshotDocuments(currentDocumentRows),
           after: snapshotDocuments(requestedClean),
         };
-        if (isProtectedListing) {
+        if (inventoryFieldsLocked) {
           throw Object.assign(
             new Error('Listing document requirements are locked after this listing has been reserved. Manage the buyer account documents instead.'),
             { statusCode: 409, code: 'PROTECTED_LISTING_DOCUMENT_REQUIREMENTS_LOCKED' }
@@ -2559,7 +2555,7 @@ export const updateLotProjectListing = async (req, res) => {
           oldUnitIds: toNullable(oldUnitIdsValue),
           lotType: normalizeLotType(req.body.lotType || req.body.lot_type),
           classification,
-          lotAreaSqm: isProtectedListing ? Number(existingListing.lot_project_listing_area_sqm || 0) : lotAreaSqm,
+          lotAreaSqm: inventoryFieldsLocked ? Number(existingListing.lot_project_listing_area_sqm || 0) : lotAreaSqm,
           ...updatedListingFinancials,
           status: listingStatus.status,
           soldSubstatus: listingStatus.soldSubstatus,
@@ -2588,10 +2584,10 @@ export const updateLotProjectListing = async (req, res) => {
       },
     });
 
-    await syncCombinationMemberStatus(connection, listingCombination);
+    if (statusChanged) await syncCombinationMemberStatus(connection, listingCombination);
     const savedListingReviewSnapshot=await captureListingReviewSnapshot(connection,existingListing.lot_project_listing_id,{accountId:currentAccount?.lot_project_account_id});
     if (editsPackageMember) {
-      await refreshCombinationMember(connection, listingCombination, existingListing.lot_project_listing_id, savedListingReviewSnapshot.cadastralLots);
+      await refreshCombinationMember(connection, listingCombination, existingListing.lot_project_listing_id, savedListingReviewSnapshot.cadastralLots, { inventoryFieldsLocked });
     }
 
     // Every governed change reaches the Auditor (and the Head first when Staff

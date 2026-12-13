@@ -104,17 +104,20 @@ export async function canEditCombinationMembers(connection, group, { lock = fals
   return !form;
 }
 
-export async function refreshCombinationMember(connection, group, listingId, cadastralLots) {
+export async function refreshCombinationMember(connection, group, listingId, cadastralLots, { inventoryFieldsLocked = false } = {}) {
   const [[row]] = await connection.query('SELECT * FROM lot_project_listings WHERE lot_project_listing_id = ?', [listingId]);
-  const installment = getListingPricingForMode(row);
-  const cash = getListingPricingForMode(row, 'cash');
-  const members = group.members.map(member => member.id === Number(listingId) ? {
-    ...member, ...combinationMemberDetails(row), unitId: row.lot_project_listing_unit_id,
-    area: installment.lotAreaSqm, installmentPricePerSqm: installment.pricePerSqm,
-    cashPricePerSqm: cash.pricePerSqm, installmentPrice: installment.tcp, cashPrice: cash.tcp,
-    lmfRate: installment.legalMiscRate, reservationFee: Number(row.lot_project_listing_reservation_fee || 0),
-    cadastralLots,
-  } : member);
+  const { lotType, classification, oldUnitIds, ...inventoryDetails } = combinationMemberDetails(row);
+  const changes = { unitId: row.lot_project_listing_unit_id, lotType, classification, oldUnitIds, cadastralLots };
+  if (!inventoryFieldsLocked) {
+    const installment = getListingPricingForMode(row);
+    const cash = getListingPricingForMode(row, 'cash');
+    Object.assign(changes, inventoryDetails, {
+      area: installment.lotAreaSqm, installmentPricePerSqm: installment.pricePerSqm,
+      cashPricePerSqm: cash.pricePerSqm, installmentPrice: installment.tcp, cashPrice: cash.tcp,
+      lmfRate: installment.legalMiscRate, reservationFee: Number(row.lot_project_listing_reservation_fee || 0),
+    });
+  }
+  const members = group.members.map(member => member.id === Number(listingId) ? { ...member, ...changes } : member);
   await connection.query('UPDATE lot_project_listing_combinations SET members = ? WHERE id = ?', [JSON.stringify(members), group.id]);
 }
 

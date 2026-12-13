@@ -40,7 +40,7 @@ test('ordinary listing edits trigger dependent systems only on real changes', ()
 test('ordinary listing edits preserve an existing fully-paid sold substatus', () => {
   const source = read('SERVER/SYSTEM/controllers/Lot_Projects/Listings/Listings.controller.js');
   assert.match(source, /explicitlyRequestedSoldSubstatus/);
-  assert.match(source, /soldSubstatus: existingListing\.lot_project_listing_sold_substatus \|\| 'active'/);
+  assert.match(source, /soldSubstatus: existingListing\.lot_project_listing_sold_substatus,/);
 });
 
 test('unit-id edits recommend previous id and require explicit skip confirmation', () => {

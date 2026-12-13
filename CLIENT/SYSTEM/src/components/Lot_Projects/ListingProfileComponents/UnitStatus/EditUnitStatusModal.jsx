@@ -175,7 +175,7 @@ const BreakdownCard = ({ label, value, highlight = false }) => (
   </div>
 )
 
-const EditUnitStatusModal = ({ listing, project = {}, listingDocuments = [], libraryDocuments = [], projectDefaultDocuments = [], onClose, onSave, isSaving = false, canManageCancellation = false, editingPackageMember = false }) => {
+const EditUnitStatusModal = ({ listing, project = {}, listingDocuments = [], libraryDocuments = [], projectDefaultDocuments = [], onClose, onSave, isSaving = false, editingPackageMember = false }) => {
   const locationCode = project.locationCode || project.lot_project_location_code || listing?.locationCode || 'LA'
   const selectedLotNumber = Array.isArray(listing?.cadastralLots)
     ? getLotNumberValue(listing.cadastralLots[0])
@@ -196,27 +196,8 @@ const EditUnitStatusModal = ({ listing, project = {}, listingDocuments = [], lib
   }, [project.cadastralLots, selectedLotNumber])
 
   const currentStatus = toStatusValue(listing?.listing_status || listing?.status, listing?.rawStatus)
-  const isProtectedListing = !['available', 'hold'].includes(currentStatus)
-  const allowedStatusOptions = useMemo(() => {
-    if (currentStatus === 'sold') {
-      const allowed = canManageCancellation ? ['sold', 'pending_for_cancellation'] : ['sold']
-      return statusOptions.filter((status) => allowed.includes(status.value))
-    }
-
-    return statusOptions.filter((status) => status.value === currentStatus)
-  }, [canManageCancellation, currentStatus])
-
-  const statusHelper = currentStatus === 'sold'
-    ? (canManageCancellation
-      ? 'A sold unit can only move to Pending for Cancellation here. Complete Settlement before returning it to Available.'
-      : 'Only the Super Admin can change a sold unit to Pending for Cancellation.')
-    : currentStatus === 'pending_for_cancellation'
-      ? 'Status is locked here. Use Settlement or Cancel Cancellation on Unit & Status.'
-      : currentStatus === 'cancelled'
-        ? 'Status is locked. Use Close Account & Make Available to retain the cancelled buyer history and release the unit for a new account.'
-        : currentStatus === 'hold'
-          ? 'Status is locked. Use Unhold or complete the pending buyer form review.'
-          : 'Status is locked. Use Hold or Reserve from the Listing Profile actions.'
+  const inventoryFieldsLocked = currentStatus !== 'available'
+  const statusLabel = statusOptions.find(status => status.value === currentStatus)?.label
 
   const [form, setForm] = useState({
     cadastralLotNo: selectedLotNumber,
@@ -234,7 +215,6 @@ const EditUnitStatusModal = ({ listing, project = {}, listingDocuments = [], lib
     lotAreaSqm: String(listing?.lotAreaSqm || parseMoney(listing?.lot_area_sqm) || 0),
     legalMiscRate: String(listing?.legalMiscRate || parsePercent(listing?.lmf_rate) || 0),
     annualInterestRate: String(listing?.annualInterestRate || parsePercent(listing?.interestRate) || 0),
-    status: currentStatus,
   })
 
   const [savedClassification] = useState(() => String(listing?.classification ?? '').trim())
@@ -317,32 +297,23 @@ const EditUnitStatusModal = ({ listing, project = {}, listingDocuments = [], lib
       return false
     }
 
-    if (Number(form.installmentPricePerSqm || 0) <= 0) {
+    if (!inventoryFieldsLocked && Number(form.installmentPricePerSqm || 0) <= 0) {
       setAlert({ type: 'error', message: 'Installment price per SQM must be greater than 0.' })
       return false
     }
 
-    if (Number(form.cashPricePerSqm || 0) <= 0) {
+    if (!inventoryFieldsLocked && Number(form.cashPricePerSqm || 0) <= 0) {
       setAlert({ type: 'error', message: 'Cash price per SQM must be greater than 0.' })
       return false
     }
 
-    if (Number(form.lotAreaSqm || 0) <= 0) {
+    if (!inventoryFieldsLocked && Number(form.lotAreaSqm || 0) <= 0) {
       setAlert({ type: 'error', message: 'Lot area SQM must be greater than 0.' })
       return false
     }
 
     if (classification === null) {
       setAlert({ type: 'error', message: 'Enter the custom classification name for Other.' })
-      return false
-    }
-
-    const allowedStatusValues = new Set(allowedStatusOptions.map((status) => status.value))
-    if (!allowedStatusValues.has(form.status)) {
-      setAlert({
-        type: 'error',
-        message: 'This status change is blocked. Follow the cancellation and settlement process instead.',
-      })
       return false
     }
 
@@ -360,18 +331,17 @@ const EditUnitStatusModal = ({ listing, project = {}, listingDocuments = [], lib
       lotType: lotTypeLabel,
       lot_type: lotTypeLabel,
       ...(classification !== savedClassification ? { classification } : {}),
-      status: form.status,
-      lotAreaSqm: Number(form.lotAreaSqm || 0),
-      pricePerSqm: Number(form.installmentPricePerSqm || 0),
-      installmentPricePerSqm: Number(form.installmentPricePerSqm || 0),
-      cashPricePerSqm: Number(form.cashPricePerSqm || 0),
-      legalMiscRate: Number(form.legalMiscRate || 0),
-      annualInterestRate: Number(form.annualInterestRate || 0),
-      reservationFee: Number(form.reservationFee || 0),
+      status: currentStatus,
+      ...(!inventoryFieldsLocked ? {
+        lotAreaSqm: Number(form.lotAreaSqm || 0),
+        pricePerSqm: Number(form.installmentPricePerSqm || 0),
+        installmentPricePerSqm: Number(form.installmentPricePerSqm || 0),
+        cashPricePerSqm: Number(form.cashPricePerSqm || 0),
+        legalMiscRate: Number(form.legalMiscRate || 0),
+        annualInterestRate: Number(form.annualInterestRate || 0),
+        reservationFee: Number(form.reservationFee || 0),
+      } : {}),
       confirmSkipPreviousUnitId,
-    }
-    if (currentStatus === 'sold' && form.status === 'pending_for_cancellation') {
-      payload.statusTransitionAction = 'start_cancellation'
     }
 
     // Relationship arrays are submitted only when the user actually changed them.
@@ -380,7 +350,7 @@ const EditUnitStatusModal = ({ listing, project = {}, listingDocuments = [], lib
       payload.cadastralLots = form.cadastralLotNo ? [form.cadastralLotNo] : []
       payload.cadastral_lot_no = form.cadastralLotNo
     }
-    if (!editingPackageMember && !isProtectedListing && documentsChanged) {
+    if (!editingPackageMember && !inventoryFieldsLocked && documentsChanged) {
       payload.documentRequirements = documentRequirements
     }
 
@@ -451,10 +421,10 @@ const EditUnitStatusModal = ({ listing, project = {}, listingDocuments = [], lib
             />
           ) : null}
 
-          {isProtectedListing ? (
+          {inventoryFieldsLocked ? (
             <StatusAlert
               type="warning"
-              message="Protected listing: pricing, lot area, reservation fee, LMF, interest rate, and listing document requirements are locked because this unit already has reservation/sale history. Only cadastral lot, Unit ID, Old Unit IDs, Lot Type, and controlled Status actions can be changed."
+              message="You can edit Cadastral Lot No., Unit ID, Old Unit IDs, Classification, and Lot Type. Pricing and listing requirements can be edited while the unit is Available."
               className="mb-4"
             />
           ) : null}
@@ -550,8 +520,7 @@ const EditUnitStatusModal = ({ listing, project = {}, listingDocuments = [], lib
               value={form.reservationFee}
               onChange={(value) => updateField('reservationFee', value)}
               placeholder="50000"
-              disabled={isProtectedListing}
-              helper={isProtectedListing ? 'Locked after reservation/sale.' : undefined}
+              disabled={inventoryFieldsLocked}
             />
 
             <Field
@@ -564,7 +533,7 @@ const EditUnitStatusModal = ({ listing, project = {}, listingDocuments = [], lib
               placeholder="0"
               helper="Used when the reservation mode is Installment."
               required
-              disabled={isProtectedListing}
+              disabled={inventoryFieldsLocked}
             />
 
             <Field
@@ -577,7 +546,7 @@ const EditUnitStatusModal = ({ listing, project = {}, listingDocuments = [], lib
               placeholder="0"
               helper="Used when the reservation mode is Cash."
               required
-              disabled={isProtectedListing}
+              disabled={inventoryFieldsLocked}
             />
 
             <Field
@@ -589,8 +558,7 @@ const EditUnitStatusModal = ({ listing, project = {}, listingDocuments = [], lib
               onChange={(value) => updateField('lotAreaSqm', value)}
               placeholder="0"
               required
-              disabled={isProtectedListing}
-              helper={isProtectedListing ? 'Locked after reservation/sale.' : undefined}
+              disabled={inventoryFieldsLocked}
             />
 
             <Field
@@ -601,25 +569,23 @@ const EditUnitStatusModal = ({ listing, project = {}, listingDocuments = [], lib
               value={form.legalMiscRate}
               onChange={(value) => updateField('legalMiscRate', value)}
               placeholder="10"
-              helper={isProtectedListing ? 'Locked after reservation/sale.' : 'Enter percentage only. Example: 10 means 10%.'}
-              disabled={isProtectedListing}
+              helper={inventoryFieldsLocked ? undefined : 'Enter percentage only. Example: 10 means 10%.'}
+              disabled={inventoryFieldsLocked}
             />
 
             <Field
-              label={isProtectedListing ? 'Listing Default Annual Interest Rate (%)' : 'Annual Interest Rate (%)'}
+              label={inventoryFieldsLocked ? 'Listing Default Annual Interest Rate (%)' : 'Annual Interest Rate (%)'}
               type="number"
               min="0"
               step="0.01"
               value={form.annualInterestRate}
               onChange={(value) => updateField('annualInterestRate', value)}
               placeholder="0"
-              helper={isProtectedListing
-                ? 'Inventory default, locked after reservation/sale. The buyer SOA rate is shown separately.'
-                : 'Default rate for monthly amortization. A buyer-specific rate can be set when reserving.'}
-              disabled={isProtectedListing}
+              helper={inventoryFieldsLocked ? undefined : 'Default rate for monthly amortization. A buyer-specific rate can be set when reserving.'}
+              disabled={inventoryFieldsLocked}
             />
 
-            {isProtectedListing && Boolean(listing?.hasClientProfile || listing?.clientProfileId || listing?.lot_project_client_profile_id) ? <Field
+            {inventoryFieldsLocked && Boolean(listing?.hasClientProfile || listing?.clientProfileId || listing?.lot_project_client_profile_id) ? <Field
               label="Buyer SOA Annual Interest Rate (%)"
               type="number"
               value={Number(listing?.soaAnnualInterestRate ?? listing?.annualInterestRate ?? 0)}
@@ -627,37 +593,24 @@ const EditUnitStatusModal = ({ listing, project = {}, listingDocuments = [], lib
               helper="Current buyer contract rate. Review this rate in Edit SOA Terms."
             /> : null}
 
-            <SelectField
-              label="Status"
-              value={form.status}
-              onChange={(value) => updateField('status', value)}
-              disabled={allowedStatusOptions.length === 1}
-              helper={statusHelper}
-            >
-              {allowedStatusOptions.map((status) => (
-                <option key={status.value} value={status.value}>
-                  {status.label}
-                </option>
-              ))}
-            </SelectField>
+            <Field label="Status" value={listing?.listing_status || statusLabel} disabled helper="Use the actions on Unit & Status to change the status." />
           </section>
 
-          {!editingPackageMember ? <section className={`mt-5 rounded-xl border p-4 ${isProtectedListing ? 'border-slate-200 bg-slate-50' : 'border-blue-200 bg-blue-50'}`}>
+          {!editingPackageMember ? <section className={`mt-5 rounded-xl border p-4 ${inventoryFieldsLocked ? 'border-slate-200 bg-slate-50' : 'border-blue-200 bg-blue-50'}`}>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <h3 className="text-sm font-black text-slate-950">Listing Document Requirements</h3>
                 <p className="mt-1 text-xs font-semibold text-slate-600">
-                  {isProtectedListing
-                    ? 'Requirements are locked after reservation/sale. Manage the current buyer account documents without rewriting the listing requirements.'
+                  {inventoryFieldsLocked
+                    ? 'Listing requirements can be edited while the unit is Available.'
                     : 'These are the saved requirements used automatically by Review Buyer Form & Reserve. Edit them here, then click Save Changes.'}
                 </p>
               </div>
 
               <button
                 type="button"
-                onClick={() => !isProtectedListing && setShowEditDocumentsModal(true)}
-                disabled={isSaving || isProtectedListing}
-                title={isProtectedListing ? 'Listing document requirements are locked after reservation/sale.' : 'Edit listing document requirements'}
+                onClick={() => setShowEditDocumentsModal(true)}
+                disabled={isSaving || inventoryFieldsLocked}
                 className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-black text-white shadow-sm transition hover:bg-blue-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <FiFileText className="h-4 w-4" />
@@ -703,7 +656,7 @@ const EditUnitStatusModal = ({ listing, project = {}, listingDocuments = [], lib
           </button>
         </div>
 
-        {!isProtectedListing && showEditDocumentsModal ? (
+        {!inventoryFieldsLocked && showEditDocumentsModal ? (
           <EditListingDocumentsModal
             selectedDocuments={documentRequirements}
             setSelectedDocuments={handleDocumentsChange}

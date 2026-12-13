@@ -18,6 +18,8 @@ const ListingDoubleCheck = ({ request, onConfirm, onCancel }) => {
   const payload = request.data || {}
   const current = payload.currentListing || null
   const data = payload.newValues || payload
+  const inventoryFieldsLocked = payload.inventoryFieldsLocked === true
+  const cadastralWasEdited = Object.hasOwn(data, 'cadastralLots') || Object.hasOwn(data, 'cadastral_lot_no')
   const documents = (Array.isArray(data.documentRequirements) ? data.documentRequirements : Array.isArray(data.documents) ? data.documents : []).map(cleanDocument)
   const cadastralLots = Array.isArray(data.cadastralLots) ? data.cadastralLots : [pick(data, 'cadastralLotNo', 'cadastral_lot_no')].filter(Boolean)
   const pricing = data.priceBreakdown || {}
@@ -30,7 +32,7 @@ const ListingDoubleCheck = ({ request, onConfirm, onCancel }) => {
     { label: 'Unit', value: pick(data, 'unitCode', 'unit_id', 'unitNumber') || request.meta?.unit },
     { label: 'Lot Type', value: pick(data, 'lotType', 'lot_type'), formatter: titleCase },
     ...(Object.hasOwn(data, 'classification') ? [{ label: 'Classification', value: data.classification }] : []),
-    { label: 'Lot Area (SQM)', value: pick(data, 'lotAreaSqm', 'areaSqm', 'lot_project_listing_area_sqm') },
+    ...(!inventoryFieldsLocked ? [{ label: 'Lot Area (SQM)', value: pick(data, 'lotAreaSqm', 'areaSqm', 'lot_project_listing_area_sqm') }] : []),
     { label: 'Old Unit IDs', value: pick(data, 'oldUnitIds', 'old_unit_ids') },
     { label: 'Status', value: pick(data, 'status', 'listing_status'), formatter: statusLabel },
   ]
@@ -99,7 +101,11 @@ const ListingDoubleCheck = ({ request, onConfirm, onCancel }) => {
     },
   ]
 
-  return <DoubleCheckShell title={request.title || (mode === 'edit' ? 'Review Listing Changes' : 'Review New Listing')} description={request.description || 'Review listing information, documents, and pricing before saving.'} confirmLabel={request.confirmLabel || (mode === 'edit' ? 'Confirm & Save Listing' : 'Confirm & Add Listing')} summary={pick(data, 'unitCode', 'unit_id') || request.meta?.unit} steps={steps} onConfirm={onConfirm} onCancel={onCancel} />
+  const reviewSteps = inventoryFieldsLocked
+    ? steps.filter(step => step.key === 'information' || (step.key === 'cadastral' && cadastralWasEdited))
+    : steps
+  const description = inventoryFieldsLocked ? 'Review the listing details before saving.' : 'Review listing information, documents, and pricing before saving.'
+  return <DoubleCheckShell title={request.title || (mode === 'edit' ? 'Review Listing Changes' : 'Review New Listing')} description={request.description || description} confirmLabel={request.confirmLabel || (mode === 'edit' ? 'Confirm & Save Listing' : 'Confirm & Add Listing')} summary={pick(data, 'unitCode', 'unit_id') || request.meta?.unit} steps={reviewSteps} onConfirm={onConfirm} onCancel={onCancel} />
 }
 
 export default ListingDoubleCheck

@@ -803,7 +803,6 @@ const UnitStatus = ({
             combinationMemberEdit: { id: memberEdit.id, version: memberEdit.version },
           } : payload)}
           isSaving={isSaving}
-          canManageCancellation={canManageCancellation}
         />
       ) : null}
 

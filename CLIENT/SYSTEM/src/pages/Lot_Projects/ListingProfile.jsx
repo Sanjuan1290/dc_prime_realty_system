@@ -339,6 +339,7 @@ const ListingProfile = () => {
           mode: 'edit',
           summary: `${project?.name || project?.lot_project_name || 'Project'} · ${targetListing?.unit_id || targetListing?.unitCode || targetId}`,
           data: {
+            inventoryFieldsLocked: listingInventoryStatus !== 'available',
             currentListing: {
               unit: targetListing?.unit_id || targetListing?.unitCode,
               cadastralLot: targetListing?.cadastral_lot_no,
@@ -971,7 +972,7 @@ const ListingProfile = () => {
           libraryDocuments={documentLibrary}
           projectDefaultDocuments={project.defaultDocuments || []}
           onSave={(payload) => updateListingMutation.mutateAsync(payload)}
-          canEditListing={combination ? Boolean(!readOnly && canEditListingPermission && combination.canEditMembers) : canEditListing}
+          canEditListing={canEditListing && (!combination || combination.canEditMembers)}
           canAdjustCommission={canAdjustCommission}
           canChangeAssignedSeller={canChangeAssignedSeller}
           buyerAccountId={account?.id || null}

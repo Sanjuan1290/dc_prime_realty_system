@@ -11,9 +11,10 @@ const listingProfile = read('../../../CLIENT/SYSTEM/src/pages/Lot_Projects/Listi
 const unitStatus = read('../../../CLIENT/SYSTEM/src/components/Lot_Projects/ListingProfileComponents/UnitStatus/UnitStatus.jsx');
 const editModal = read('../../../CLIENT/SYSTEM/src/components/Lot_Projects/ListingProfileComponents/UnitStatus/EditUnitStatusModal.jsx');
 
-test('Available and Hold remain freely editable inventory states', () => {
+test('held listings use inventory review and lock pricing and document requirements', () => {
   assert.match(listingController, /\['available', 'hold'\]\.includes\(currentListingStatus\)/);
   assert.match(listingProfile, /\['available', 'hold'\]\.includes\(listingInventoryStatus\)/);
+  assert.match(listingController, /inventoryFieldsLocked = currentListingStatus !== 'available'/);
 });
 
 // 2026-10-05 (plan item 18): reserved/sold edits moved from Super Admin only to
@@ -27,7 +28,7 @@ test('protected listing edits are governed by Operations Head approval on the se
 
 test('protected listing financial fields are rejected and never written by generic edit', () => {
   assert.match(listingController, /PROTECTED_LISTING_CONTRACT_FIELDS_LOCKED/);
-  assert.match(listingController, /const updateInventoryPricing = !isProtectedListing &&/);
+  assert.match(listingController, /const updateInventoryPricing = !inventoryFieldsLocked &&/);
   assert.match(listingController, /lot_project_listing_installment_price_per_sqm = \?/);
   assert.match(listingController, /lot_project_listing_cash_price_per_sqm = \?/);
   assert.match(listingController, /lot_project_listing_reservation_fee = \?/);
@@ -50,9 +51,10 @@ test('frontend exposes protected edit to Operations and Super Admin and locks co
   assert.match(listingProfile, /canEditProtectedListing = isSuperAdmin \|\| \['operations_head', 'operations_staff'\]\.includes\(user\?\.role\)/);
   assert.match(listingProfile, /canEditListing = Boolean\(!readOnly && canEditListingPermission && \(listingIsFreelyEditableInventory \|\| canEditProtectedListing\)\)/);
   assert.match(unitStatus, /disabled=\{isSaving \|\| !canEditListing\}/);
-  assert.match(editModal, /const isProtectedListing = !\['available', 'hold'\]\.includes\(currentStatus\)/);
-  assert.match(editModal, /disabled=\{isProtectedListing\}/);
-  assert.match(editModal, /Protected listing: pricing, lot area, reservation fee, LMF, interest rate/);
+  assert.match(listingProfile, /canEditListing=\{canEditListing && \(!combination \|\| combination\.canEditMembers\)\}/);
+  assert.match(editModal, /const inventoryFieldsLocked = currentStatus !== 'available'/);
+  assert.match(editModal, /disabled=\{inventoryFieldsLocked\}/);
+  assert.match(editModal, /<Field label="Status"[\s\S]*?disabled/);
 });
 
 test('classification in Edit Listing prefills standard and custom values and can be cleared', () => {
@@ -69,7 +71,7 @@ test('classification in Edit Listing prefills standard and custom values and can
 test('classification changes are included in protected approval and leave classification-only pricing intact', () => {
   assert.match(listingController, /buildProtectedListingEditPayload\(req\.body, existingListing, classificationChanged \? classification : undefined\)/);
   assert.match(listingController, /if \(isCancellationAction && classificationChanged\)/);
-  assert.match(listingController, /updateInventoryPricing = !isProtectedListing && \(!classificationChanged \|\| pricingChanges\.length > 0\)/);
+  assert.match(listingController, /updateInventoryPricing = !inventoryFieldsLocked && \(!classificationChanged \|\| pricingChanges\.length > 0\)/);
 });
 
 

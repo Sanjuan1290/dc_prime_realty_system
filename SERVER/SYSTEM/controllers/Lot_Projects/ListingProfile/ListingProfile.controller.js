@@ -1009,8 +1009,8 @@ export const getLotProjectListingProfile = async (req, res) => {
         readOnly,
         combination: combination ? { ...combination, documents: undefined,
           unitLabel: formatCombinationUnitLabel(combination, project.lot_project_location_code),
-          canEditMembers: !readOnly && !selectedAccountId && roleHasPermission(actor, PERMISSIONS.LOT_LISTINGS_EDIT)
-            && await canEditCombinationMembers(connection, combination),
+          canEditMembers: !readOnly && roleHasPermission(actor, PERMISSIONS.LOT_LISTINGS_EDIT)
+            && (!['available', 'hold'].includes(combination.status) || await canEditCombinationMembers(connection, combination)),
           reservationFee: selectedAccountId ? Number(row.soa_reservation_fee ?? combination.reservationFee) : combination.reservationFee,
           reservation: combinationAccount?.reservation || null,
         } : null,

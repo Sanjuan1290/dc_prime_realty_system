@@ -131,7 +131,14 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   const setClassification = classification => admin.query('UPDATE lot_project_listings SET lot_project_listing_classification = ? WHERE lot_project_listing_id = ?', [classification, ids[1]]);
   const makeBulkRows = async (listingIds, values) => {
     const [listings] = await admin.query(
-      'SELECT * FROM lot_project_listings WHERE lot_project_listing_id IN (?) ORDER BY lot_project_listing_id', [listingIds]
+      `SELECT l.*, (
+         SELECT GROUP_CONCAT(c.lot_project_cadastral_lot_number)
+           FROM lot_project_listing_cadastral_lots links
+           JOIN lot_project_cadastral_lot_numbers c USING (lot_project_cadastral_lot_number_id)
+          WHERE links.lot_project_listing_id = l.lot_project_listing_id
+       ) AS cadastral_lots
+       FROM lot_project_listings l WHERE l.lot_project_listing_id IN (?) ORDER BY l.lot_project_listing_id`,
+      [listingIds]
     );
     return listings.map((listing, index) => {
       const original = normalizedListing(listing);
@@ -236,6 +243,14 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
     'SELECT lot_project_listing_status AS status FROM lot_project_listings WHERE lot_project_id = ? ORDER BY lot_project_listing_id', [project.insertId]
   ))[0].map(row => row.status);
   assert.deepEqual(await getStatuses(), ['hold', 'hold', 'hold']);
+  const held = ok(await call(profileHandlers.getLotProjectListingProfile, { params: { listingId: ids[1] } }));
+  assert.equal(held.combination.canEditMembers, true);
+  const heldEdit = { unitCode: 'QA-2', status: 'hold', lotType: 'Corner', oldUnitIds: 'QA-OLD-2',
+    combinationMemberEdit: { id: combination.id, version: held.combination.memberVersion } };
+  const heldPriceEdit = await call(updateLotProjectListing, { body: { ...heldEdit, cashPricePerSqm: 1 }, params: { listingId: ids[1] } });
+  assert.equal(heldPriceEdit.code, 'PROTECTED_LISTING_CONTRACT_FIELDS_LOCKED');
+  ok(await call(updateLotProjectListing, { body: heldEdit, params: { listingId: ids[1] } }));
+  assert.deepEqual(await getStatuses(), ['hold', 'hold', 'hold']);
   ok(await call(listingHandlers.uncombineListings, { params: { combinationId: combination.id } }));
   assert.deepEqual(await getStatuses(), ['available', 'available', 'available']);
   await admin.query('UPDATE lot_project_listings SET lot_project_listing_reservation_fee = 45000 WHERE lot_project_listing_id = ?', [ids[2]]);
@@ -335,7 +350,7 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   const member = ok(await call(profileHandlers.getLotProjectListingProfile, { params: { listingId: ids[1] } }));
   assert.equal(member.account.id, reserve.account_id);
   assert.equal(member.listing.balanceAmount, 1315000);
-  assert.equal(member.combination.canEditMembers, false);
+  assert.equal(member.combination.canEditMembers, true);
   assert.match(member.client.presentAddress, /Original Street/);
   assert.equal(member.client.structuredAddresses.present.cityCode, '0402103000');
   assert.equal(member.client.permanentAddress, member.client.presentAddress);
@@ -447,6 +462,37 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   assert.equal(member.payments.length, 1);
   assert.equal(member.documents.length, 2);
   assert.deepEqual(member.documents.find(document => document.document_id === identity.insertId).unitIds, ['QA-1', 'QA-2']);
+  await t.test('sold package members support identity corrections with contract fields locked', async () => {
+    await admin.query(
+      "INSERT INTO lot_project_cadastral_lot_numbers (lot_project_id, lot_project_cadastral_lot_number) VALUES (?, 'QA-1314')",
+      [project.insertId]
+    );
+    const current = ok(await call(profileHandlers.getLotProjectListingProfile, { params: { listingId: ids[1] } }));
+    const target = {
+      unitCode: 'QA-22', oldUnitIds: 'QA-2, QA-OLD-2', lotType: 'Corner', cadastralLots: ['QA-1314'], status: 'sold',
+      combinationMemberEdit: { id: combination.id, version: current.combination.memberVersion },
+    };
+    const priceEdit = await editMember({ ...target, reservationFee: 25 });
+    assert.equal(priceEdit.code, 'PROTECTED_LISTING_CONTRACT_FIELDS_LOCKED');
+    assert.equal((await editMember({ ...target, status: 'fully_paid' })).status, 409);
+    assert.equal((await editMember({ ...target, documentRequirements: [] })).status, 409);
+    assert.match((await editMember({ ...target, classification: 'Commercial' })).message, /match the other lots/);
+    const saved = await editMember(target);
+    ok(saved);
+    assert.equal(saved.review?.status, 'pending_auditor_review');
+    const [[review]] = await admin.query('SELECT action_key FROM operational_reviews WHERE operational_review_id = ?', [saved.review.reviewId]);
+    assert.equal(review.action_key, 'listing.protected_edit');
+    const updated = ok(await call(profileHandlers.getLotProjectListingProfile, { params: { listingId: ids[1] } }));
+    const changed = updated.combination.members.find(item => item.id === ids[1]);
+    assert.equal(changed.unitId, 'QA-22');
+    assert.equal(changed.oldUnitIds, 'QA-2, QA-OLD-2');
+    assert.equal(changed.lotType, 'Corner');
+    assert.deepEqual(changed.cadastralLots, ['QA-1314']);
+    assert.equal(updated.combination.installmentTcp, current.combination.installmentTcp);
+    assert.equal(updated.account.accountReference, current.account.accountReference);
+    assert.deepEqual(updated.soaRows, current.soaRows);
+    assert.deepEqual(await getStatuses(), ['sold', 'sold', 'sold']);
+  });
   assert.deepEqual(member.documents.find(document => document.document_id === lotDocument.insertId).unitIds, ['QA-3']);
   const [[originalFee]] = await admin.query('SELECT lot_project_listing_reservation_fee AS fee FROM lot_project_listings WHERE lot_project_listing_id = ?', [ids[2]]);
   assert.equal(Number(originalFee.fee), 45000);
