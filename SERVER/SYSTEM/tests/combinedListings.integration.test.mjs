@@ -426,4 +426,40 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   assert.equal(legacyHistoryOnly.unverifiedAttribution, 1);
   const activity = ok(await call(listingHandlers.listCombinationActivity));
   assert.equal(activity.length, 4);
+
+  await t.test('Excel listing imports accept an optional project prefix and detect equivalent Unit IDs', async () => {
+    const [importProject] = await admin.query(
+      "INSERT INTO lot_projects(lot_project_name,lot_project_slug,lot_project_location,lot_project_location_code) VALUES ('QA Import','qa-import','Test','LA')"
+    );
+    const { validateLotProjectListingImport, importLotProjectListings } = await import('../controllers/Lot_Projects/Listings/ListingImports.controller.js');
+    const runImport = (handler, unitNumbers) => call(handler, { params: { projectSlug: 'qa-import' }, body: {
+      rows: unitNumbers.map((unitNumber, index) => ({
+        excelRowNumber: index + 2, unitNumber, installmentPricePerSqm: 1300, cashPricePerSqm: 1000, lotAreaSqm: 300,
+      })),
+    } });
+
+    const unitNumbers = ['0101', 'LA-0102', ' la-0103-A '];
+    const unitCodes = ['LA-0101', 'LA-0102', 'LA-0103-A'];
+    const preview = ok(await runImport(validateLotProjectListingImport, unitNumbers));
+    assert.equal(preview.validRows, 3);
+    assert.deepEqual(preview.rows.map(row => row.unitCode), unitCodes);
+    const malformed = ok(await runImport(validateLotProjectListingImport, ['LA-', 'LA-LA-0104']));
+    assert.equal(malformed.invalidRows, 2);
+    assert.match(malformed.rows[0].errors[0], /Unit ID is required/);
+    assert.match(malformed.rows[1].errors[0], /prefix only once/);
+    const duplicate = await runImport(importLotProjectListings, ['0101', 'LA-0101']);
+    assert.equal(duplicate.status, 400);
+    assert.match(duplicate.errors[0].message, /Duplicate Unit ID/);
+
+    const saved = ok(await runImport(importLotProjectListings, unitNumbers), 201);
+    assert.deepEqual(saved.listings.map(row => row.unitCode), unitCodes);
+    const [listings] = await admin.query(
+      'SELECT lot_project_listing_unit_id AS unitCode FROM lot_project_listings WHERE lot_project_id = ? ORDER BY lot_project_listing_id',
+      [importProject.insertId]
+    );
+    assert.deepEqual(listings.map(row => row.unitCode), unitCodes);
+    const existing = ok(await runImport(validateLotProjectListingImport, ['LA-0101', '0102']));
+    assert.equal(existing.invalidRows, 2);
+    assert.ok(existing.rows.every(row => row.errors[0].includes('already exists')));
+  });
 });

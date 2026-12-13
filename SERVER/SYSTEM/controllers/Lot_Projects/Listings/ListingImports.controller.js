@@ -61,7 +61,9 @@ const normalizeImportRow = (rawRow = {}, index, project, cadastralMap) => {
   const projectCode = clean(project.lot_project_location_code).toUpperCase()
   const prefix = `${projectCode}-`
   const rawUnitNumber = clean(rawRow.unitNumber ?? rawRow.unitId ?? rawRow['Unit ID *'] ?? rawRow['Unit ID'] ?? rawRow.unit_id)
-  const unitNumber = rawUnitNumber
+  const unitNumber = projectCode && rawUnitNumber.toUpperCase().startsWith(prefix)
+    ? rawUnitNumber.slice(prefix.length)
+    : rawUnitNumber
   const unitCode = unitNumber && projectCode ? `${prefix}${unitNumber}`.toUpperCase() : ''
   const cadastralLots = [...new Set(
     clean(rawRow.cadastralLotNo ?? rawRow.cadastralLots ?? rawRow['Cadastral Lot No. *'] ?? rawRow['Cadastral Lot No.'])
@@ -86,7 +88,7 @@ const normalizeImportRow = (rawRow = {}, index, project, cadastralMap) => {
 
   if (!projectCode) errors.push('This project does not have a location/project code. Set the project code before importing listings.')
   if (!unitNumber) errors.push('Unit ID is required.')
-  if (projectCode && unitNumber.toUpperCase().startsWith(prefix)) errors.push(`Enter only the unit number after the locked ${prefix} prefix.`)
+  if (projectCode && unitNumber.toUpperCase().startsWith(prefix)) errors.push(`Use the ${prefix} project prefix only once.`)
   if (/\s/.test(unitNumber)) errors.push('Unit ID cannot contain spaces.')
   if (!['inner', 'corner', 'end'].includes(lotTypeInput.toLowerCase())) errors.push('Lot Type must be Inner, Corner, or End.')
   if (!Number.isFinite(installmentPricePerSqm) || installmentPricePerSqm <= 0) errors.push('Installment price per SQM must be greater than 0.')

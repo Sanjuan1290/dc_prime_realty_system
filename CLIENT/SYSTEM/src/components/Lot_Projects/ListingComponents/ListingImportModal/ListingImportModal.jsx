@@ -125,11 +125,11 @@ const ListingImportModal = ({ project = {}, projectSlug, onClose, onImported, on
       ['D&C Prime Realty — Lot Listing Import Template'],
       ['Project', projectName],
       ['Locked Project Code', `${projectCode || 'PROJECT'}-`],
-      ['Important', `In Unit ID, type only the number after the prefix. The Unit ID column is formatted as Text so leading zeroes are preserved. Example: if the final unit is ${projectCode || 'LA'}-0101, enter 0101.`],
+      ['Important', 'The Unit ID column is formatted as Text so leading zeroes are preserved.'],
       ['Status', 'All imported listings are automatically created as Available.'],
       ['Documents', 'Project default document requirements are automatically applied.'],
       ['Cadastral Lot', 'Optional. Leave blank when the listing has no cadastral lot. If provided, use one cadastral lot number from the Project Reference sheet; only lots belonging to this project are accepted.'],
-      ['Unit ID', `Required. Enter only the unit number after ${projectCode || 'PROJECT'}-. Do not type the project prefix. Leading zeroes are preserved (example: 0101).`],
+      ['Unit ID', `Required. Enter 0101 or ${projectCode || 'PROJECT'}-0101. Both are imported as ${projectCode || 'PROJECT'}-0101.`],
       ['Lot Type', 'Required. Inner, Corner, or End'],
       ['Classification', `Optional. Enter ${LISTING_CLASSIFICATIONS.filter(value => value !== 'Other').join(', ')}, or a custom classification name.`],
       ['Rates', 'Enter percentage values only. Example: 10 means 10%.'],
@@ -248,6 +248,7 @@ const ListingImportModal = ({ project = {}, projectSlug, onClose, onImported, on
           <div>
             <h2 className="text-xl font-black text-slate-950">Import Listings from Excel</h2>
             <p className="mt-1 text-sm font-semibold text-slate-500">{projectName} · Prefix {projectCode || '-'}- · New rows are always Available and use project-default documents.</p>
+            {projectCode ? <p className="mt-1 text-sm text-slate-600">Use either 0101 or {projectCode}-0101 in the Unit ID column.</p> : null}
           </div>
           <button type="button" onClick={onClose} disabled={isWorking} className="rounded-xl p-2 text-slate-500 hover:bg-slate-100 disabled:opacity-50" aria-label="Close import modal"><FiX className="h-5 w-5" /></button>
         </header>

@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link, useNavigate, useParams, useLocation } from 'react-router-dom'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { FiClock, FiDownload, FiEye, FiFileText, FiGrid, FiPlus, FiSearch, FiTrash2, FiUpload } from 'react-icons/fi'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { FiClock, FiDownload, FiEye, FiFileText, FiGrid, FiPlus, FiSearch, FiTrash2, FiUpload, FiX } from 'react-icons/fi'
 import PageHeader from '../../components/Shared/PageHeader'
 import StatusAlert from '../../components/Shared/StatusAlert'
 import ConfirmActionModal from '../../components/Shared/ConfirmActionModal'
@@ -25,8 +25,7 @@ const statusTone = (status) => {
   return 'bg-slate-100 text-slate-700 ring-slate-200'
 }
 
-const Listings = () => {
-  const { projectSlug } = useParams()
+const Listings = ({ projectSlug }) => {
   const navigate = useNavigate()
   const location = useLocation()
   const queryClient = useQueryClient()
@@ -51,8 +50,16 @@ const Listings = () => {
   const [alert, setAlert] = useState(null)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
-  const [selectedIds, setSelectedIds] = useState([])
+  const [selectedUnits, setSelectedUnits] = useState(() => new Map())
   const [combinationPreview, setCombinationPreview] = useState(null)
+  const setUnitsChecked = (units, checked) => setSelectedUnits(current => {
+    const next = new Map(current)
+    for (const { id, unitCode } of units) {
+      if (checked) next.set(Number(id), { id, unitCode })
+      else next.delete(Number(id))
+    }
+    return next
+  })
 
   const queryString = new URLSearchParams({
     saleablePackages: '1',
@@ -60,11 +67,11 @@ const Listings = () => {
     ...(statusFilter !== 'all' ? { status: statusFilter } : {}),
   }).toString()
 
-  const { data, isLoading, isFetching, isError, error } = useQuery({
+  const { data, isLoading, isFetching, isPlaceholderData, isError, error } = useQuery({
     queryKey: ['lot-listings', projectSlug, queryString],
     queryFn: () => useFetch(`/projects/lot-projects/${projectSlug}/listings${queryString ? `?${queryString}` : ''}`),
     enabled: Boolean(projectSlug),
-    keepPreviousData: true,
+    placeholderData: keepPreviousData,
   })
 
   const { data: documentsData, isLoading: isDocumentsLoading } = useQuery({
@@ -102,8 +109,9 @@ const Listings = () => {
     onMutate: () => {
       setAlert({ type: 'loading', message: 'Deleting listing...' })
     },
-    onSuccess: (result) => {
+    onSuccess: (result, listingId) => {
       setListingToDelete(null)
+      setUnitsChecked([{ id: listingId }], false)
       setAlert({ type: 'success', message: result?.message || 'Listing deleted.' })
       queryClient.invalidateQueries({ queryKey: ['lot-listings', projectSlug] })
       queryClient.invalidateQueries({ queryKey: ['lot-dashboard', projectSlug] })
@@ -122,10 +130,10 @@ const Listings = () => {
   const project = data?.project || {}
   const canCombine = canBulkEdit && data?.combinationsEnabled
   const eligible = listing => !listing.combination && listing.rawStatus === 'available' && !listing.current_account_id && !listing.pending_buyer_form_submission_id && !listing.hasActiveBuyerForm
-  const pageIds = paginatedListings.filter(eligible).map(listing => Number(listing.id))
-  const selected = selectedIds.filter(id => listings.some(listing => Number(listing.id) === id && eligible(listing)))
-  const allOnPageSelected = pageIds.length > 0 && pageIds.every(id => selected.includes(id))
-  const togglePage = () => setSelectedIds(ids => allOnPageSelected ? ids.filter(id => !pageIds.includes(id)) : [...new Set([...ids, ...pageIds])])
+  const pageEligibleUnits = paginatedListings.filter(eligible)
+  const isSelected = listing => selectedUnits.has(Number(listing.id))
+  const allOnPageSelected = pageEligibleUnits.length > 0 && pageEligibleUnits.every(isSelected)
+  const selectedOffPage = selectedUnits.size - paginatedListings.filter(isSelected).length
   const previewMutation = useMutation({
     mutationFn: ids => useFetchPost(`/projects/lot-projects/${projectSlug}/combinations/preview`, { listingIds: ids }, { confirmationHandled: 'compact' }),
     onSuccess: result => setCombinationPreview(result.data),
@@ -137,7 +145,7 @@ const Listings = () => {
     }, { confirmationHandled: 'compact' }),
     onSuccess: ({ data: group }) => {
       setCombinationPreview(null)
-      setSelectedIds([])
+      setSelectedUnits(new Map())
       setAlert({ type: 'success', message: `${group.reference} is available to hold or reserve.` })
       queryClient.invalidateQueries({ queryKey: ['lot-listings', projectSlug] })
       queryClient.invalidateQueries({ queryKey: ['lot-dashboard', projectSlug] })
@@ -199,8 +207,8 @@ const Listings = () => {
           <div className="flex flex-col gap-2 sm:flex-row">
             {canCombine ? (
               <div className="flex flex-wrap gap-2">
-                <button type="button" disabled={!selectedIds.length || previewMutation.isPending} onClick={() => setSelectedIds([])} className="h-11 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-slate-700 disabled:opacity-50">Uncheck All</button>
-                <button type="button" disabled={selected.length < 2 || previewMutation.isPending || isFetching} onClick={() => { combineMutation.reset(); previewMutation.mutate(selected) }} className="h-11 whitespace-nowrap rounded-xl bg-blue-600 px-4 text-sm font-bold text-white disabled:opacity-50">{previewMutation.isPending ? 'Preparing preview…' : `Combine Selected (${selected.length})`}</button>
+                <button type="button" disabled={!selectedUnits.size || previewMutation.isPending} onClick={() => setSelectedUnits(new Map())} className="h-11 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-slate-700 disabled:opacity-50">Uncheck All</button>
+                <button type="button" disabled={selectedUnits.size < 2 || previewMutation.isPending} onClick={() => { combineMutation.reset(); previewMutation.mutate([...selectedUnits.keys()]) }} className="h-11 whitespace-nowrap rounded-xl bg-blue-600 px-4 text-sm font-bold text-white disabled:opacity-50">{previewMutation.isPending ? 'Preparing preview…' : `Combine Selected (${selectedUnits.size})`}</button>
               </div>
             ) : null}
             <label className="relative"><FiSearch className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1) }} placeholder="Search unit, buyer, cadastral..." className="h-11 w-full rounded-2xl border border-slate-200 bg-white pl-11 pr-3 text-sm font-semibold outline-none transition focus:border-blue-300 focus:ring-4 focus:ring-blue-50 sm:w-80" /></label>
@@ -208,15 +216,33 @@ const Listings = () => {
           </div>
         </div>
 
+        {canBulkEdit && selectedUnits.size > 0 ? (
+          <div className="flex flex-wrap items-start gap-x-4 gap-y-2 border-b border-slate-200 bg-slate-50 px-5 py-3">
+            <div className="py-1 text-xs font-bold text-slate-700">
+              <p>Selected units</p>
+              {selectedOffPage > 0 ? <p className="mt-0.5 font-medium text-slate-500">{selectedOffPage} off this page</p> : null}
+            </div>
+            <ul aria-label="Selected units" className="flex max-h-32 flex-1 flex-wrap items-start gap-2 overflow-y-auto p-0.5">
+              {[...selectedUnits.values()].map(unit => (
+                <li key={unit.id}>
+                  <button type="button" aria-label={`Remove ${unit.unitCode} from selection`} disabled={previewMutation.isPending} onClick={() => setUnitsChecked([unit], false)} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-700 ring-1 ring-inset ring-blue-200 hover:bg-blue-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50">
+                    {unit.unitCode}<FiX aria-hidden="true" className="h-3.5 w-3.5" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+
         <div className="overflow-x-auto">
           <table className="min-w-[1650px] divide-y divide-slate-200 text-sm">
-            <thead className="bg-slate-50"><tr>{['Unit ID','Old Unit IDs','Cadastral Lots','Lot Type','Area','Installment / SQM','Cash / SQM','Installment TCP','Cash TCP','LMF Rate','RS','Buyer','Documents','Status','Actions'].map((head) => <th key={head} className="px-4 py-3 text-left text-xs font-black uppercase tracking-wider text-slate-500">{head === 'Unit ID' && canCombine ? <input type="checkbox" aria-label="Select all eligible units on this page" className="mr-2 align-middle" checked={allOnPageSelected} disabled={!pageIds.length} onChange={togglePage} /> : null}{head}</th>)}</tr></thead>
+            <thead className="bg-slate-50"><tr>{['Unit ID','Old Unit IDs','Cadastral Lots','Lot Type','Area','Installment / SQM','Cash / SQM','Installment TCP','Cash TCP','LMF Rate','RS','Buyer','Documents','Status','Actions'].map((head) => <th key={head} className="px-4 py-3 text-left text-xs font-black uppercase tracking-wider text-slate-500">{head === 'Unit ID' && canCombine ? <input type="checkbox" aria-label="Select all eligible units on this page" className="mr-2 align-middle" checked={allOnPageSelected} disabled={!pageEligibleUnits.length || isPlaceholderData || previewMutation.isPending} onChange={event => setUnitsChecked(pageEligibleUnits, event.target.checked)} /> : null}{head}</th>)}</tr></thead>
             <tbody className="divide-y divide-slate-100">
               {isLoading ? <tr><td colSpan={15} className="px-4 py-10 text-center text-sm font-semibold text-slate-500">Loading listings...</td></tr> : null}
               {!isLoading && listings.length === 0 ? <tr><td colSpan={15} className="px-4 py-10 text-center text-sm font-semibold text-slate-500">No listings found. Add your first listing for this project.</td></tr> : null}
               {!isLoading && paginatedListings.map((listing) => <tr key={listing.id || listing.unitCode} className="transition hover:bg-slate-50">
                 <td className="px-4 py-4 font-black text-slate-950">
-                  {canCombine && eligible(listing) ? <input type="checkbox" aria-label={`Select ${listing.unitCode}`} className="mr-2 align-middle" checked={selected.includes(Number(listing.id))} onChange={() => setSelectedIds(ids => ids.includes(Number(listing.id)) ? ids.filter(id => id !== Number(listing.id)) : [...ids, Number(listing.id)])} /> : null}
+                  {canCombine && eligible(listing) ? <input type="checkbox" aria-label={`Select ${listing.unitCode}`} className="mr-2 align-middle" checked={isSelected(listing)} disabled={isPlaceholderData || previewMutation.isPending} onChange={event => setUnitsChecked([listing], event.target.checked)} /> : null}
                   {listing.unitCode}
                   {listing.combination ? (
                     <details className="mt-1 whitespace-nowrap text-xs font-semibold text-blue-700">
@@ -288,7 +314,10 @@ const Listings = () => {
   )
 }
 
-export default Listings
+export default function ProjectListings() {
+  const { projectSlug } = useParams()
+  return <Listings key={projectSlug} projectSlug={projectSlug} />
+}
 
 
 

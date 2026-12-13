@@ -16,7 +16,7 @@ test('listing import Excel template preserves Unit ID leading zeroes as text', (
   assert.match(source, /z: '@'/)
   assert.match(source, /numFmt: '@'/)
   assert.match(source, /leading zeroes are preserved/)
-  assert.match(source, /enter 0101/)
+  assert.match(source, /Enter 0101 or \$\{projectCode \|\| 'PROJECT'\}-0101/)
 })
 
 
