@@ -7,10 +7,6 @@ const card = 'rounded-2xl border border-slate-200 bg-white p-5 shadow-sm'
 const heading = 'text-base font-black text-slate-950'
 const modes = [['cash', 'Cash Sales'], ['installment', 'Installment Sales'], ['unclassified', 'Unclassified']]
 const levels = { country: 'Country', region: 'Region', province: 'Province / State', city: 'City / Municipality' }
-const metricLabels = [
-  ['transactions', 'Non-cancelled Transactions', number],
-  ['lmf', 'Total Legal / Misc. Fees', money],
-]
 
 function Distribution({ items }) {
   return (
@@ -44,21 +40,20 @@ export default function SalesAnalytics({ data, isLoading, error, company = false
     <section aria-label="Sales analytics" className="space-y-4">
       <div className={card}>
         <h2 className={heading}>Cash and Installment Sales</h2>
-        <p className="mt-1 text-sm text-slate-600">Net selling prices for active, pending-cancellation and fully paid reservations.</p>
-        <div className="my-4 grid gap-3 sm:grid-cols-2">
-          {visibleModes.map(([key, label]) => (
-            <div key={key} className="rounded-xl bg-blue-50 p-3"><p className="text-sm font-semibold text-slate-700">{label}</p><p className="text-xl font-black text-blue-950">{money(data.modes[key].net)}</p><p className="text-xs text-slate-600">{data.modes[key].share}% of net sales</p></div>
-          ))}
+        <p className="mt-1 text-sm text-slate-600">Transaction counts and net selling prices for active, pending-cancellation and fully paid reservations.</p>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          {visibleModes.map(([key, label]) => {
+            const { transactions, net, share } = data.modes[key]
+            return (
+              <div key={key} className="rounded-xl bg-blue-50 p-3">
+                <p className="text-sm font-semibold text-slate-700">{label}</p>
+                <p className="text-xl font-black text-blue-950">{number(transactions)} : {money(net)}</p>
+                <p className="text-xs text-slate-600">{share}% of net sales</p>
+              </div>
+            )
+          })}
         </div>
-        {data.total.unverifiedPricing > 0 ? <p className="mb-3 text-sm text-amber-800">{number(data.total.unverifiedPricing)} reservation(s) have incomplete saved pricing. Totals reflect the amounts that could be verified.</p> : null}
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="bg-slate-50 text-slate-600"><tr><th scope="col" className="p-2 text-left">Metric</th>{visibleModes.map(([key, label]) => <th scope="col" key={key} className="p-2 text-right">{label}</th>)}</tr></thead>
-            <tbody className="divide-y divide-slate-100">{metricLabels.map(([key, label, format]) => (
-              <tr key={key}><th scope="row" className="p-2 text-left font-medium">{label}</th>{visibleModes.map(([mode]) => <td key={mode} className="whitespace-nowrap p-2 text-right">{format(data.modes[mode][key])}</td>)}</tr>
-            ))}</tbody>
-          </table>
-        </div>
+        {data.total.unverifiedPricing > 0 ? <p className="mt-3 text-sm text-amber-800">{number(data.total.unverifiedPricing)} reservation(s) have incomplete saved pricing. Totals reflect the amounts that could be verified.</p> : null}
       </div>
       <div className={card}>
         <div className="flex flex-wrap items-center justify-between gap-2">

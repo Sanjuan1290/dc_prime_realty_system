@@ -405,7 +405,6 @@ const Reports = () => {
     { label: 'Cash Collectibles − Discount', value: isLoading ? '...' : money(stats.netCashCollectibles), formula: 'Gross Cash Collectibles − Earned Downpayment Discount', helper: `${money(stats.grossCashCollectibles ?? stats.cashCollectibles)} gross collectibles less ${money(stats.discountApplied)} earned downpayment discount.`, tone: 'amber', icon: FiGrid },
     { label: 'Total Number of Reservations', value: isLoading ? '...' : number(stats.reservationCount), formula: 'Reservation-history records created in range', helper: 'Includes active, pending, and later-cancelled reservation events.', tone: 'indigo', icon: FiUsers },
     { label: 'Total Net Sales', value: salesValue('net'), formula: 'Saved Net Selling Price', helper: 'After sale discounts and before legal / misc. fees.', tone: 'slate', icon: FiLayers },
-    { label: 'Total Contract Price', value: salesValue('tcp'), formula: 'Net Selling Price + Legal / Misc. Fees', tone: 'indigo', icon: FiLayers },
   ]
 
   const cancellationSnapshotStats = [
