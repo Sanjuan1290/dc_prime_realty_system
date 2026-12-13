@@ -190,6 +190,8 @@ const AddSOAPaymentModal = ({
 
   const unitCode = getListingValue(listing, ['unitLabel', 'unit_id', 'unitCode', 'unitNo'], 'Unit')
   const isPackage = listing.combinationMembers?.length > 1
+  const existingCashReference = isEdit && initialPayment.method === 'Cash' &&
+    initialPayment.referenceId && initialPayment.referenceId !== '-' ? initialPayment.referenceId : ''
   const buyerName = getListingValue(listing, ['buyer_name', 'buyerName', 'clientName'], 'Client')
   const projectName = getListingValue(listing, ['project_name', 'projectName'], 'Project')
   const { principal, second } = getAcknowledgementBuyers(client, listing)
@@ -962,8 +964,8 @@ const AddSOAPaymentModal = ({
             <Field
               label="Reference ID / OR No. / Transaction No."
               value={
-                form.method === 'Cash' && !isEdit
-                  ? 'Auto-generated after saving'
+                form.method === 'Cash'
+                  ? existingCashReference || 'Auto-generated after saving'
                   : form.referenceId
               }
               onChange={(value) => updateField('referenceId', value)}
@@ -971,7 +973,11 @@ const AddSOAPaymentModal = ({
               disabled={form.method === 'Cash'}
               helper={
                 form.method === 'Cash'
-                  ? (isPackage ? 'Cash references identify the package and the payment record.' : 'Cash payments use the payment record ID, for example CASH-YYYYMMDD-UNIT-P60001.')
+                  ? (existingCashReference
+                      ? 'This is the reference issued for this payment.'
+                      : isPackage
+                        ? 'Uses the package ID and payment record ID, for example CASH-YYYYMMDD-COMB-030001-P0001.'
+                        : 'Cash payments use the payment record ID, for example CASH-YYYYMMDD-UNIT-P60001.')
                   : 'Required for bank, online, check, and other payment methods.'
               }
             />

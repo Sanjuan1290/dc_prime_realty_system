@@ -169,12 +169,16 @@ const AcknowledgementReceiptPage = ({
   payment = {},
   project = {},
   listing = {},
+  combination,
   buyers,
 }) => {
   const payerName = getAcknowledgementPayerName(payment, buyers[0].name)
   const registeredBuyerNames = buyers.map((buyer) => buyer.name).join(' and ')
-  const unitId = cleanDisplay(
-    getValue(listing, ['unit_id', 'unitCode', 'lot_project_listing_unit_id'], ''),
+  const packageMembers = combination?.members || []
+  const packageUnits = packageMembers.map(member => member.unitId).filter(Boolean)
+  const unitLabel = packageUnits.length > 1 ? 'Unit IDs' : 'Unit ID'
+  const units = cleanDisplay(
+    packageUnits.join(', ') || getValue(listing, ['unit_id', 'unitCode', 'lot_project_listing_unit_id'], ''),
     '-'
   )
   const projectName = cleanDisplay(
@@ -192,10 +196,11 @@ const AcknowledgementReceiptPage = ({
     ''
   )
   const lotArea = cleanMoney(
-    getValue(listing, ['lotAreaSqm', 'area', 'lot_project_listing_area_sqm'], 0)
+    combination?.area ?? getValue(listing, ['lotAreaSqm', 'area', 'lot_project_listing_area_sqm'], 0)
   )
+  const packageCadastralLots = [...new Set(packageMembers.flatMap(member => member.cadastralLots || []))]
   const lotNumber = cleanDisplay(
-    getValue(listing, ['cadastral_lot_no', 'cadastralLots'], '') ||
+    packageCadastralLots.join(', ') || getValue(listing, ['cadastral_lot_no', 'cadastralLots'], '') ||
       (Array.isArray(project.cadastralLots) ? project.cadastralLots.join(', ') : ''),
     '-'
   )
@@ -297,7 +302,7 @@ const AcknowledgementReceiptPage = ({
           <span className="font-bold">(Php {numberFormatter.format(paymentAmount)})</span>{' '}
           as payment for{' '}
           <span className="font-bold uppercase">{paymentPurpose}</span>{' '}
-          for Unit ID: <span className="font-bold">{unitId}</span> in Project:{' '}
+          for {unitLabel}: <span className="break-words font-bold">{units}</span> in Project:{' '}
           <span className="font-bold uppercase">{projectName}</span>, under the purchase account of{' '}
           <span className="break-words font-bold">{registeredBuyerNames}</span>, with the total
           lot area of <span className="font-bold">{areaWords} ({wholeNumberFormatter.format(lotArea)} SQM)</span>{' '}
@@ -327,7 +332,7 @@ const AcknowledgementReceiptPage = ({
           </div>
 
           <div className="mt-6 w-[43%]">
-            <p>Unit ID: {unitId}</p>
+            <p className="break-words">{unitLabel}: {units}</p>
             <p className="mt-5">{formatLongDate(paymentDate)}</p>
             <p className="mt-5">{projectLocation}</p>
             {companyAddress ? (
@@ -354,7 +359,7 @@ const PaymentAcknowledgementReceiptsPrintPage = () => {
     enabled: Boolean(projectSlug && listingId),
     retry: false,
   })
-  const { project = {}, listing = {}, client, payments = [] } = profileQuery.data?.data || {}
+  const { project = {}, listing = {}, combination, client, payments = [] } = profileQuery.data?.data || {}
   const { principal, second, requiresSecondBuyer } = getAcknowledgementBuyers(client, listing)
   const buyers = second ? [principal, second] : [principal]
 
@@ -399,6 +404,7 @@ const PaymentAcknowledgementReceiptsPrintPage = () => {
               payment={payment}
               project={project}
               listing={listing}
+              combination={combination}
               buyers={buyers}
             />
           ))}

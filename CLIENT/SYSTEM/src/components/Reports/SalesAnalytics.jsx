@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import { FiInfo } from 'react-icons/fi'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { formatPhilippineCalendarDate } from '../../utils/formatDateTime'
 
 const money = value => new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(value || 0)
 const number = value => new Intl.NumberFormat('en-PH').format(value || 0)
@@ -13,6 +14,16 @@ const modes = [
 ]
 const levels = { country: 'Country', region: 'Region', province: 'Province / State', city: 'City / Municipality' }
 const salesWithFees = ({ net, lmf }) => Number(net ?? 0) + Number(lmf ?? 0)
+const receiptPeriods = { month: 'By month', day: 'By exact date', dayOfMonth: 'By day of month' }
+const receiptMetrics = { totalReceived: 'Total received', typicalPayment: 'Typical payment' }
+const receiptMonthFormat = new Intl.DateTimeFormat('en-PH', { month: 'short', year: 'numeric', timeZone: 'UTC' })
+const compactMoney = new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP', notation: 'compact' })
+
+function receiptPeriodLabel(period, key) {
+  if (period === 'dayOfMonth') return `Day ${Number(key)}`
+  if (period === 'day') return formatPhilippineCalendarDate(key, { style: 'medium' })
+  return receiptMonthFormat.format(new Date(`${key}-01T00:00:00Z`))
+}
 
 function SalesHelp({ label, description }) {
   const id = useId()
@@ -41,6 +52,77 @@ function Distribution({ items }) {
         </li>
       ))}
     </ul>
+  )
+}
+
+function PaymentReceipts({ receipts }) {
+  const headingId = useId()
+  const [period, setPeriod] = useState('month')
+  const [metric, setMetric] = useState('totalReceived')
+  const series = receipts[period].map(row => ({ ...row, label: receiptPeriodLabel(period, row.key) }))
+  const highest = series.reduce((best, row) => {
+    if (!row.paymentCount) return best
+    return !best || row[metric] > best[metric] ? row : best
+  }, null)
+  const selectClass = 'rounded-lg border border-slate-300 p-2 text-sm'
+
+  return (
+    <section aria-labelledby={headingId} className={card}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 id={headingId} className={heading}>Payments Received Over Time</h2>
+          <p className="mt-1 text-sm text-slate-600">Uses the date money came in, including early, late, and balloon payments.</p>
+          <p className="mt-1 text-xs text-slate-600">Includes verified property collections counted as Money In by Company Finances.</p>
+        </div>
+        {highest && <div className="flex flex-wrap gap-2">
+          <select aria-label="Group payments" className={selectClass} value={period} onChange={event => setPeriod(event.target.value)}>
+            {Object.entries(receiptPeriods).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+          <select aria-label="Payment chart measure" className={selectClass} value={metric} onChange={event => setMetric(event.target.value)}>
+            {Object.entries(receiptMetrics).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </div>}
+      </div>
+      {highest ? <>
+        <p className="mt-3 text-sm text-slate-700">
+          {metric === 'totalReceived' ? 'Most received' : 'Highest typical payment'} · {highest.label} · <strong>{money(highest[metric])}</strong>
+        </p>
+        {period === 'dayOfMonth' && <p className="mt-1 text-xs text-slate-600">Groups payments by the day number across selected months, such as every 15th.</p>}
+        {period === 'day' && <p className="mt-1 text-xs text-slate-600">Each row shows a date when at least one payment came in.</p>}
+        <div className="mt-3 h-56" aria-hidden="true">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={series}>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} />
+              <XAxis dataKey="label" minTickGap={24} />
+              <YAxis tickFormatter={value => compactMoney.format(value)} width={68} />
+              <Tooltip formatter={value => [money(value), receiptMetrics[metric]]} />
+              <Bar dataKey={metric} fill="#2563eb" maxBarSize={72} radius={[4, 4, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+        <p className="mb-2 text-xs text-slate-600">Typical payment is the middle amount when payments are sorted from smallest to largest.</p>
+        <div className="max-h-56 overflow-auto">
+          <table aria-label="Payment amounts by period" className="w-full text-sm tabular-nums">
+            <thead className="sticky top-0 bg-slate-50 text-slate-600">
+              <tr>
+                <th scope="col" className="p-2 text-left">{period === 'month' ? 'Month' : period === 'day' ? 'Date' : 'Day of month'}</th>
+                <th scope="col" className="p-2 text-right">Total received</th>
+                <th scope="col" className="p-2 text-right">Payments</th>
+                <th scope="col" className="p-2 text-right">Typical payment</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {series.map(row => <tr key={row.key}>
+                <th scope="row" className="p-2 text-left">{row.label}</th>
+                <td className="p-2 text-right">{money(row.totalReceived)}</td>
+                <td className="p-2 text-right">{number(row.paymentCount)}</td>
+                <td className="p-2 text-right">{row.typicalPayment == null ? '—' : money(row.typicalPayment)}</td>
+              </tr>)}
+            </tbody>
+          </table>
+        </div>
+      </> : <p className="mt-3 text-sm text-slate-600">No payments received in the selected dates.</p>}
+    </section>
   )
 }
 
@@ -134,6 +216,7 @@ export default function SalesAnalytics({ data, isLoading, error, company = false
           </div>
         </> : null}
       </div>
+      {data.paymentReceipts && <PaymentReceipts receipts={data.paymentReceipts} />}
       <div className="grid gap-4 lg:grid-cols-2">
         <div className={card}>
           <h2 className={heading}>Principal Buyer Age at Reservation</h2>

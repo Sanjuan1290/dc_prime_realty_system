@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { applyStructuredBuyerAddresses, buyerAgeOn, getBuyerAddressOptions, presentLocationSnapshot } from '../services/buyerAddress.service.js';
-import { aggregateSalesAnalytics } from '../controllers/Lot_Projects/Dashboard/salesAnalytics.service.js';
+import { aggregatePaymentReceipts, aggregateSalesAnalytics } from '../controllers/Lot_Projects/Dashboard/salesAnalytics.service.js';
 import { reviewComparisonSnapshots } from '../../../CLIENT/SYSTEM/src/utils/reviewSnapshotFormat.js';
 
 test('PSGC address hierarchy supports Cavite, province-free NCR and Manila districts', () => {
@@ -70,6 +70,23 @@ test('analytics count each account once, group ages at reservation, and reconcil
   assert.equal(report.sellers.find(row => row.id === 40).team.transactions, 1);
   assert.equal(report.sellers.find(row => row.id === 30).team.transactions, 0);
   assert.equal(report.projects.reduce((sum, row) => sum + row.net, 0), report.total.net);
+});
+
+test('payment receipt trends use individual amounts for typical payments and group by receipt dates', () => {
+  const receipts = aggregatePaymentReceipts([
+    { payment_date: '2026-11-16', amount: '4000.01' },
+    { payment_date: '2026-11-16', amount: '50000' },
+    { payment_date: '2026-11-30', amount: '2000.02' },
+    { payment_date: '2026-12-16', amount: '6000.02' },
+  ], ['2026-10', '2026-11', '2026-12']);
+
+  assert.deepEqual(receipts.month, [
+    { key: '2026-10', paymentCount: 0, totalReceived: 0, typicalPayment: null },
+    { key: '2026-11', paymentCount: 3, totalReceived: 56000.03, typicalPayment: 4000.01 },
+    { key: '2026-12', paymentCount: 1, totalReceived: 6000.02, typicalPayment: 6000.02 },
+  ]);
+  assert.deepEqual(receipts.day[0], { key: '2026-11-16', paymentCount: 2, totalReceived: 54000.01, typicalPayment: 27000.01 });
+  assert.deepEqual(receipts.dayOfMonth[0], { key: '16', paymentCount: 3, totalReceived: 60000.03, typicalPayment: 6000.02 });
 });
 
 test('sales mode counts combined lots and separates final cancellations from sales transactions', () => {

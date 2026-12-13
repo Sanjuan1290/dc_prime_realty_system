@@ -1081,10 +1081,9 @@ const getPaymentCombination = async (connection, project, listing) => {
 
 const getPaymentCashReference = async (connection, project, listing, paymentId) => {
   const combination = await getPaymentCombination(connection, project, listing);
-  return getNextCashReference(connection, listing.lot_project_listing_unit_id, paymentId, combination ? {
-    packageUnitLabel: formatCombinationUnitLabel(combination, project.lot_project_location_code),
-    packageReference: combination.reference,
-  } : undefined);
+  return getNextCashReference(connection, listing.lot_project_listing_unit_id, paymentId, {
+    packageReference: combination?.reference,
+  });
 };
 
 export const getLotProjectListingPaymentPreflight = async (req, res) => {

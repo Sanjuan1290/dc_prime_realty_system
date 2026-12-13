@@ -62,7 +62,7 @@ export const financeActivitySqlFor = (source) => {
   if (!['legacy','external'].includes(source)) throw new Error('Invalid salary source mode.');
   return FINANCE_ACTIVITY_SQL_TEMPLATE.replace('__SALARY_QUERY__', source === 'external' ? SALARY_SQL_EXTERNAL : SALARY_SQL_LEGACY);
 };
-const PROPERTY_COLLECTION = `p.lot_project_payment_status='Verified' AND p.lot_project_payment_method <> 'Check'`;
+export const PROPERTY_COLLECTION = `p.lot_project_payment_status='Verified' AND p.lot_project_payment_method <> 'Check'`;
 const RELEASED_COMMISSION = `r.release_status='Released' AND r.actual_release_date IS NOT NULL`;
 const ARCHIVED_COMMISSION = `NOT EXISTS (SELECT 1 FROM lot_project_commission_releases live
       WHERE live.lot_project_commission_release_id=a.source_commission_release_id AND live.release_status='Released')`;

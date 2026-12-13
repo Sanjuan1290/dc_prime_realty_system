@@ -287,13 +287,37 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   assert.equal(schedule.reduce((total, row) => total + Math.round(Number(row.due_amount) * 100), 0), 136500000);
   const feeRow = schedule.find(row => row.description.includes('Reservation'));
   assert.equal(Number(feeRow.due_amount), 50000);
-  const payment = await call(createLotProjectListingPayment, { params: { listingId: ids[0] }, body: {
+  const paymentRequest = { params: { listingId: ids[0] }, body: {
     amount: 50000, paymentType: 'reservation', method: 'Cash', soaRowId: feeRow.lot_project_payment_schedule_id,
     requestKey: 'combined-listings-qa-one-fee',
-  } });
+  } };
+  const payment = await call(createLotProjectListingPayment, paymentRequest);
   ok(payment, 201);
   const dateKey = todayDateOnly().replaceAll('-', '');
-  assert.equal(payment.reference_id, `CASH-${dateKey}-QA1-2-3-P${String(payment.payment_id).padStart(4, '0')}`);
+  const paymentSequence = String(payment.payment_id).padStart(4, '0');
+  assert.equal(payment.reference_id, `CASH-${dateKey}-${combination.reference}-P${paymentSequence}`);
+  const setPaymentReference = async reference => {
+    await admin.query('UPDATE lot_project_payments SET lot_project_payment_reference_id = ? WHERE lot_project_payment_id = ?',
+      [reference, payment.payment_id]);
+    await admin.query('UPDATE lot_project_payment_schedules SET reference_id = ? WHERE lot_project_payment_schedule_id = ?',
+      [reference, feeRow.lot_project_payment_schedule_id]);
+  };
+  const assertSavedReference = async reference => {
+    const replay = await call(createLotProjectListingPayment, paymentRequest);
+    ok(replay);
+    assert.equal(replay.idempotent_replay, true);
+    assert.equal(replay.payment_id, payment.payment_id);
+    assert.equal(replay.reference_id, reference);
+    const profile = ok(await call(profileHandlers.getLotProjectListingProfile, { params: paymentRequest.params }));
+    assert.deepEqual(profile.combination.members.map(member => member.unitId), ['QA-1', 'QA-2', 'QA-3']);
+    assert.equal(profile.payments[0].referenceId, reference);
+    assert.equal(profile.soaRows.find(row => row.description === feeRow.description).referenceId, reference);
+  };
+  await assertSavedReference(payment.reference_id);
+  const legacyReference = `CASH-${dateKey}-QA1-P${paymentSequence}`;
+  await setPaymentReference(legacyReference);
+  await assertSavedReference(legacyReference);
+  await setPaymentReference(payment.reference_id);
   const preflight = ok(await call(getLotProjectListingPaymentPreflight, { params: { listingId: ids[0] } }));
   assert.equal(preflight.accountId, reserve.account_id);
   assert.equal(preflight.unitLabel, 'QA-1/2/3');
@@ -306,8 +330,8 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   }
   assert.equal(await getNextCashReference(admin, 'QA-1', 1), `CASH-${dateKey}-QA1-P0001`);
   assert.equal(await getNextCashReference(admin, 'QA-1', 1, {
-    packageUnitLabel: `QA-1/${'100000/'.repeat(30)}2`, packageReference: 'COMB-000002',
-  }), `CASH-${dateKey}-COMB000002-P0001`);
+    packageReference: 'COMB-030001',
+  }), `CASH-${dateKey}-COMB-030001-P0001`);
   const member = ok(await call(profileHandlers.getLotProjectListingProfile, { params: { listingId: ids[1] } }));
   assert.equal(member.account.id, reserve.account_id);
   assert.equal(member.listing.balanceAmount, 1315000);
@@ -319,6 +343,27 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   const report = await loadSalesAnalytics(admin, { projectIds: [project.insertId], from: reportDate, to: reportDate });
   assert.equal(report.modes.installment.net, 1365000);
   assert.equal(report.modes.installment.collected, 50000);
+  const receipt = { key: reportDate, paymentCount: 1, totalReceived: 50000, typicalPayment: 50000 };
+  assert.deepEqual(report.paymentReceipts.day, [receipt]);
+  const nextDay = new Date(`${reportDate}T00:00:00Z`);
+  nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+  const receiptDate = nextDay.toISOString().slice(0, 10);
+  const changeReceipt = (date, method, status) => admin.query(
+    `UPDATE lot_project_payments
+        SET lot_project_payment_date = ?, lot_project_payment_method = ?, lot_project_payment_status = ?
+      WHERE lot_project_payment_id = ?`, [date, method, status, payment.payment_id]
+  );
+  const laterReport = (projectIds = [project.insertId]) => loadSalesAnalytics(admin, { projectIds, from: receiptDate, to: receiptDate });
+  await changeReceipt(receiptDate, 'Cash', 'Verified');
+  const receiptsOnly = await laterReport();
+  assert.equal(receiptsOnly.total.transactions, 0);
+  assert.deepEqual(receiptsOnly.paymentReceipts.day, [{ ...receipt, key: receiptDate }]);
+  assert.deepEqual((await laterReport([])).paymentReceipts.day, []);
+  await changeReceipt(receiptDate, 'Check', 'Verified');
+  assert.deepEqual((await laterReport()).paymentReceipts.day, []);
+  await changeReceipt(receiptDate, 'Cash', 'Cancelled');
+  assert.deepEqual((await laterReport()).paymentReceipts.day, []);
+  await changeReceipt(reportDate, 'Cash', 'Verified');
   assert.equal(report.modes.installment.transactions, 1);
   assert.equal(report.modes.installment.activeUnits, 3);
   assert.equal(report.modes.cash.net, 0);
@@ -377,6 +422,8 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   const company = await loadSalesAnalytics(admin, { projectIds: null, from: reportDate, to: reportDate });
   const cashOnly = await loadSalesAnalytics(admin, { projectIds: [anotherProject.insertId], from: reportDate, to: reportDate });
   assert.equal(company.total.transactions, 2);
+  assert.deepEqual(company.paymentReceipts.day, [receipt]);
+  assert.deepEqual(cashOnly.paymentReceipts.day, []);
   assert.equal(company.total.net, historicalReport.total.net + cashOnly.total.net);
   assert.equal(company.modes.cash.net, 370500);
   assert.equal(company.modes.cash.fullyPaidUnits, 1);
@@ -444,6 +491,7 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   assert.equal(afterCancellation.modes.installment.cancelledUnits, 3);
   assert.equal(afterCancellation.total.net, 0);
   assert.equal(afterCancellation.total.collected, 0);
+  assert.deepEqual(afterCancellation.paymentReceipts.day, [receipt]);
   assert.equal(afterCancellation.demographicsCount, 1);
   assert.deepEqual(afterCancellation.locations, report.locations);
   const activityAfterCancellation = afterCancellation.sellers.find(row => row.id === seller.insertId).direct;

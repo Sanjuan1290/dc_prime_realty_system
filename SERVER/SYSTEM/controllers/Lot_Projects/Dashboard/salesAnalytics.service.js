@@ -1,4 +1,5 @@
 import { columnExists, tableExists } from '../_shared/lotProject.shared.js';
+import { PROPERTY_COLLECTION } from '../../../services/companyFinances.service.js';
 
 const ageLabels = ['Under 18', '18–24', '25–34', '35–44', '45–54', '55–64', '65+', 'Unknown'];
 const ageLimits = [18, 25, 35, 45, 55, 65, Infinity];
@@ -167,8 +168,37 @@ export function aggregateSalesAnalytics(rows, attribution = [], { from, to } = {
   };
 }
 
+export function aggregatePaymentReceipts(rows, months) {
+  const periods = { month: new Map(months.map(key => [key, []])), day: new Map(), dayOfMonth: new Map() };
+  for (const { payment_date: date, amount } of rows) {
+    const keys = { month: date.slice(0, 7), day: date, dayOfMonth: date.slice(8, 10) };
+    const cents = toCents(amount);
+    for (const [grain, buckets] of Object.entries(periods)) {
+      const key = keys[grain];
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(cents);
+    }
+  }
+  return Object.fromEntries(Object.entries(periods).map(([grain, buckets]) => [grain, [...buckets.entries()]
+    .sort(([left], [right]) => left.localeCompare(right)).map(([key, amounts]) => {
+      amounts.sort((left, right) => left - right);
+      const paymentCount = amounts.length;
+      const lowerMiddle = amounts[Math.floor((paymentCount - 1) / 2)];
+      const upperMiddle = amounts[Math.floor(paymentCount / 2)];
+      return {
+        key, paymentCount,
+        totalReceived: money(amounts.reduce((sum, amount) => sum + amount, 0)),
+        typicalPayment: paymentCount ? money(Math.round((lowerMiddle + upperMiddle) / 2)) : null,
+      };
+    })]));
+}
+
 export async function loadSalesAnalytics(connection, { projectIds, from, to }) {
-  if (projectIds?.length === 0) return aggregateSalesAnalytics([], [], { from, to });
+  if (projectIds?.length === 0) {
+    const report = aggregateSalesAnalytics([], [], { from, to });
+    report.paymentReceipts = aggregatePaymentReceipts([], report.periods.month.map(row => row.key));
+    return report;
+  }
   const historySnapshots = await tableExists(connection, 'lot_project_reservation_demographics');
   const sellerSnapshots = historySnapshots && await columnExists(connection, 'lot_project_reservation_demographics', 'seller_attribution');
   const packages = await tableExists(connection, 'lot_project_combination_accounts');
@@ -241,6 +271,15 @@ export async function loadSalesAnalytics(connection, { projectIds, from, to }) {
   for (const reservation of unlinkedHistory) rows.push(reservation);
   const attribution = await loadSellerAttribution(connection, rows);
   const report = aggregateSalesAnalytics(rows, attribution, { from, to });
+  const [receipts] = await connection.query(
+    `SELECT DATE_FORMAT(p.lot_project_payment_date, '%Y-%m-%d') AS payment_date, p.lot_project_payment_amount AS amount
+       FROM lot_project_payments p
+      WHERE ${PROPERTY_COLLECTION} AND p.lot_project_payment_amount > 0
+        AND p.lot_project_payment_date BETWEEN ? AND ?
+        ${projectIds ? 'AND p.lot_project_id IN (?)' : ''}`,
+    [from, to, ...(projectIds ? [projectIds] : [])]
+  );
+  report.paymentReceipts = aggregatePaymentReceipts(receipts, report.periods.month.map(row => row.key));
   if (!report.sellers.length) return report;
   const [identities] = await connection.query(
     `SELECT s.accredited_seller_id AS id, TRIM(CONCAT_WS(' ', u.first_name, u.middle_name, u.last_name)) AS seller,
