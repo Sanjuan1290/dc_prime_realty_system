@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
+import BuyerAddressFields from './BuyerAddressFields'
+import { getStructuredAddressError } from '../../../../utils/buyerProfileValidation'
 import { FiAlertCircle, FiArrowRight, FiX } from 'react-icons/fi'
 import StatusAlert from '../../../Shared/StatusAlert'
 import {
@@ -574,33 +576,7 @@ const PersonForm = ({ title, form, setForm, second = false }) => {
           }
         />
 
-        <Input
-          label="Present Address"
-          value={getValue('presentAddress')}
-          onChange={(value) => updateValue('presentAddress', value)}
-          required
-        />
-
-        <Input
-          label="Present ZIP Code"
-          value={getValue('presentZipCode')}
-          onChange={(value) => updateValue('presentZipCode', value)}
-          required
-        />
-
-        <Input
-          label="Permanent Address"
-          value={getValue('permanentAddress')}
-          onChange={(value) => updateValue('permanentAddress', value)}
-          placeholder="Optional if same as present address"
-        />
-
-        <Input
-          label="Permanent ZIP Code"
-          value={getValue('permanentZipCode')}
-          onChange={(value) => updateValue('permanentZipCode', value)}
-          placeholder="Optional"
-        />
+        <BuyerAddressFields form={form} setForm={setForm} second={second} />
       </div>
     </Section>
   )
@@ -746,6 +722,11 @@ const EditClientProfileModal = ({ client, onClose, onSave, isParentSaving = fals
   }
 
   const handleSave = async () => {
+    const addressError = getStructuredAddressError(form)
+    if (addressError) {
+      setAlert({ type: 'error', message: addressError.message })
+      return
+    }
     const missingPrincipalField = findMissingRequiredField(form, principalRequiredFields)
     if (missingPrincipalField) {
       setAlert({ type: 'error', message: `${missingPrincipalField[1]} is required.` })

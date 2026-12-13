@@ -244,6 +244,9 @@ const BuyerForm = () => {
                   <p className="mt-1 text-xs font-semibold leading-5 text-[#716b5f]">
                     Your information will be used to review this property purchase and prepare the Offer to Buy and Buyer Profile records. It will not complete payment terms or the final reservation by itself.
                   </p>
+                  <p className="mt-1 text-xs font-semibold leading-5 text-[#716b5f]">
+                    Sales reports use age at reservation and general residential location in grouped totals.
+                  </p>
                 </div>
               </div>
 

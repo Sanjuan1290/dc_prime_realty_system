@@ -59,6 +59,9 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   await admin.query(await readFile(new URL('../migrations/20261209_review_center_priorities.sql', import.meta.url), 'utf8'));
   await admin.query(migration);
   await admin.query(migration);
+  const demographicMigration = await readFile(new URL('../migrations/20261213_buyer_demographics.sql', import.meta.url), 'utf8');
+  await admin.query(demographicMigration);
+  await admin.query(demographicMigration);
   await admin.query("CREATE USER 'qa_combined_listings'@'127.0.0.1' IDENTIFIED BY ?", [password]);
   userCreated = true;
   await admin.query("GRANT ALL ON dc_prime_combined_listings_qa.* TO 'qa_combined_listings'@'127.0.0.1'");
@@ -93,6 +96,9 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   const { getLotProjectListings, updateLotProjectListing } = await import('../controllers/Lot_Projects/Listings/Listings.controller.js');
   const { getLotProjectListingAccountHistory } = await import('../controllers/Lot_Projects/Accounts/Accounts.controller.js');
   const { createLotProjectListingPayment } = await import('../controllers/Lot_Projects/ListingProfile/PaymentsSOA.controller.js');
+  const { loadSalesAnalytics } = await import('../controllers/Lot_Projects/Dashboard/salesAnalytics.service.js');
+  const { updateLotProjectClientProfile } = await import('../controllers/Lot_Projects/ListingProfile/ClientProfile.controller.js');
+  const { todayDateOnly } = await import('../controllers/Lot_Projects/_shared/lotProject.shared.js');
   const call = async (handler, { body = {}, params = {}, query = {}, role = 'super_admin' } = {}) => {
     let status = 200;
     let result;
@@ -144,7 +150,9 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   assert.equal(original.hasLotType, 0);
   assert.equal((await call(profileHandlers.holdLotProjectListing, { body: { clientName: 'QA Buyer' }, params: { listingId: ids[1] } })).status, 409);
   ok(await call(profileHandlers.holdLotProjectListing, { body: { clientName: 'QA Buyer', combinationId: combination.id }, params: { listingId: ids[0] } }));
-  const getStatuses = async () => (await admin.query('SELECT lot_project_listing_status AS status FROM lot_project_listings ORDER BY lot_project_listing_id'))[0].map(row => row.status);
+  const getStatuses = async () => (await admin.query(
+    'SELECT lot_project_listing_status AS status FROM lot_project_listings WHERE lot_project_id = ? ORDER BY lot_project_listing_id', [project.insertId]
+  ))[0].map(row => row.status);
   assert.deepEqual(await getStatuses(), ['hold', 'hold', 'hold']);
   ok(await call(listingHandlers.uncombineListings, { params: { combinationId: combination.id } }));
   assert.deepEqual(await getStatuses(), ['available', 'available', 'available']);
@@ -170,7 +178,11 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
     combinationId: combination.id,
     combinationMemberVersion: edited.combination.memberVersion,
     clientProfile: { buyerFirstName: 'Fixture', buyerLastName: 'Buyer', birthDate: '1985-01-02', placeOfBirth: 'Test', citizenship: 'Filipino',
-      gender: 'Male', civilStatus: 'Single', contactNo: '09000000000', presentAddress: 'Test Address', presentZipCode: '4100', employmentStatus: 'Employed', monthlyIncome: '50000' },
+      gender: 'Male', civilStatus: 'Single', contactNo: '09000000000', employmentStatus: 'Employed', monthlyIncome: '50000',
+      structuredAddresses: {
+        present: { countryCode: 'PH', regionCode: '0400000000', provinceCode: '0402100000', cityCode: '0402103000', street: 'Original Street', postalCode: '4102' },
+        permanentSameAsPresent: true,
+      } },
     reservation: { paymentTerms: { sellerId: seller.insertId, reservationFee: 50000, downpaymentPercentage: 20,
       reservationFeeTreatment: 'apply_to_downpayment', monthlyTerms: 12, downpaymentTerms: 1, interestRate: 0 } },
   };
@@ -202,6 +214,51 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   assert.equal(member.account.id, reserve.account_id);
   assert.equal(member.listing.balanceAmount, 1315000);
   assert.equal(member.combination.canEditMembers, false);
+  assert.match(member.client.presentAddress, /Original Street/);
+  assert.equal(member.client.structuredAddresses.present.cityCode, '0402103000');
+  assert.equal(member.client.permanentAddress, member.client.presentAddress);
+  const reportDate = todayDateOnly();
+  const report = await loadSalesAnalytics(admin, { projectIds: [project.insertId], from: reportDate, to: reportDate });
+  assert.equal(report.modes.installment.net, 1365000);
+  assert.equal(report.modes.installment.collected, 50000);
+  assert.equal(report.modes.cash.net, 0);
+  assert.equal(report.total.transactions, 1);
+  assert.equal(report.total.units, 3);
+  assert.match(report.locations.city[0].label, /Bacoor/);
+  assert.equal(report.ages.reduce((sum, row) => sum + row.count, 0), 1);
+  assert.equal(JSON.stringify(report).includes('Original Street'), false);
+  const moved = {
+    ...body.clientProfile,
+    structuredAddresses: {
+      present: { countryCode: 'PH', regionCode: '1300000000', cityCode: '1381300000', street: 'New Street', postalCode: '1100' },
+      permanent: { countryCode: 'US', regionName: 'California', cityName: 'San Francisco', street: 'Market Street', postalCode: '94103' },
+    },
+  };
+  ok(await call(updateLotProjectClientProfile, { params: { listingId: ids[0] }, body: moved }));
+  const updatedBuyer = ok(await call(profileHandlers.getLotProjectListingProfile, { params: { listingId: ids[0] } }));
+  assert.match(updatedBuyer.client.presentAddress, /New Street/);
+  assert.match(updatedBuyer.client.permanentAddress, /Market Street/);
+  const historicalReport = await loadSalesAnalytics(admin, { projectIds: [project.insertId], from: reportDate, to: reportDate });
+  assert.deepEqual(historicalReport.locations, report.locations);
+  const [anotherProject] = await admin.query("INSERT INTO lot_projects(lot_project_name,lot_project_slug,lot_project_location,lot_project_location_code) VALUES ('QA Cash','qa-cash','Test','QB')");
+  await admin.query("INSERT INTO seller_group_lot_project_rates(seller_group_id,lot_project_id,commission_structure_type,seller_group_pool_rate) VALUES (?,?,'external',8)", [group.insertId, anotherProject.insertId]);
+  const [cashUnit] = await admin.query(
+    `INSERT INTO lot_project_listings(lot_project_id,lot_project_listing_unit_id,lot_project_listing_unit_type,
+      lot_project_listing_area_sqm,lot_project_listing_price_per_sqm,lot_project_listing_installment_price_per_sqm,
+      lot_project_listing_cash_price_per_sqm,lot_project_listing_reservation_fee)
+     VALUES (?,'QB-1','Inner',100,4000,4000,3900,50000)`, [anotherProject.insertId]
+  );
+  ok(await call(reserveLotProjectListing, { params: { projectSlug: 'qa-cash', listingId: cashUnit.insertId }, body: {
+    clientProfile: { ...body.clientProfile, structuredAddresses: undefined, presentAddress: 'Saved Legacy Address', presentZipCode: '4100' },
+    reservation: { paymentTerms: { sellerId: seller.insertId, modeOfPayment: 'cash', reservationFee: 50000, saleDiscountPercentage: 5 } },
+  } }), 201);
+  const company = await loadSalesAnalytics(admin, { projectIds: null, from: reportDate, to: reportDate });
+  const cashOnly = await loadSalesAnalytics(admin, { projectIds: [anotherProject.insertId], from: reportDate, to: reportDate });
+  assert.equal(company.total.transactions, 2);
+  assert.equal(company.total.net, historicalReport.total.net + cashOnly.total.net);
+  assert.equal(company.modes.cash.net, 370500);
+  assert.equal(company.modes.cash.discount, 19500);
+  assert.equal(cashOnly.locations.city[0].label, 'Unclassified');
   assert.equal(member.combination.members.length, 3);
   assert.equal(member.payments.length, 1);
   assert.equal(member.documents.length, 2);
@@ -239,6 +296,8 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
     cancellationAccountHistoryTreatment: 'keep', cancellationRefundType: 'no_refund', cancellationReason: 'Synthetic QA cancellation',
   });
   assert.deepEqual(await getStatuses(), ['cancelled', 'cancelled', 'cancelled']);
+  const afterCancellation = await loadSalesAnalytics(admin, { projectIds: [project.insertId], from: reportDate, to: reportDate });
+  assert.equal(afterCancellation.total.transactions, 0);
   await transition('available', 'reset_to_available', { confirmSaleDataDeletion: true });
   assert.deepEqual(await getStatuses(), ['available', 'available', 'available']);
   assert.equal((await editMember({ ...packageEdit, combinationMemberEdit: { id: combination.id, version: edited.combination.memberVersion } })).status, 409);

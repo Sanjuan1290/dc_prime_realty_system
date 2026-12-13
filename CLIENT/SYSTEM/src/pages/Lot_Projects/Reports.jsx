@@ -1,4 +1,5 @@
 import PerformanceLeaderboard from '../../components/Reports/PerformanceLeaderboard'
+import SalesAnalytics from '../../components/Reports/SalesAnalytics'
 import { useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
@@ -383,6 +384,11 @@ const Reports = () => {
   })
 
   const project = data?.data?.project || {}
+  const analytics = useQuery({
+    queryKey: ['lot-sales-analytics', projectSlug, dashboardQuery],
+    queryFn: () => useFetch(`/projects/lot-projects/${projectSlug}/sales-analytics?${dashboardQuery}`),
+    enabled: Boolean(projectSlug) && canLoadDateRange,
+  })
   const recentUnits = data?.data?.recentUnits || []
   const groupPerformance = data?.data?.groupPerformance || []
   const salesTrend = data?.data?.salesTrend || []
@@ -463,10 +469,13 @@ const Reports = () => {
         </div>
       </section>
 
+      {canLoadDateRange ? <SalesAnalytics data={analytics.data?.data} isLoading={analytics.isLoading} error={analytics.error} /> : null}
+
       <section className="grid gap-6 grid-cols-1">
         <PerformanceLeaderboard
           sellers={data?.data?.performanceRankings?.sellerPerformance || []}
           networks={data?.data?.performanceRankings?.groupPerformance || []}
+          salesAnalytics={analytics.data?.data}
           scope="project"
         />
 

@@ -1,4 +1,5 @@
 import PerformanceLeaderboard from '../../components/Reports/PerformanceLeaderboard'
+import SalesAnalytics from '../../components/Reports/SalesAnalytics'
 import { includeUnrankedSellers, mergePerformance } from '../../utils/reportPerformance'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -401,6 +402,11 @@ const Reports = () => {
 
   const shouldLoadLotProjects = projectScope !== 'house_lot'
   const shouldLoadHouseLotProjects = projectScope !== 'lot' && houseLotEnabled
+  const analytics = useQuery({
+    queryKey: ['system-sales-analytics', dashboardQuery],
+    queryFn: () => useFetch(`/projects/reports/sales-analytics?${dashboardQuery}`),
+    enabled: shouldLoadLotProjects && canLoadRange,
+  })
 
   const lotProjectsQuery = useQuery({
     queryKey: ['system-dashboard-lot-projects'],
@@ -718,7 +724,8 @@ const Reports = () => {
         <MetricCard label="Discontinued Amount" value={isLoading ? '...' : money(summary.totalDiscontinuedAmount)} formula="Cancellation cash collected − refunded amount" helper="Cancelled-buyer cash retained by the company across the included projects in the selected range." icon={FiActivity} tone="amber" />
       </section>
 
-      <PerformanceLeaderboard sellers={crossProjectSellers} networks={crossProjectNetworks} scope="system" rosterLoading={shouldLoadLotProjects && sellerRosterQuery.isLoading} rosterError={shouldLoadLotProjects && sellerRosterQuery.isError} />
+      {shouldLoadLotProjects && canLoadRange ? <SalesAnalytics company data={analytics.data?.data} isLoading={analytics.isLoading} error={analytics.error} /> : null}
+      <PerformanceLeaderboard sellers={crossProjectSellers} networks={crossProjectNetworks} salesAnalytics={shouldLoadLotProjects ? analytics.data?.data : null} scope="system" rosterLoading={shouldLoadLotProjects && sellerRosterQuery.isLoading} rosterError={shouldLoadLotProjects && sellerRosterQuery.isError} />
 
       <section className="grid gap-4 lg:grid-cols-2">
         <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">

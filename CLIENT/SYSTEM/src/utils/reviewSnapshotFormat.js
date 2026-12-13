@@ -14,6 +14,10 @@ const VALUE_LABELS = Object.freeze({
 })
 
 const FIELD_DEFINITIONS = Object.freeze({
+  presentaddress: { label: 'Principal Buyer Present Address', type: 'text' },
+  permanentaddress: { label: 'Principal Buyer Permanent Address', type: 'text' },
+  secondbuyerpresentaddress: { label: 'Second Buyer Present Address', type: 'text' },
+  secondbuyerpermanentaddress: { label: 'Second Buyer Permanent Address', type: 'text' },
   commissionid: { label: 'Commission Record ID', type: 'id' },
   lotprojectcommissionid: { label: 'Commission Record ID', type: 'id' },
   releaseid: { label: 'Release Record ID', type: 'id' },
@@ -155,6 +159,28 @@ export const parseSnapshotValue = (value) => {
 
 export const reviewComparisonSnapshots = (before, after) => {
   const snapshots = [before, after].map(snapshot => ({ ...snapshot }))
+  const includesStructuredAddress = snapshots.some(snapshot => snapshot.profile?.structuredAddresses)
+  if (includesStructuredAddress) {
+    const parties = {
+      present: 'Principal Buyer Present Address', permanent: 'Principal Buyer Permanent Address',
+      secondPresent: 'Second Buyer Present Address', secondPermanent: 'Second Buyer Permanent Address',
+    }
+    const components = {
+      countryName: 'Country', regionName: 'Region / State', provinceName: 'Province',
+      cityName: 'City / Municipality', barangayName: 'Barangay', postalCode: 'Postal Code',
+    }
+    for (const snapshot of snapshots) {
+      if (!isPlainObject(snapshot.profile)) continue
+      const { structuredAddresses, ...profile } = snapshot.profile
+      snapshot.profile = profile
+      for (const [slot, label] of Object.entries(parties)) {
+        if (![before, after].some(item => item?.profile?.structuredAddresses?.[slot])) continue
+        for (const [field, name] of Object.entries(components)) {
+          profile[`${label} ${name}`] = structuredAddresses?.[slot]?.[field] || null
+        }
+      }
+    }
+  }
   const populated = snapshots.filter(snapshot => Object.keys(snapshot).length)
   const hasDuplicateUnits = populated.length > 0 && populated.every(snapshot =>
     !isEmptyValue(snapshot.unitCode) && sameValue(snapshot.unitCode, snapshot.unitId))

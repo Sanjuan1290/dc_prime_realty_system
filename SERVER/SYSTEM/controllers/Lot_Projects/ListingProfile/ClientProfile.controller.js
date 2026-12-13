@@ -1,4 +1,5 @@
 import { beginHeadReviewTransaction, commitHeadReviewTransaction } from '../../../services/headReviewEdit.service.js';
+import { applyStructuredBuyerAddresses } from '../../../services/buyerAddress.service.js';
 import { isOwnerAdministrator } from '../../../config/permissions.js';
 import {
   db,
@@ -132,6 +133,7 @@ export const updateLotProjectClientProfile = async (req, res) => {
 
     const buyerType = cleanBuyerType(req.body.buyerType || req.body.buyer_type);
     const hasSecondBuyer = buyerType === 'spouses' || buyerType === 'and_account';
+    req.body = applyStructuredBuyerAddresses(req.body, hasSecondBuyer);
     const buyerFirstName = cleanNamePart(req.body.buyerFirstName || req.body.buyer_first_name);
     const buyerMiddleName = cleanNamePart(req.body.buyerMiddleName || req.body.buyer_middle_name);
     const buyerLastName = cleanNamePart(req.body.buyerLastName || req.body.buyer_last_name);
@@ -300,9 +302,6 @@ export const updateLotProjectClientProfile = async (req, res) => {
     await addIfColumnExists(connection, tableName, columns, values, 'second_buyer_present_zip_code', hasSecondBuyer ? toNullable(req.body.secondBuyerPresentZipCode) : null);
     await addIfColumnExists(connection, tableName, columns, values, 'second_buyer_permanent_zip_code', hasSecondBuyer ? toNullable(req.body.secondBuyerPermanentZipCode) : null);
     await addIfColumnExists(connection, tableName, columns, values, 'second_buyer_employer_zip_code', hasSecondBuyer ? toNullable(req.body.secondBuyerEmployerZipCode) : null);
-
-    const updateAssignments = columns.map((column) => `${column} = ?`);
-
     if (!(await beginHeadReviewTransaction(connection, req, res))) return;
 
     // Lock the listing first, then follow current_account_id to the one buyer
@@ -391,6 +390,38 @@ export const updateLotProjectClientProfile = async (req, res) => {
         message: 'The buyer profile linked to the current account could not be found.',
       });
     }
+    const structuredAddresses = req.body.structuredAddresses;
+    if (structuredAddresses || currentProfile.structured_addresses) {
+      if (!Object.hasOwn(currentProfile, 'structured_addresses')) {
+        throw Object.assign(new Error('The structured buyer address migration is required.'), { statusCode: 503 });
+      }
+      const saved = mapClientProfile(currentProfile).structuredAddresses;
+      const merged = { ...saved, ...structuredAddresses };
+      for (const [slot, column, sameKey] of [
+        ['present', 'buyer_present', 'permanentSameAsPresent'],
+        ['permanent', 'buyer_permanent', 'permanentSameAsPresent'],
+        ['secondPresent', 'second_buyer_present', 'secondPermanentSameAsPresent'],
+        ['secondPermanent', 'second_buyer_permanent', 'secondPermanentSameAsPresent'],
+      ]) {
+        if (slot.startsWith('second') && !hasSecondBuyer) {
+          delete merged[slot];
+          delete merged[sameKey];
+        } else if (!Object.hasOwn(structuredAddresses || {}, slot)) {
+          const changedLegacy = ['address', 'zip_code'].some(field => {
+            const name = `${column}_${field}`;
+            const index = columns.indexOf(name);
+            return index >= 0 && String(values[index] ?? '') !== String(currentProfile[name] ?? '');
+          });
+          if (changedLegacy) {
+            delete merged[slot];
+            delete merged[sameKey];
+          }
+        }
+      }
+      columns.push('structured_addresses');
+      values.push(JSON.stringify(merged));
+    }
+    const updateAssignments = columns.map((column) => `${column} = ?`);
 
     const requestedReviewId = Number(req.body.reviewId || req.body.review_id || 0) || null;
     let returnedReview = null;

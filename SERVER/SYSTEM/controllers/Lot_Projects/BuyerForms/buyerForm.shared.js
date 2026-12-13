@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { applyStructuredBuyerAddresses } from '../../../services/buyerAddress.service.js';
 import { columnExists, tableExists } from '../_shared/lotProject.shared.js';
 import {
   cleanBuyerProfileText,
@@ -187,7 +188,9 @@ export const sanitizeBuyerProfilePayload = (input = {}) => {
     profile.secondBuyerRole = 'spouse';
   }
 
-  return profile;
+  return input.structuredAddresses == null ? profile : applyStructuredBuyerAddresses({
+    ...profile, structuredAddresses: input.structuredAddresses,
+  }, profile.buyerType !== 'single');
 };
 
 export const validateBuyerProfilePayload = (input = {}) => {

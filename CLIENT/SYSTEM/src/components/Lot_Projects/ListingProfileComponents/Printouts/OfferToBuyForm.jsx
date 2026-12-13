@@ -1,3 +1,4 @@
+import { appendBuyerPostalCode, formatBuyerAddress } from '../../../../utils/buyerAddress'
 import {
   getEmploymentStatusOtherText,
   isEmploymentStatusChecked,
@@ -71,8 +72,10 @@ const getBuyerValues = (client, name, second = false) => {
     : buyerField(client, key.charAt(0).toLowerCase() + key.slice(1))
 
   const birthDate = formatDate(get('BirthDate'))
-  const permanentAddress = get('PermanentAddress')
-  const permanentZip = get('PermanentZipCode')
+  const present = client.structuredAddresses?.[second ? 'secondPresent' : 'present']
+  const permanent = client.structuredAddresses?.[second ? 'secondPermanent' : 'permanent']
+  const permanentAddress = formatBuyerAddress(permanent, get('PermanentAddress'))
+  const permanentZip = permanent?.postalCode || get('PermanentZipCode')
   const employmentStatus = get('EmploymentStatus')
 
   return {
@@ -88,13 +91,11 @@ const getBuyerValues = (client, name, second = false) => {
     citizenship: get('Citizenship'),
     gender: get('Gender'),
     civil: String(second ? secondBuyerField(client, 'CivilStatus') : buyerField(client, 'civilStatus')).toLowerCase(),
-    presentAddress: get('PresentAddress'),
-    presentZip: get('PresentZipCode'),
+    presentAddress: formatBuyerAddress(present, get('PresentAddress')),
+    presentZip: present?.postalCode || get('PresentZipCode'),
     // The reference form has a single "Permanent Address" line (no zip cell),
     // so a saved permanent zip code is printed at the end of the address.
-    permanentAddress: [permanentAddress, permanentZip && !permanentAddress.includes(permanentZip) ? permanentZip : '']
-      .filter(Boolean)
-      .join(' '),
+    permanentAddress: appendBuyerPostalCode(permanentAddress, permanentZip),
     mobile: get('ContactNo'),
     residencePhone: get('ResidencePhoneNumber'),
     email: get('Email'),
@@ -612,6 +613,7 @@ const OfferToBuyForm = ({ listing = {}, client = {}, soaRows = [] }) => {
   const monthly = cleanMoney(getValue(listing, ['monthlyAmortization'], getMonthlyAmount(rows)))
 
   const buyerType = valueFrom(client, ['buyerType'], 'single')
+  const hasSecondBuyer = buyerType === 'spouses' || buyerType === 'and_account'
   const modeOfPayment = valueFrom(listing, ['soaModeOfPayment', 'modeOfPayment'], 'installment').toLowerCase()
   const isCash = modeOfPayment === 'cash'
   const isInstallment = !isCash
@@ -630,12 +632,12 @@ const OfferToBuyForm = ({ listing = {}, client = {}, soaRows = [] }) => {
   const dateReceivedValue = valueFrom(client, ['dateReceived'], valueFrom(listing, ['client_unit_created'], ''))
   const dateReceived = dateReceivedValue ? formatDate(dateReceivedValue) : ''
   const monthlyIncome = cleanMoney(getValue(client, ['monthlyIncome'], 0))
-  const secondMonthlyIncome = cleanMoney(getValue(client, ['secondBuyerMonthlyIncome'], 0))
+  const secondMonthlyIncome = hasSecondBuyer ? cleanMoney(getValue(client, ['secondBuyerMonthlyIncome'], 0)) : 0
   const totalIncome = monthlyIncome + secondMonthlyIncome
   const interestRate = valueFrom(listing, ['interestRate', 'soaAnnualInterestRate'], '')
 
 
-  const buyers = [getBuyerValues(client, buyerName), getBuyerValues(client, secondBuyerName, true)]
+  const buyers = [getBuyerValues(client, buyerName), hasSecondBuyer ? getBuyerValues(client, secondBuyerName, true) : getBuyerValues({}, '', true)]
 
   return (
     <section

@@ -183,9 +183,9 @@ export const openElementInPdfPrintWindow = async (element, options = {}) => {
 
   await wait(50)
 
-  pdfWindow.document.open()
-  pdfWindow.document.write(buildPrintableHtml(element, options))
-  pdfWindow.document.close()
+  const printDocument = new DOMParser().parseFromString(buildPrintableHtml(element, options), 'text/html')
+  const printRoot = pdfWindow.document.importNode(printDocument.documentElement, true)
+  pdfWindow.document.documentElement.replaceWith(printRoot)
 
   await waitForWindowReady(pdfWindow)
 

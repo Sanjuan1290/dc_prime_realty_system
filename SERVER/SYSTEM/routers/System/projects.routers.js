@@ -43,6 +43,7 @@ import {
   getLotProjectPriceList,
   auditLotProjectPriceListPrint,
 } from '../../controllers/Lot_Projects/Dashboard/Dashboard.controller.js';
+import { getSalesAnalytics } from '../../controllers/Lot_Projects/Dashboard/SalesAnalytics.controller.js';
 import {
   getLotProjectListings,
   createLotProjectListing,
@@ -195,12 +196,14 @@ router.param('projectSlug', requireProjectAccessBySlug);
 
 router.get('/dashboard-summary', requirePermission(PERMISSIONS.SYSTEM_DASHBOARD_VIEW), getSystemDashboardSummary);
 router.get('/reports', requirePermission(PERMISSIONS.SYSTEM_REPORTS_VIEW), getSystemReports);
+router.get('/reports/sales-analytics', requirePermission(PERMISSIONS.SYSTEM_REPORTS_VIEW), getSalesAnalytics);
 router.get('/reports/seller-roster', requirePermission(PERMISSIONS.SYSTEM_REPORTS_VIEW), getSystemPerformanceSellerRoster);
 router.post('/reports/export-audit', requirePermission(PERMISSIONS.SYSTEM_REPORTS_EXPORT), auditSystemReportExport);
 router.get('/lot-projects', requirePermission(PERMISSIONS.SYSTEM_PROJECTS_VIEW), getLotProjects);
 router.get('/lot-projects/options', requirePermission(PERMISSIONS.LOT_PROJECT_VIEW), getLotProjectOptions);
 router.get('/lot-projects/document-compliance', requirePermission(PERMISSIONS.SYSTEM_PROJECTS_VIEW), getLotProjectDocumentCompliance);
 router.get('/lot-projects/:projectSlug/dashboard', requirePermission(PERMISSIONS.LOT_DASHBOARD_VIEW), getLotProjectDashboard);
+router.get('/lot-projects/:projectSlug/sales-analytics', requirePermission(PERMISSIONS.LOT_REPORTS_VIEW), getSalesAnalytics);
 router.get('/lot-projects/:projectSlug/price-list', requirePermission(PERMISSIONS.SYSTEM_PROJECTS_PRINT_PRICE_LIST), getLotProjectPriceList);
 router.post('/lot-projects/:projectSlug/price-list/print-audit', requirePermission(PERMISSIONS.SYSTEM_PROJECTS_PRINT_PRICE_LIST), auditLotProjectPriceListPrint);
 router.get('/lot-projects/:projectSlug/listings', requirePermission(PERMISSIONS.LOT_LISTINGS_VIEW), getLotProjectListings);

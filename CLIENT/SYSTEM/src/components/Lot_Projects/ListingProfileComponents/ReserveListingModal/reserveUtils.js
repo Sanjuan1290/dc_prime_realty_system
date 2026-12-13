@@ -39,6 +39,7 @@ export const computeAge = (birthDate) => {
 
 export const getInitialClientForm = (client = {}) => ({
   buyerType: client.buyerType || 'single',
+  structuredAddresses: client.structuredAddresses,
 
   buyerFirstName: client.buyerFirstName || '',
   buyerMiddleName: client.buyerMiddleName || '',

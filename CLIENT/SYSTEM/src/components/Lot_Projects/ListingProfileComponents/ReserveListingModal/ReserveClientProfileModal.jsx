@@ -1,4 +1,5 @@
 import { SectionCard, SelectInput, TextInput } from './ReserveShared'
+import BuyerAddressFields from '../ClientProfile/BuyerAddressFields'
 import { buildDisplayName, computeAge } from './reserveUtils'
 import {
   EMPLOYMENT_STATUS_OPTIONS,
@@ -22,10 +23,6 @@ const PersonFields = ({ title, form, setForm, second = false, invalidField = '',
   const residencePhoneKey = second ? 'secondBuyerResidencePhoneNumber' : 'residencePhoneNumber'
   const emailKey = second ? 'secondBuyerEmail' : 'email'
   const tinKey = second ? 'secondBuyerTin' : 'tin'
-  const presentAddressKey = second ? 'secondBuyerPresentAddress' : 'presentAddress'
-  const presentZipKey = second ? 'secondBuyerPresentZipCode' : 'presentZipCode'
-  const permanentAddressKey = second ? 'secondBuyerPermanentAddress' : 'permanentAddress'
-  const permanentZipKey = second ? 'secondBuyerPermanentZipCode' : 'permanentZipCode'
 
   const update = (key, value) => {
     onFieldChange?.(key)
@@ -98,10 +95,7 @@ const PersonFields = ({ title, form, setForm, second = false, invalidField = '',
         <TextInput label="Residence Phone Number" value={form[residencePhoneKey]} onChange={(value) => update(residencePhoneKey, value)} placeholder="Optional phone number" />
         <TextInput label="Email" type="email" value={form[emailKey]} onChange={(value) => update(emailKey, value)} placeholder="buyer@email.com (optional)" />
         <TextInput label="TIN" value={form[tinKey]} onChange={(value) => update(tinKey, value)} placeholder="Optional TIN" />
-        <TextInput label="Present Address" value={form[presentAddressKey]} onChange={(value) => update(presentAddressKey, value)} error={invalidField === presentAddressKey} required />
-        <TextInput label="Present ZIP Code" value={form[presentZipKey]} onChange={(value) => update(presentZipKey, value)} error={invalidField === presentZipKey} required />
-        <TextInput label="Permanent Address" value={form[permanentAddressKey]} onChange={(value) => update(permanentAddressKey, value)} placeholder="Optional if same as present address" />
-        <TextInput label="Permanent ZIP Code" value={form[permanentZipKey]} onChange={(value) => update(permanentZipKey, value)} placeholder="Optional" />
+        <BuyerAddressFields form={form} setForm={setForm} second={second} onFieldChange={onFieldChange} />
       </div>
     </SectionCard>
   )

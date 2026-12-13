@@ -24,6 +24,7 @@ import { writeAuditLog } from '../../System/auditLogs.controller.js';
 import { toFormalTitleCase } from '../_shared/buyerProfileText.js';
 import { getListingPricingForMode } from '../_shared/listingPricing.js';
 import { combinationConflict, getCombinationAction, loadActiveCombination, syncCombinationMemberStatus } from '../_shared/listingCombinations.js';
+import { applyStructuredBuyerAddresses, buyerAgeOn, presentLocationSnapshot } from '../../../services/buyerAddress.service.js';
 import { replaceReservationCommissions } from '../Commissions/commissionHierarchy.service.js';
 import {
   attachAccountToProfileRecords,
@@ -419,11 +420,12 @@ export const reserveLotProjectListing = async (req, res) => {
     const buyerFormSubmissionId = Number(
       req.body.buyerFormSubmissionId || req.body.submissionId || 0
     ) || null;
-    const clientProfile = req.body.clientProfile || req.body.client || {};
+    const submittedProfile = req.body.clientProfile || req.body.client || {};
     const reservation = req.body.reservation || {};
     const terms = reservation.paymentTerms || req.body.paymentTerms || {};
-    const buyerType = cleanBuyerType(clientProfile.buyerType || clientProfile.buyer_type);
+    const buyerType = cleanBuyerType(submittedProfile.buyerType || submittedProfile.buyer_type);
     const hasSecondBuyer = buyerType === 'spouses' || buyerType === 'and_account';
+    const clientProfile = applyStructuredBuyerAddresses(submittedProfile, hasSecondBuyer);
     const buyerFirstName = cleanNamePart(clientProfile.buyerFirstName || clientProfile.buyer_first_name);
     const buyerMiddleName = cleanNamePart(clientProfile.buyerMiddleName || clientProfile.buyer_middle_name);
     const buyerLastName = cleanNamePart(clientProfile.buyerLastName || clientProfile.buyer_last_name);
@@ -863,6 +865,13 @@ export const reserveLotProjectListing = async (req, res) => {
     await addIfColumnExists(connection, tableName, columns, values, 'soa_penalty_effective_from', penaltyEffectiveFrom);
     await addIfColumnExists(connection, tableName, columns, values, 'soa_penalty_calculation_method', 'daily');
     await addIfColumnExists(connection, tableName, columns, values, 'soa_is_historical_entry', isHistoricalEntry ? 1 : 0);
+    if (clientProfile.structuredAddresses) {
+      if (!(await columnExists(connection, tableName, 'structured_addresses'))) {
+        throw Object.assign(new Error('The structured buyer address migration is required.'), { statusCode: 503 });
+      }
+      columns.push('structured_addresses');
+      values.push(JSON.stringify(clientProfile.structuredAddresses));
+    }
 
     const updateAssignments = columns
       .filter((column) => !['lot_project_id', 'lot_project_listing_id'].includes(column))
@@ -1079,6 +1088,13 @@ export const reserveLotProjectListing = async (req, res) => {
         historyValues
       );
       reservationHistoryId = Number(historyResult.insertId || 0) || null;
+      if (reservationHistoryId && await tableExists(connection, 'lot_project_reservation_demographics')) {
+        await connection.query(
+          'INSERT INTO lot_project_reservation_demographics (reservation_history_id, contract_date, buyer_age, present_location) VALUES (?, ?, ?, ?)',
+          [reservationHistoryId, startingDate, buyerAgeOn(dateOrNull(clientProfile.birthDate || clientProfile.buyer_birth_date), startingDate),
+            JSON.stringify(presentLocationSnapshot(clientProfile.structuredAddresses?.present))]
+        );
+      }
     }
 
     const account = await createLotProjectAccount(connection, {
@@ -1349,14 +1365,13 @@ export const reserveLotProjectListing = async (req, res) => {
         await connection.rollback();
       } catch {}
 
-      console.error('Reserve listing failed:', {
-        message: error?.message,
-        code: error?.code,
-        errno: error?.errno,
-        sqlState: error?.sqlState,
-        sqlMessage: error?.sqlMessage,
-        sql: error?.sql,
-      });
+      if (!error?.statusCode || error.statusCode >= 500) {
+        console.error('Reserve listing failed:', {
+          code: error?.code,
+          errno: error?.errno,
+          sqlState: error?.sqlState,
+        });
+      }
 
       return res.status(error?.statusCode || 500).json({
         message: getErrorMessage(error),

@@ -29,6 +29,29 @@ export const secondBuyerRequiredFields = [
   ['secondBuyerMonthlyIncome', 'Spouse / second buyer monthly income'],
 ]
 
+export const getStructuredAddressError = (form = {}) => {
+  const fields = [
+    ['present', 'presentAddress', 'Principal buyer present address'],
+    ['permanent', 'permanentAddress', 'Principal buyer permanent address'],
+    ...(['spouses', 'and_account'].includes(form.buyerType) ? [
+      ['secondPresent', 'secondBuyerPresentAddress', 'Second buyer present address'],
+      ['secondPermanent', 'secondBuyerPermanentAddress', 'Second buyer permanent address'],
+    ] : []),
+  ]
+  for (const [slot, field, label] of fields) {
+    const address = form.structuredAddresses?.[slot]
+    if (!address) continue
+    if (!address.countryCode) return { field, message: `Choose the country for the ${label.toLowerCase()}.` }
+    if (address.countryCode === 'PH') {
+      if (!address.regionCode || !address.cityCode) return { field, message: `Choose the region and city or municipality for the ${label.toLowerCase()}.` }
+      if (address.postalCode && !/^\d{4}$/.test(address.postalCode.trim())) {
+        return { field, message: `Enter a four-digit postal code for the ${label.toLowerCase()}.` }
+      }
+    }
+  }
+  return null
+}
+
 export const getBuyerProfileValidationError = (form = {}) => {
   const hasSecondBuyer = form.buyerType === 'spouses' || form.buyerType === 'and_account'
   const fields = hasSecondBuyer
@@ -37,6 +60,8 @@ export const getBuyerProfileValidationError = (form = {}) => {
 
   const missing = fields.find(([key]) => !String(form?.[key] ?? '').trim())
   if (missing) return { field: missing[0], message: `${missing[1]} is required.` }
+  const addressError = getStructuredAddressError(form)
+  if (addressError) return addressError
 
   const dateFields = [
     ['birthDate', 'Principal buyer birth date'],

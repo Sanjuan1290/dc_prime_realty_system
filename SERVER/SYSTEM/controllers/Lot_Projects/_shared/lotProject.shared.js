@@ -607,6 +607,8 @@ export const mapClientProfile = (profile = {}, sellerName = '-') => {
     residencePhoneNumber: profile.buyer_residence_phone_number || '',
     email: profile.buyer_email || '',
     tin: profile.buyer_tin || '',
+    structuredAddresses: typeof profile.structured_addresses === 'string'
+      ? JSON.parse(profile.structured_addresses) : profile.structured_addresses || null,
     presentAddress: profile.buyer_present_address || '',
     presentZipCode: profile.buyer_present_zip_code || '',
     permanentAddress: profile.buyer_permanent_address || '',
