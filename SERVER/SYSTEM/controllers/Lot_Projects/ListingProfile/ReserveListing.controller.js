@@ -905,6 +905,10 @@ export const reserveLotProjectListing = async (req, res) => {
     }
 
     const lockedCombination = await getCombinationAction(connection, listing.lot_project_listing_id, req.body.combinationId);
+    if (lockedCombination && (lockedCombination.memberVersion !== combination?.memberVersion ||
+        (req.body.combinationMemberVersion && req.body.combinationMemberVersion !== lockedCombination.memberVersion))) {
+      throw combinationConflict('Package listing details changed. Refresh the package before reserving.');
+    }
     const lockedStatus = String(lockedListing.lot_project_listing_status || '').toLowerCase();
     if (!['available', 'hold'].includes(lockedStatus)) {
       await connection.rollback();

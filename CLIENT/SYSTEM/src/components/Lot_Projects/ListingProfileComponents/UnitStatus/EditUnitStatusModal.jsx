@@ -175,7 +175,7 @@ const BreakdownCard = ({ label, value, highlight = false }) => (
   </div>
 )
 
-const EditUnitStatusModal = ({ listing, project = {}, listingDocuments = [], libraryDocuments = [], projectDefaultDocuments = [], onClose, onSave, isSaving = false, canManageCancellation = false }) => {
+const EditUnitStatusModal = ({ listing, project = {}, listingDocuments = [], libraryDocuments = [], projectDefaultDocuments = [], onClose, onSave, isSaving = false, canManageCancellation = false, editingPackageMember = false }) => {
   const locationCode = project.locationCode || project.lot_project_location_code || listing?.locationCode || 'LA'
   const selectedLotNumber = Array.isArray(listing?.cadastralLots)
     ? getLotNumberValue(listing.cadastralLots[0])
@@ -380,7 +380,7 @@ const EditUnitStatusModal = ({ listing, project = {}, listingDocuments = [], lib
       payload.cadastralLots = form.cadastralLotNo ? [form.cadastralLotNo] : []
       payload.cadastral_lot_no = form.cadastralLotNo
     }
-    if (!isProtectedListing && documentsChanged) {
+    if (!editingPackageMember && !isProtectedListing && documentsChanged) {
       payload.documentRequirements = documentRequirements
     }
 
@@ -428,7 +428,7 @@ const EditUnitStatusModal = ({ listing, project = {}, listingDocuments = [], lib
         className="flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl"
       >
         <div className="flex h-14 shrink-0 items-center justify-between border-b border-slate-200 px-5">
-          <h2 className="text-lg font-black text-slate-950">Edit Listing</h2>
+          <h2 className="text-lg font-black text-slate-950">{editingPackageMember ? `Edit Listing · ${originalUnitCode}` : 'Edit Listing'}</h2>
 
           <button
             type="button"
@@ -642,7 +642,7 @@ const EditUnitStatusModal = ({ listing, project = {}, listingDocuments = [], lib
             </SelectField>
           </section>
 
-          <section className={`mt-5 rounded-xl border p-4 ${isProtectedListing ? 'border-slate-200 bg-slate-50' : 'border-blue-200 bg-blue-50'}`}>
+          {!editingPackageMember ? <section className={`mt-5 rounded-xl border p-4 ${isProtectedListing ? 'border-slate-200 bg-slate-50' : 'border-blue-200 bg-blue-50'}`}>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <h3 className="text-sm font-black text-slate-950">Listing Document Requirements</h3>
@@ -669,7 +669,7 @@ const EditUnitStatusModal = ({ listing, project = {}, listingDocuments = [], lib
               <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-black text-blue-700">{documentRequirements.filter((document) => document.status === 'active').length} docs</span>
               <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-black text-emerald-700">{requiredDocumentCount} required</span>
             </div>
-          </section>
+          </section> : null}
 
           <section className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4">
             <h3 className="text-sm font-black text-slate-950">Live Price Breakdown</h3>

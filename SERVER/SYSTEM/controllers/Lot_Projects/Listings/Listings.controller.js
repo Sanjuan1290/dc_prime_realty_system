@@ -1,7 +1,7 @@
 import { beginHeadReviewTransaction, commitHeadReviewTransaction } from '../../../services/headReviewEdit.service.js';
 import {captureListingReviewSnapshot} from '../../../services/listingReviewSnapshot.service.js';
 import { isOwnerAdministrator } from '../../../config/permissions.js';
-import { assertIndividualListing, combinationAvailable, combinationConflict, groupSaleableListings, loadActiveCombination, loadProjectCombinations, syncCombinationMemberStatus } from '../_shared/listingCombinations.js';
+import { assertIndividualListing, canEditCombinationMembers, combinationAvailable, combinationConflict, groupSaleableListings, loadActiveCombination, loadProjectCombinations, refreshCombinationMember, syncCombinationMemberStatus } from '../_shared/listingCombinations.js';
 import {
   db,
   getErrorMessage,
@@ -1449,6 +1449,21 @@ export const updateLotProjectListing = async (req, res) => {
 
     if (!(await beginHeadReviewTransaction(connection, req, res))) return;
 
+    const editsPackageMember = req.body.combinationMemberEdit != null;
+    if (editsPackageMember) {
+      const packageId = Number(req.body.combinationMemberEdit.id);
+      if (!Number.isSafeInteger(packageId) || packageId <= 0 || !(await combinationAvailable(connection))) {
+        throw combinationConflict('Open the current package before editing the member.');
+      }
+      const [[group]] = await connection.query(
+        'SELECT primary_listing_id FROM lot_project_listing_combinations WHERE id = ? AND project_id = ? AND ended_at IS NULL',
+        [packageId, project.lot_project_id]
+      );
+      if (!group) throw combinationConflict('Open the current package before editing the member.');
+      // Match package reservation and cancellation, which lock the primary listing first.
+      await connection.query('SELECT lot_project_listing_id FROM lot_project_listings WHERE lot_project_listing_id = ? FOR UPDATE', [group.primary_listing_id]);
+    }
+
     const [existingRows] = await connection.query(
       `
         SELECT
@@ -1507,7 +1522,36 @@ export const updateLotProjectListing = async (req, res) => {
     const statusTransitionAction = String(req.body.statusTransitionAction || '').trim().toLowerCase() || null;
     const cancellationPermission = cancellationPermissionForAction(statusTransitionAction);
     const isCancellationAction = Boolean(cancellationPermission);
-    if (listingCombination && (!isCancellationAction || !currentAccount ||
+    if (editsPackageMember) {
+      if (!roleHasPermission(req.authUser, PERMISSIONS.LOT_LISTINGS_EDIT)) {
+        throw Object.assign(new Error('You do not have permission to edit this listing.'), { statusCode: 403 });
+      }
+      const { id, version } = req.body.combinationMemberEdit;
+      if (!listingCombination || listingCombination.id !== Number(id) || listingCombination.memberVersion !== version) {
+        throw combinationConflict('The package has changed. Refresh it before editing the member.');
+      }
+      if (currentAccount || statusTransitionAction || listingStatus.status !== existingListing.lot_project_listing_status ||
+          !(await canEditCombinationMembers(connection, listingCombination, { lock: true }))) {
+        throw combinationConflict('Edit members of an available or held package before reservation. Revoke any open buyer form first.');
+      }
+      if (Array.isArray(req.body.documentRequirements)) {
+        throw combinationConflict('Edit package member details separately from document requirements.');
+      }
+      if (classificationChanged) {
+        const [others] = await connection.query(
+          `SELECT lot_project_listing_classification AS classification FROM lot_project_listings
+            WHERE lot_project_listing_id IN (?) AND lot_project_listing_id <> ? FOR UPDATE`,
+          [listingCombination.members.map(member => member.id), existingListing.lot_project_listing_id]
+        );
+        if (!classification || others.some(row => {
+          const other = normalizeListingClassification(row.classification);
+          return other && other.toLowerCase() !== classification.toLowerCase();
+        })) {
+          throw combinationConflict('The classification must match the other lots in this package.');
+        }
+      }
+    }
+    if (listingCombination && !editsPackageMember && (!isCancellationAction || !currentAccount ||
         listingStatus.status === existingListing.lot_project_listing_status ||
         listingCombination.primaryListingId !== Number(existingListing.lot_project_listing_id))) {
       throw combinationConflict('This listing belongs to a package. Only package cancellation actions are available here.');
@@ -2336,7 +2380,7 @@ export const updateLotProjectListing = async (req, res) => {
       Array.isArray(req.body.cadastralLots)
       || Object.prototype.hasOwnProperty.call(req.body, 'cadastral_lot_no')
     );
-    if (hasListingCadastralLinks && cadastralWasSubmitted && !listingCombination) {
+    if (hasListingCadastralLinks && cadastralWasSubmitted && (!listingCombination || editsPackageMember)) {
       const requestedCadastralLots = Array.from(new Set(
         (Array.isArray(req.body.cadastralLots)
           ? req.body.cadastralLots
@@ -2546,6 +2590,9 @@ export const updateLotProjectListing = async (req, res) => {
 
     await syncCombinationMemberStatus(connection, listingCombination);
     const savedListingReviewSnapshot=await captureListingReviewSnapshot(connection,existingListing.lot_project_listing_id,{accountId:currentAccount?.lot_project_account_id});
+    if (editsPackageMember) {
+      await refreshCombinationMember(connection, listingCombination, existingListing.lot_project_listing_id, savedListingReviewSnapshot.cadastralLots);
+    }
 
     // Every governed change reaches the Auditor (and the Head first when Staff
     // acted without a pre-approval, which governance does not allow here).

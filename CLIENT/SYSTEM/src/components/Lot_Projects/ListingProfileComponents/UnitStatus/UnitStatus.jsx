@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   FiBriefcase,
+  FiCheckCircle,
   FiCreditCard,
   FiDollarSign,
   FiEdit3,
@@ -186,6 +187,7 @@ const UnitStatus = ({
   listing = fallbackListing,
   project = {},
   combination = null,
+  fixedMemberId = null,
   listingDocuments = [],
   libraryDocuments = [],
   projectDefaultDocuments = [],
@@ -226,10 +228,15 @@ const UnitStatus = ({
   const [pendingCancellationAuthorization, setPendingCancellationAuthorization] = useState(null)
   const [alert, setAlert] = useState(null)
   const [memberSelection, setMemberSelection] = useState(null)
+  const [showMemberNotice, setShowMemberNotice] = useState(false)
+  const [memberEdit, setMemberEdit] = useState(null)
+  const workflowEditOpened = useRef(false)
 
   useEffect(() => {
-    if (autoOpenEdit && canEditListing && !readOnly) setShowEditModal(true)
-  }, [autoOpenEdit, canEditListing, readOnly])
+    if (!showMemberNotice) return
+    const timeout = window.setTimeout(() => setShowMemberNotice(false), 4000)
+    return () => window.clearTimeout(timeout)
+  }, [memberSelection, showMemberNotice])
 
   useEffect(() => {
     if (autoOpenCommissionAdjustment && canAdjustCommission && !readOnly) setShowRecalculateModal(true)
@@ -244,7 +251,8 @@ const UnitStatus = ({
   const memberId = memberSelection?.combinationId === combination?.id
     ? memberSelection?.memberId
     : combination?.primaryListingId
-  const member = members.find(item => String(item.id) === String(memberId)) || members[0]
+  const member = members.find(item => String(item.id) === String(fixedMemberId ?? memberId)) || members[0]
+  const memberNoticeVisible = showMemberNotice && member && memberSelection?.combinationId === combination?.id
   const memberInstallment = member ? getListingPricingForMode(member) : null
   const memberCash = member ? getListingPricingForMode(member, 'cash') : null
   const unitId = member?.unitId || unitData.unit_id || unitData.unitCode || '-'
@@ -257,6 +265,39 @@ const UnitStatus = ({
       : []),
     [unitData.commissionAdjustment]
   )
+
+  const openListingEditor = () => {
+    setMemberEdit(member ? { member, id: combination.id, version: combination.memberVersion } : null)
+    setShowEditModal(true)
+  }
+
+  useEffect(() => {
+    if (!autoOpenEdit) workflowEditOpened.current = false
+    if (autoOpenEdit && canEditListing && !readOnly && !workflowEditOpened.current) {
+      workflowEditOpened.current = true
+      setMemberEdit(member ? { member, id: combination.id, version: combination.memberVersion } : null)
+      setShowEditModal(true)
+    }
+  }, [autoOpenEdit, canEditListing, readOnly, member, combination])
+
+  const editedMember = memberEdit?.member
+  const editListing = editedMember ? {
+    id: editedMember.id,
+    unit_id: editedMember.unitId,
+    old_unit_ids: editedMember.oldUnitIds,
+    lot_type: editedMember.lotType,
+    classification: editedMember.classification,
+    cadastralLots: editedMember.cadastralLots,
+    cadastral_lot_no: editedMember.cadastralLots?.join(', '),
+    reservationFee: editedMember.reservationFee,
+    installmentPricePerSqm: editedMember.installmentPricePerSqm,
+    cashPricePerSqm: editedMember.cashPricePerSqm,
+    lotAreaSqm: editedMember.area,
+    legalMiscRate: editedMember.lmfRate,
+    annualInterestRate: editedMember.annualInterestRate,
+    listing_status: unitData.listing_status,
+    rawStatus: unitData.rawStatus,
+  } : unitData
 
   const handleSave = async (payload) => {
     try {
@@ -400,7 +441,11 @@ const UnitStatus = ({
                 <select
                   className="rounded-lg border border-slate-300 bg-white px-3 py-2"
                   value={member.id}
-                  onChange={event => setMemberSelection({ combinationId: combination.id, memberId: event.target.value })}
+                  disabled={Boolean(fixedMemberId)}
+                  onChange={event => {
+                    setMemberSelection({ combinationId: combination.id, memberId: event.target.value })
+                    setShowMemberNotice(true)
+                  }}
                 >
                   {members.map(item => <option key={item.id} value={item.id}>{item.unitId}</option>)}
                 </select>
@@ -424,10 +469,10 @@ const UnitStatus = ({
               </button>
             ) : null}
 
-            {!readOnly && !member ? (
+            {!readOnly && (!member || canEditListing) ? (
               <button
                 type="button"
-                onClick={() => canEditListing && setShowEditModal(true)}
+                onClick={() => canEditListing && openListingEditor()}
                 disabled={isSaving || !canEditListing}
                 title={!canEditListing ? 'Protected listing details are locked. Use the dedicated cancellation actions if permitted.' : 'Edit listing details'}
                 className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-black text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60 active:scale-[0.98]"
@@ -487,6 +532,17 @@ const UnitStatus = ({
           </div>
         </div>
       </section>
+
+      {member ? (
+        <div
+          role="status"
+          aria-atomic="true"
+          className={`pointer-events-none fixed inset-x-4 bottom-4 z-50 flex items-center gap-2 rounded-xl border border-blue-200 bg-white px-4 py-3 text-sm font-semibold text-slate-800 shadow-lg sm:left-auto motion-safe:transition motion-safe:duration-200 print:hidden ${memberNoticeVisible ? 'translate-y-0 opacity-100' : 'translate-y-2 opacity-0'} motion-reduce:translate-y-0`}
+        >
+          <FiCheckCircle aria-hidden="true" className="h-5 w-5 shrink-0 text-blue-600" />
+          {memberNoticeVisible ? `Viewing unit ${member.unitId}` : null}
+        </div>
+      ) : null}
 
       <SectionBlock
         title="Unit / Project Information"
@@ -734,13 +790,18 @@ const UnitStatus = ({
 
       {!readOnly && canEditListing && showEditModal ? (
         <EditUnitStatusModal
-          listing={unitData}
+          listing={editListing}
+          editingPackageMember={Boolean(editedMember)}
           project={project}
           listingDocuments={listingDocuments}
           libraryDocuments={libraryDocuments}
           projectDefaultDocuments={projectDefaultDocuments}
           onClose={() => setShowEditModal(false)}
-          onSave={handleSave}
+          onSave={payload => handleSave(editedMember ? {
+            ...payload,
+            memberListing: editListing,
+            combinationMemberEdit: { id: memberEdit.id, version: memberEdit.version },
+          } : payload)}
           isSaving={isSaving}
           canManageCancellation={canManageCancellation}
         />

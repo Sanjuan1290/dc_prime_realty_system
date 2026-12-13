@@ -93,11 +93,11 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   const { getLotProjectListings, updateLotProjectListing } = await import('../controllers/Lot_Projects/Listings/Listings.controller.js');
   const { getLotProjectListingAccountHistory } = await import('../controllers/Lot_Projects/Accounts/Accounts.controller.js');
   const { createLotProjectListingPayment } = await import('../controllers/Lot_Projects/ListingProfile/PaymentsSOA.controller.js');
-  const call = async (handler, { body = {}, params = {}, query = {} } = {}) => {
+  const call = async (handler, { body = {}, params = {}, query = {}, role = 'super_admin' } = {}) => {
     let status = 200;
     let result;
     await handler({ params: { projectSlug: 'qa-combined', ...params }, body, query, headers: { authorization: `Bearer ${token}` },
-      authUser: { id: actorRow.insertId, role: 'super_admin', first_name: 'QA', last_name: 'Administrator' } },
+      authUser: { id: actorRow.insertId, role, first_name: 'QA', last_name: 'Administrator' } },
       { status(code) { status = code; return this; }, json(value) { result = value; return this; } });
     return { status, ...result };
   };
@@ -136,6 +136,7 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   assert.equal(view.overview.available, 1);
   const unreserved = ok(await call(profileHandlers.getLotProjectListingProfile, { params: { listingId: ids[1] } }));
   assert.equal(unreserved.account, null);
+  assert.equal(unreserved.combination.canEditMembers, true);
   assert.equal(unreserved.listing.balance, '—');
   assert.equal(unreserved.listing.balanceAmount, null);
   assert.deepEqual(unreserved.combination.members.map(member => member.lotType), ['Inner', 'Corner', 'End']);
@@ -149,13 +150,35 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   assert.deepEqual(await getStatuses(), ['available', 'available', 'available']);
   await admin.query('UPDATE lot_project_listings SET lot_project_listing_reservation_fee = 45000 WHERE lot_project_listing_id = ?', [ids[2]]);
   combination = await combine(null);
+  const preEdit = ok(await call(profileHandlers.getLotProjectListingProfile, { params: { listingId: ids[0] } }));
+  const editMember = (body, role) => call(updateLotProjectListing, { body, role, params: { listingId: ids[1] } });
+  const editBody = {
+    unitCode: 'QA-2', status: 'available', lotType: 'End', lotAreaSqm: 150,
+    installmentPricePerSqm: 3100, cashPricePerSqm: 2900, legalMiscRate: 0, reservationFee: 50000,
+  };
+  const packageEdit = { ...editBody, combinationMemberEdit: { id: combination.id, version: preEdit.combination.memberVersion } };
+  assert.equal((await editMember(editBody)).status, 409);
+  assert.equal((await editMember(packageEdit, 'auditor')).status, 403);
+  assert.equal((await editMember({ ...packageEdit, classification: 'Commercial' })).status, 409);
+  assert.equal((await editMember({ ...packageEdit, status: 'hold' })).status, 409);
+  ok(await editMember(packageEdit));
+  assert.equal((await editMember(packageEdit)).status, 409);
+  const edited = ok(await call(profileHandlers.getLotProjectListingProfile, { params: { listingId: ids[0] } }));
+  assert.equal(edited.combination.installmentTcp, 1365000);
+  assert.deepEqual(edited.combination.members.map(member => member.lotType), ['Inner', 'End', 'End']);
   const body = {
     combinationId: combination.id,
+    combinationMemberVersion: edited.combination.memberVersion,
     clientProfile: { buyerFirstName: 'Fixture', buyerLastName: 'Buyer', birthDate: '1985-01-02', placeOfBirth: 'Test', citizenship: 'Filipino',
       gender: 'Male', civilStatus: 'Single', contactNo: '09000000000', presentAddress: 'Test Address', presentZipCode: '4100', employmentStatus: 'Employed', monthlyIncome: '50000' },
     reservation: { paymentTerms: { sellerId: seller.insertId, reservationFee: 50000, downpaymentPercentage: 20,
       reservationFeeTreatment: 'apply_to_downpayment', monthlyTerms: 12, downpaymentTerms: 1, interestRate: 0 } },
   };
+  const staleReservation = await call(reserveLotProjectListing, {
+    body: { ...body, combinationMemberVersion: preEdit.combination.memberVersion }, params: { listingId: ids[0] },
+  });
+  assert.equal(staleReservation.status, 409);
+  assert.match(staleReservation.message, /Refresh the package/);
   const attempts = await Promise.all([1, 2].map(() => call(reserveLotProjectListing, { body, params: { listingId: ids[0] } })));
   assert.deepEqual(attempts.map(attempt => attempt.status).sort(), [201, 409], JSON.stringify(attempts));
   const reserve = attempts.find(attempt => attempt.status === 201);
@@ -167,7 +190,7 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   assert.equal(accountCount.count, 1);
   const [schedule] = await admin.query('SELECT lot_project_payment_schedule_id, description, due_amount FROM lot_project_payment_schedules WHERE lot_project_account_id = ?', [reserve.account_id]);
   assert.equal(schedule.filter(row => row.description.includes('Reservation')).length, 1);
-  assert.equal(schedule.reduce((total, row) => total + Math.round(Number(row.due_amount) * 100), 0), 135000000);
+  assert.equal(schedule.reduce((total, row) => total + Math.round(Number(row.due_amount) * 100), 0), 136500000);
   const feeRow = schedule.find(row => row.description.includes('Reservation'));
   assert.equal(Number(feeRow.due_amount), 50000);
   const payment = await call(createLotProjectListingPayment, { params: { listingId: ids[0] }, body: {
@@ -177,7 +200,8 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   ok(payment, 201);
   const member = ok(await call(profileHandlers.getLotProjectListingProfile, { params: { listingId: ids[1] } }));
   assert.equal(member.account.id, reserve.account_id);
-  assert.equal(member.listing.balanceAmount, 1300000);
+  assert.equal(member.listing.balanceAmount, 1315000);
+  assert.equal(member.combination.canEditMembers, false);
   assert.equal(member.combination.members.length, 3);
   assert.equal(member.payments.length, 1);
   assert.equal(member.documents.length, 2);
@@ -217,6 +241,7 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   assert.deepEqual(await getStatuses(), ['cancelled', 'cancelled', 'cancelled']);
   await transition('available', 'reset_to_available', { confirmSaleDataDeletion: true });
   assert.deepEqual(await getStatuses(), ['available', 'available', 'available']);
+  assert.equal((await editMember({ ...packageEdit, combinationMemberEdit: { id: combination.id, version: edited.combination.memberVersion } })).status, 409);
   ok(await call(listingHandlers.uncombineListings, { params: { combinationId: combination.id } }));
   const archived = ok(await call(profileHandlers.getLotProjectListingProfile, { params: { listingId: ids[2], accountId: reserve.account_id } }));
   assert.equal(archived.readOnly, true);

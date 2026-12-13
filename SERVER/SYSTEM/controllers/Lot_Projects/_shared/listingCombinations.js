@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { lotTypeLabel, tableExists } from './lotProject.shared.js';
 import { getListingPricingForMode, roundPricingMoney } from './listingPricing.js';
 
@@ -63,6 +64,7 @@ export function describeCombination(row) {
     id: Number(row.id), reference: row.id ? combinationReference(row.id) : null,
     primaryListingId: Number(row.primary_listing_id), accountId: Number(row.account_id) || null,
     status: row.status || 'available', soldSubstatus: row.soldSubstatus || null, members,
+    memberVersion: createHash('sha256').update(JSON.stringify(members)).digest('hex'),
     documents: typeof row.documents === 'string' ? JSON.parse(row.documents) : row.documents || [],
     reservation: typeof row.reservation_snapshot === 'string' ? JSON.parse(row.reservation_snapshot) : row.reservation_snapshot || null,
     area: installment.lotAreaSqm, installmentTcp: installment.tcp, cashTcp: cash.tcp,
@@ -70,6 +72,39 @@ export function describeCombination(row) {
     reservationFee: fees.size === 1 && members[0].reservationFee > 0 ? members[0].reservationFee : null,
     lmfRate: roundPricingMoney(installment.legalMiscRate),
   };
+}
+
+export async function canEditCombinationMembers(connection, group, { lock = false } = {}) {
+  if (group.accountId || !['available', 'hold'].includes(group.status)) return false;
+  const [[account]] = await connection.query(
+    `SELECT account_id FROM lot_project_combination_accounts WHERE combination_id = ? LIMIT 1${lock ? ' FOR UPDATE' : ''}`,
+    [group.id]
+  );
+  if (account) return false;
+  if (!(await tableExists(connection, 'lot_project_buyer_form_links'))) return true;
+  const [[form]] = await connection.query(
+    `SELECT 1 FROM lot_project_listings l
+      LEFT JOIN lot_project_buyer_form_links f ON f.lot_project_listing_id = l.lot_project_listing_id
+        AND f.link_status IN ('active', 'opened') AND f.expires_at > NOW()
+      WHERE l.lot_project_listing_id IN (?)
+        AND (l.pending_buyer_form_submission_id IS NOT NULL OR f.lot_project_listing_id IS NOT NULL)
+      LIMIT 1${lock ? ' FOR UPDATE' : ''}`, [group.members.map(member => member.id)]
+  );
+  return !form;
+}
+
+export async function refreshCombinationMember(connection, group, listingId, cadastralLots) {
+  const [[row]] = await connection.query('SELECT * FROM lot_project_listings WHERE lot_project_listing_id = ?', [listingId]);
+  const installment = getListingPricingForMode(row);
+  const cash = getListingPricingForMode(row, 'cash');
+  const members = group.members.map(member => member.id === Number(listingId) ? {
+    ...member, ...combinationMemberDetails(row), unitId: row.lot_project_listing_unit_id,
+    area: installment.lotAreaSqm, installmentPricePerSqm: installment.pricePerSqm,
+    cashPricePerSqm: cash.pricePerSqm, installmentPrice: installment.tcp, cashPrice: cash.tcp,
+    lmfRate: installment.legalMiscRate, reservationFee: Number(row.lot_project_listing_reservation_fee || 0),
+    cadastralLots,
+  } : member);
+  await connection.query('UPDATE lot_project_listing_combinations SET members = ? WHERE id = ?', [JSON.stringify(members), group.id]);
 }
 
 export async function loadActiveCombination(connection, listingId, { lock = false } = {}) {

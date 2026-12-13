@@ -2,7 +2,7 @@ import { isOwnerAdministrator } from '../../../config/permissions.js';
 import bcrypt from 'bcrypt';
 import crypto from 'node:crypto';
 
-import { combinationAvailable, combinationConflict, getCombinationAction, loadAccountCombination, loadActiveCombination, syncCombinationMemberStatus, withActiveMemberDetails } from '../_shared/listingCombinations.js';
+import { canEditCombinationMembers, combinationAvailable, combinationConflict, getCombinationAction, loadAccountCombination, loadActiveCombination, syncCombinationMemberStatus, withActiveMemberDetails } from '../_shared/listingCombinations.js';
 import { getCombinationDocumentRequirements } from './ReserveListing.controller.js';
 import {
   db,
@@ -1008,6 +1008,8 @@ export const getLotProjectListingProfile = async (req, res) => {
           : null,
         readOnly,
         combination: combination ? { ...combination, documents: undefined,
+          canEditMembers: !readOnly && !selectedAccountId && roleHasPermission(actor, PERMISSIONS.LOT_LISTINGS_EDIT)
+            && await canEditCombinationMembers(connection, combination),
           reservationFee: selectedAccountId ? Number(row.soa_reservation_fee ?? combination.reservationFee) : combination.reservationFee,
           reservation: combinationAccount?.reservation || null,
         } : null,

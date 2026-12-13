@@ -202,13 +202,16 @@ const ListingProfile = () => {
   const profile = profileQuery.data?.data || {}
   const combination = profile.combination
   const primaryListingId = combination?.primaryListingId
+  const isListingEditWorkflow = ['listing_edit_review', 'listing_documents_update_review'].includes(workflowAction)
   useEffect(() => {
     if (primaryListingId && Number(listingId) !== primaryListingId && !reviewView) {
       const base = `/portal/lot-projects/${projectSlug}/listings/${primaryListingId}`
-      const query = searchParams.toString()
+      const nextParams = new URLSearchParams(searchParams)
+      if (isListingEditWorkflow) nextParams.set('packageMember', listingId)
+      const query = nextParams.toString()
       navigate(`${base}${accountId ? `/accounts/${accountId}` : ''}${query ? `?${query}` : ''}`, { replace: true })
     }
-  }, [accountId, listingId, navigate, primaryListingId, projectSlug, reviewView, searchParams])
+  }, [accountId, isListingEditWorkflow, listingId, navigate, primaryListingId, projectSlug, reviewView, searchParams])
   const account = profile.account || null
   // A review record is strictly read-only. The normal page fetch is still
   // protected by its existing project/account permissions.
@@ -318,7 +321,7 @@ const ListingProfile = () => {
   )
 
   const updateListingMutation = useMutation({
-    mutationFn: async (payload) => {
+    mutationFn: async ({ memberListing, ...payload }) => {
       const workflowPayload = await requireReason(['listing_edit_review', 'listing_documents_update_review'].includes(workflowAction)
         ? {
             ...payload,
@@ -326,28 +329,30 @@ const ListingProfile = () => {
             ...(workflowAuditCaseId ? { auditCaseId: workflowAuditCaseId } : {}),
           }
         : payload)
-      return useFetchPut(`/projects/lot-projects/${projectSlug}/listings/${listingId}`, workflowPayload, {
+      const targetListing = memberListing || listing
+      const targetId = memberListing?.id || listingId
+      return useFetchPut(`/projects/lot-projects/${projectSlug}/listings/${targetId}`, workflowPayload, {
         doubleCheck: {
           type: 'listing',
           mode: 'edit',
-          summary: `${project?.name || project?.lot_project_name || 'Project'} · ${listing?.unit_id || listing?.unitCode || listingId}`,
+          summary: `${project?.name || project?.lot_project_name || 'Project'} · ${targetListing?.unit_id || targetListing?.unitCode || targetId}`,
           data: {
             currentListing: {
-              unit: listing?.unit_id || listing?.unitCode,
-              cadastralLot: listing?.cadastral_lot_no,
-              lotType: listing?.lot_type || listing?.lotType,
-              classification: listing?.classification || '',
-              areaSqm: listing?.lotAreaSqm || listing?.lot_project_listing_area_sqm,
-              installmentPricePerSqm: listing?.installmentPricePerSqm || listing?.pricePerSqm,
-              cashPricePerSqm: listing?.cashPricePerSqm,
-              legalMiscRate: listing?.legalMiscRate,
-              annualInterestRate: listing?.annualInterestRate,
-              reservationFee: listing?.reservationFee,
-              status: listing?.listing_status || listing?.status,
+              unit: targetListing?.unit_id || targetListing?.unitCode,
+              cadastralLot: targetListing?.cadastral_lot_no,
+              lotType: targetListing?.lot_type || targetListing?.lotType,
+              classification: targetListing?.classification || '',
+              areaSqm: targetListing?.lotAreaSqm || targetListing?.lot_project_listing_area_sqm,
+              installmentPricePerSqm: targetListing?.installmentPricePerSqm || targetListing?.pricePerSqm,
+              cashPricePerSqm: targetListing?.cashPricePerSqm,
+              legalMiscRate: targetListing?.legalMiscRate,
+              annualInterestRate: targetListing?.annualInterestRate,
+              reservationFee: targetListing?.reservationFee,
+              status: targetListing?.listing_status || targetListing?.status,
             },
             newValues: {
               ...payload,
-              classification: payload.classification ?? listing?.classification ?? '',
+              classification: payload.classification ?? targetListing?.classification ?? '',
               projectName: project?.name || project?.lot_project_name || listing?.project_name || projectSlug,
             },
           },
@@ -437,7 +442,7 @@ const ListingProfile = () => {
     mutationFn: (payload) => {
       const { reviewData = {}, ...requestPayload } = payload || {}
 
-      return useFetchPost(`/projects/lot-projects/${projectSlug}/listings/${listingId}/reserve`, { ...requestPayload, ...(combination ? { combinationId: combination.id } : {}) }, {
+      return useFetchPost(`/projects/lot-projects/${projectSlug}/listings/${listingId}/reserve`, { ...requestPayload, ...(combination ? { combinationId: combination.id, combinationMemberVersion: combination.memberVersion } : {}) }, {
         doubleCheck: {
           type: 'reservation',
           summary: `${project?.name || project?.lot_project_name || 'Project'} · ${listing?.unit_id || listing?.unitCode || listingId}`,
@@ -959,11 +964,12 @@ const ListingProfile = () => {
           listing={listing}
           project={project}
           combination={combination}
+          fixedMemberId={isListingEditWorkflow ? searchParams.get('packageMember') || listingId : reviewView ? listingId : null}
           listingDocuments={documents}
           libraryDocuments={documentLibrary}
           projectDefaultDocuments={project.defaultDocuments || []}
           onSave={(payload) => updateListingMutation.mutateAsync(payload)}
-          canEditListing={canEditListing && !combination}
+          canEditListing={combination ? Boolean(!readOnly && canEditListingPermission && combination.canEditMembers) : canEditListing}
           canAdjustCommission={canAdjustCommission}
           canChangeAssignedSeller={canChangeAssignedSeller}
           buyerAccountId={account?.id || null}
