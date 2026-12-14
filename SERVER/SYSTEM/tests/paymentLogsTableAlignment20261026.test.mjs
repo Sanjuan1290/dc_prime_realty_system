@@ -10,6 +10,7 @@ test('audit table defines all 15 readable columns at widths that do not crush ce
   assert.equal(columns.length, 15)
   assert.equal(new Set(columns.map((match) => match[1])).size, 15)
   assert.ok(columns.every((match) => Number(match[2]) >= 90))
+  assert.ok(Number(columns.find((match) => match[1] === 'Unit')[2]) >= 170)
   assert.ok(Number(columns.at(-1)[2]) >= 300, 'Description must have sufficient width')
   assert.ok(Number(columns.find((match) => match[1] === 'Reference ID')[2]) >= 200)
   assert.match(source, /min-w-\[2600px\] table-fixed/)
@@ -27,9 +28,7 @@ test('audit headers and amount values follow the same right-alignment rule', () 
 
 test('audit values are aligned at row top, IDs remain intact, names and descriptions wrap at boundaries', () => {
   assert.match(source, /const auditCellClass = 'px-4 py-4 align-top text-left leading-5'/)
-  for (const field of ['accountReference', 'unit']) {
-    assert.match(source, new RegExp(`whitespace-nowrap[^>]*>\\{log\\.${field}\\}`))
-  }
+  assert.match(source, /whitespace-nowrap[^>]*>\{log\.accountReference\}/)
   for (const field of ['project', 'buyer', 'payee', 'paymentType', 'referenceId', 'encodedBy', 'actionDescription']) {
     assert.match(source, new RegExp(`break-words[^>]*>\\{log\\.${field}`))
   }

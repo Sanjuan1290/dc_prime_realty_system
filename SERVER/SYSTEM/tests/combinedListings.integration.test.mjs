@@ -336,21 +336,21 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   const legacyReference = `CASH-${dateKey}-QA1-P${paymentSequence}`;
   await setPaymentReference(legacyReference);
   await assertSavedReference(legacyReference);
-  const combinedPaymentAudit = async (search) => {
+  const combinedPaymentAudit = async (search, unitLabel) => {
     const audit = await call(getLotProjectPaymentLogs, { query: { category: 'buyer_payment', action: 'created', search } });
     assert.equal(audit.status, 200, audit.message);
     assert.equal(audit.data.length, 1);
     assert.equal(audit.stats.buyerPaymentLogs, 1);
     assert.equal(audit.canViewListingProfiles, true);
     const [log] = audit.data;
-    assert.equal(log.unit, 'QA-1/2/3');
+    assert.equal(log.unit, unitLabel);
     assert.equal(log.listingId, ids[0]);
     assert.equal(log.paymentId, payment.payment_id);
     assert.equal(log.amount, 50000);
     return log;
   };
   for (const search of ['QA-2', 'QA-3', 'QA-1/2/3']) {
-    const log = await combinedPaymentAudit(search);
+    const log = await combinedPaymentAudit(search, 'QA-1/2/3');
     assert.equal(log.historicalAccountId, null);
     assert.equal(log.referenceId, legacyReference);
   }
@@ -575,7 +575,7 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   assert.equal((await saveBulk(archivedPackageEdit)).status, 409);
   assert.equal((await editMember({ ...packageEdit, combinationMemberEdit: { id: combination.id, version: edited.combination.memberVersion } })).status, 409);
   ok(await call(listingHandlers.uncombineListings, { params: { combinationId: combination.id } }));
-  const archivedPayment = await combinedPaymentAudit('QA-3');
+  const archivedPayment = await combinedPaymentAudit('QA-3', 'QA-1/3/22');
   assert.equal(archivedPayment.historicalAccountId, String(reserve.account_id));
   const archived = ok(await call(profileHandlers.getLotProjectListingProfile, { params: { listingId: ids[2], accountId: reserve.account_id } }));
   assert.equal(archived.readOnly, true);
