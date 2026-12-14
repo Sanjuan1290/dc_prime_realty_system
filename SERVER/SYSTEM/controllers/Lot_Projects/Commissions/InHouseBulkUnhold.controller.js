@@ -48,8 +48,8 @@ export const unholdAllInHouseMilestone = async (req, res) => {
     const [sellers] = await connection.query(`SELECT c.lot_project_commission_id AS commissionId, c.commission_role AS role
       FROM lot_project_commissions c
       JOIN accredited_sellers s ON s.accredited_seller_id=c.accredited_seller_id
-      WHERE c.lot_project_id=? AND c.lot_project_account_id=? AND s.seller_group_id=?
-      ORDER BY c.lot_project_commission_id`, [project.lot_project_id, profit.lot_project_account_id, profit.seller_group_id]);
+      WHERE c.lot_project_id=? AND c.lot_project_account_id=? AND (s.seller_group_id=? OR c.lot_project_commission_id=?)
+      ORDER BY c.lot_project_commission_id`, [project.lot_project_id, profit.lot_project_account_id, profit.seller_group_id, profit.source_commission_id]);
     if (!sellers.length || sellers.length > 99 || sellers.some(seller => !roles.has(seller.role)))
       throw problem('Review the saved In-House commission recipients before removing holds.');
     validateExactBulkRecipients({ profitId, sellers, entries: req.body?.recipients });

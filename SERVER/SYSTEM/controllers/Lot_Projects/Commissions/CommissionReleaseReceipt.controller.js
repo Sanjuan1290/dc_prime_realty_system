@@ -1,4 +1,4 @@
-import { db, getProjectBySlug, getErrorMessage } from '../_shared/lotProject.shared.js';
+import { db, getProjectBySlug, getErrorMessage, tableExists } from '../_shared/lotProject.shared.js';
 
 export const getCommissionReleaseReceipt = async (req, res) => {
   const commissionId = Number(req.params.commissionId);
@@ -14,6 +14,8 @@ export const getCommissionReleaseReceipt = async (req, res) => {
       SELECT receipt.lot_project_commission_receipt_id, receipt.accredited_seller_id,
         receipt.bank_name, receipt.account_number, receipt.receipt_date, receipt.reference_number,
         receipt.witness_name, receipt.total_amount,
+        TRIM(CONCAT_WS(' ', payee_user.first_name, payee_user.middle_name, payee_user.last_name)) AS payee_name,
+        payee_group.seller_group_type AS payee_group_type, payee_group.seller_group_name AS payee_group_name,
         listing.lot_project_listing_unit_id AS unit_id, profile.buyer_full_name AS buyer_name,
         commission.commission_role, commission.commission_rate,
         commission.gross_commission_amount AS gross_commission,
@@ -22,6 +24,9 @@ export const getCommissionReleaseReceipt = async (req, res) => {
       FROM lot_project_commission_receipt_items item
       INNER JOIN lot_project_commission_receipts receipt
         ON receipt.lot_project_commission_receipt_id = item.lot_project_commission_receipt_id
+      LEFT JOIN accredited_sellers payee ON payee.accredited_seller_id=receipt.accredited_seller_id
+      LEFT JOIN users payee_user ON payee_user.id=payee.user_id
+      LEFT JOIN seller_groups payee_group ON payee_group.seller_group_id=payee.seller_group_id
       INNER JOIN lot_project_commission_releases stage
         ON stage.lot_project_commission_release_id = item.lot_project_commission_release_id
       INNER JOIN lot_project_commissions commission
@@ -41,21 +46,24 @@ export const getCommissionReleaseReceipt = async (req, res) => {
       // Releases predating receipt-at-payout can be paid but have no receipt item.
       // Return the actual authorized seller identity only for this exact paid stage;
       // users with receipt-upload permission may create the missing document later.
+      const hasTransferredPayees = await tableExists(connection, 'lot_project_transferred_release_payees');
       const [legacyRows] = await connection.query(`
         SELECT commission.accredited_seller_id, commission.sale_owner_accredited_seller_id,
-          commission.commission_rate_type, stage.actual_release_date
+          commission.commission_rate_type, stage.actual_release_date,
+          ${hasTransferredPayees ? 'original.original_payee_id' : 'NULL AS original_payee_id'}
         FROM lot_project_commission_releases stage
         INNER JOIN lot_project_commissions commission
           ON commission.lot_project_commission_id = stage.lot_project_commission_id
+        ${hasTransferredPayees ? 'LEFT JOIN lot_project_transferred_release_payees original ON original.release_id=stage.lot_project_commission_release_id' : ''}
         WHERE commission.lot_project_id = ? AND commission.lot_project_commission_id = ?
           AND stage.lot_project_commission_release_id = ?
           AND stage.release_status = 'Released'
         LIMIT 1`, [project.lot_project_id, commissionId, stageId]);
       const legacy = legacyRows[0];
       if (!legacy) return res.status(404).json({ success: false, message: 'Released commission milestone not found.' });
-      const sellerId = String(legacy.commission_rate_type || '').toLowerCase() === 'direct'
-        ? Number(legacy.sale_owner_accredited_seller_id || legacy.accredited_seller_id)
-        : Number(legacy.accredited_seller_id);
+      const sellerId = Number(legacy.original_payee_id || (String(legacy.commission_rate_type || '').toLowerCase() === 'direct'
+        ? legacy.sale_owner_accredited_seller_id || legacy.accredited_seller_id
+        : legacy.accredited_seller_id));
       return res.status(404).json({ success: false, code: 'RELEASE_RECEIPT_NOT_FOUND',
         message: 'This previously released milestone has no linked Proof of Income receipt. An authorized user can record its missing receipt without releasing the commission again.',
         legacyReceipt: { commissionId, releaseId: stageId, sellerId,
@@ -87,6 +95,8 @@ export const getCommissionReleaseReceipt = async (req, res) => {
     }));
     return res.json({ success: true, data: {
       accreditedSellerId: Number(row.accredited_seller_id),
+      payee: { full_name: row.payee_name, role: row.commission_role,
+        seller_group_type: row.payee_group_type, seller_group_name: row.payee_group_name },
       receipt: { receiptId: Number(row.lot_project_commission_receipt_id),
         bankName: row.bank_name, accountNumber: row.account_number,
         receiptDate: row.receipt_date, referenceNumber: row.reference_number,

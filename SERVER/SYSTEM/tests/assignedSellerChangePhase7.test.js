@@ -72,7 +72,8 @@ test('Review Center opens seller-change correction rather than commission-rate e
  const review=read('CLIENT/SYSTEM/src/pages/System/ReviewCenter.jsx');
  const profile=read('CLIENT/SYSTEM/src/pages/Lot_Projects/ListingProfile.jsx');
  const unit=read('CLIENT/SYSTEM/src/components/Lot_Projects/ListingProfileComponents/UnitStatus/UnitStatus.jsx');
- assert.match(review,/reviewActionKey === 'commission\.assigned_seller_change' \? 'seller_change_review' : 'commission_adjustment'/);
+ assert.match(review,/reviewActionKey === 'commission\.assigned_seller_change' \? 'seller_change_review'/);
+ assert.match(review,/reviewActionKey === 'commission\.adjust_unit_company_profit' \? 'company_profit_adjustment'/);
  assert.match(review,/Open Seller \/ Commission/);
  assert.match(profile,/autoOpenSellerChange=\{workflowAction === 'seller_change_review' && !reviewView\}/);
  assert.match(unit,/autoOpenSellerChange && canChangeAssignedSeller && !readOnly/);

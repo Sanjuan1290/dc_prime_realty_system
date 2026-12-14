@@ -33,6 +33,7 @@ export const REVIEW_ACTIONS = Object.freeze({
   'payment.penalty_waiver.create': { department: 'accounting', entityType: 'lot_project_penalty_schedule', label: 'Penalty waiver', headApprovalBefore: true },
   'payment.penalty_restore': { department: 'accounting', entityType: 'lot_project_penalty_schedule', label: 'Penalty waiver restore', headApprovalBefore: true },
   'commission.adjust_unit': { department: 'accounting', entityType: 'lot_project_commission_account', label: 'Unit commission adjustment', headApprovalBefore: true },
+  'commission.adjust_unit_company_profit': { department: 'accounting', entityType: 'lot_project_commission_account', label: 'Unit Company Profit adjustment', headApprovalBefore: true },
   'commission.assigned_seller_change': { department: 'accounting', entityType: 'lot_project_commission_account', label: 'Assigned seller changed', headApprovalBefore: true },
   'payment_proof.verify': { department: 'accounting', entityType: 'lot_project_payment_proof', label: 'Payment proof change', headApprovalBefore: false },
   'commission.release': { department: 'accounting', entityType: 'lot_project_commission', label: 'Commission release', headApprovalBefore: COMMISSION_STAGE_HEAD_APPROVAL_BEFORE.release },

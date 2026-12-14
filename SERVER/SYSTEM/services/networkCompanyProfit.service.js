@@ -22,13 +22,31 @@ export const loadNetworkCompanyProfitSummary = async (connection, { projectId, a
   }));
 };
 
+export async function loadNetworkCompanyProfitReleaseTerms(connection, profitIds) {
+  const byStage = new Map();
+  if (!profitIds.length || !(await tableExists(connection, 'lot_project_unit_company_profit_adjustments'))) return byStage;
+  const [versions] = await connection.query(
+    `SELECT old_rate, old_amount, before_stages FROM lot_project_unit_company_profit_adjustments
+      WHERE profit_account_id IN (?) ORDER BY id`, [profitIds]
+  );
+  for (const version of versions) {
+    const before = typeof version.before_stages === 'string' ? JSON.parse(version.before_stages) : version.before_stages;
+    for (const stage of before) {
+      if (stage.status === 'Released' && !byStage.has(Number(stage.id))) {
+        byStage.set(Number(stage.id), { companyProfitRate: Number(version.old_rate), totalProfit: Number(version.old_amount) });
+      }
+    }
+  }
+  return byStage;
+}
+
 // Called inside the existing reservation transaction, after seller commission lines
 // are created. UNIQUE(account, network) and UNIQUE(account, stage) guarantee idempotency.
 export const provisionNetworkCompanyProfit = async (connection, {
   projectId, listingId, clientProfileId, networkId, commissionBase,
-  companyProfitRate, sourceCommissionId,
+  companyProfitRate, companyProfitAmount, releasePlan, sourceCommissionId,
 } = {}) => {
-  if (!networkId || Number(companyProfitRate || 0) <= 0) return null;
+  if (!networkId || (Number(companyProfitRate || 0) <= 0 && Number(companyProfitAmount || 0) <= 0)) return null;
   if (!(await tableExists(connection, 'lot_project_network_profit_accounts'))) return null; // migration not deployed yet
   const [[network]] = await connection.query(
     `SELECT seller_group_id, seller_group_name, seller_group_type, broker_name, realty_name
@@ -43,7 +61,7 @@ export const provisionNetworkCompanyProfit = async (connection, {
   if (!account?.lot_project_account_id) return null;
   const rate = Number(companyProfitRate);
   const base = roundProfitMoney(commissionBase);
-  const gross = roundProfitMoney(base * rate / 100);
+  const gross = roundProfitMoney(companyProfitAmount ?? base * rate / 100);
   if (gross <= 0) return null;
   const payee = String(network.realty_name || network.broker_name || network.seller_group_name).trim();
   await connection.query(`
@@ -63,7 +81,7 @@ export const provisionNetworkCompanyProfit = async (connection, {
     [account.lot_project_account_id, networkId]
   );
   if (!profit) throw new Error('Could not load the Network Company Profit ledger.');
-  for (const stage of splitNetworkProfit(profit.gross_profit_snapshot)) {
+  for (const stage of releasePlan || splitNetworkProfit(profit.gross_profit_snapshot)) {
     await connection.query(`
       INSERT INTO lot_project_network_profit_releases
         (profit_account_id, release_stage, release_trigger_percent, release_percent, release_amount)

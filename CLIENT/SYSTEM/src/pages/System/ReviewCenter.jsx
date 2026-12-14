@@ -357,7 +357,8 @@ export const ReviewDetails = ({ reviewId, onClose, onChanged }) => {
                 : review?.entity_type === 'lot_project_signed_receipt'
                   ? 'signed_receipt_review'
                   : review?.entity_type === 'lot_project_commission_account'
-                    ? (reviewActionKey === 'commission.assigned_seller_change' ? 'seller_change_review' : 'commission_adjustment')
+                    ? (reviewActionKey === 'commission.assigned_seller_change' ? 'seller_change_review'
+                      : reviewActionKey === 'commission.adjust_unit_company_profit' ? 'company_profit_adjustment' : 'commission_adjustment')
                     : review?.entity_type === 'lot_project_penalty_schedule'
                       ? 'penalty_adjustment'
                       : review?.entity_type === 'lot_project_lmf_schedule'

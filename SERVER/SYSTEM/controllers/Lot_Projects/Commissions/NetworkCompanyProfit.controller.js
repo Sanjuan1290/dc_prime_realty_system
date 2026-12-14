@@ -7,6 +7,7 @@ import { writeAuditLog } from '../../System/auditLogs.controller.js';
 import { createOperationalReview } from '../../../services/operationalReview.service.js';
 import { validateReleaseReceiptDetails } from '../../../services/releaseReceiptDetails.js';
 import { roundProfitMoney } from '../../../services/networkCompanyProfitTerms.js';
+import { loadNetworkCompanyProfitReleaseTerms } from '../../../services/networkCompanyProfit.service.js';
 import { getNetworkProfitReleaseCalendar } from '../../../services/networkProfitReleaseCalendar.js';
 import { getUserProjectAccess } from '../../../services/projectAccess.service.js';
 
@@ -41,13 +42,14 @@ const getStages = async (connection, profitId) => {
        JOIN lot_project_network_profit_accounts profit ON profit.lot_project_account_id = c.lot_project_account_id
        JOIN accredited_sellers seller ON seller.accredited_seller_id = c.accredited_seller_id
        WHERE profit.id = pr.profit_account_id
-         AND seller.seller_group_id = profit.seller_group_id
+         AND (c.lot_project_commission_id = profit.source_commission_id OR seller.seller_group_id = profit.seller_group_id)
          AND cr.release_stage = pr.release_stage
-       ORDER BY c.lot_project_commission_id ASC LIMIT 1) AS source_stage_status
+       ORDER BY (c.lot_project_commission_id = profit.source_commission_id) DESC, c.lot_project_commission_id ASC LIMIT 1) AS source_stage_status
     FROM lot_project_network_profit_releases pr
     WHERE pr.profit_account_id = ?
     ORDER BY FIELD(pr.release_stage, '1st Release', '2nd Release', '3rd Release', '4th Release', 'Retention')`, [profitId]
   );
+  const terms = await loadNetworkCompanyProfitReleaseTerms(connection, [profitId]);
   return rows.map((stage) => ({
     id: Number(stage.id),
     stage: stage.release_stage,
@@ -56,7 +58,7 @@ const getStages = async (connection, profitId) => {
     amount: Number(stage.release_amount),
     status: stage.release_status,
     sourceStageStatus: stage.source_stage_status || 'Pending',
-    canRelease: stage.release_status === 'Pending' && allowedSourceStages.has(stage.source_stage_status),
+    canRelease: stage.release_status === 'Pending' && Number(stage.release_amount) > 0 && allowedSourceStages.has(stage.source_stage_status),
     actualReleaseDate: stage.actual_release_date,
     payeeName: stage.payee_name,
     paymentMethod: stage.payment_method,
@@ -64,6 +66,7 @@ const getStages = async (connection, profitId) => {
     bankName: stage.bank_name, accountNumber: stage.account_number,
     receiptDate: stage.receipt_date, witnessName: stage.witness_name,
     recordedAt: stage.release_recorded_at,
+    ...terms.get(Number(stage.id)),
   }));
 };
 
@@ -73,6 +76,7 @@ const mappedProfit = async (connection, profit, releaseDateInfo = null) => {
   return {
     id: Number(profit.id), accountId: Number(profit.lot_project_account_id),
     projectId: Number(profit.lot_project_id), networkId: Number(profit.seller_group_id),
+    sourceCommissionId: Number(profit.source_commission_id) || null,
     network: profit.network_name_snapshot, broker: profit.broker_name_snapshot,
     payee: profit.payee_name_snapshot, unit: profit.unit, buyer: profit.buyer,
     project: profit.project_name, accountReference: profit.account_reference,
@@ -165,6 +169,10 @@ export const releaseNetworkCompanyProfit = async (req, res) => {
       await connection.rollback(); inTransaction = false;
       return res.status(409).json({ success: false, message: 'This stage is already released, held, or unavailable. Refresh the record.' });
     }
+    if (Number(release.release_amount) <= 0) {
+      await connection.rollback(); inTransaction = false;
+      return res.status(409).json({ success: false, message: 'This Company Profit milestone has no amount to release.' });
+    }
     const reference = method === 'cash'
       ? makeCommissionCashReference({ date, unitCode: profit.unit, id: releaseId, kind: 'company' })
       : suppliedReference;
@@ -173,10 +181,10 @@ export const releaseNetworkCompanyProfit = async (req, res) => {
       FROM lot_project_commission_releases cr
       JOIN lot_project_commissions c ON c.lot_project_commission_id = cr.lot_project_commission_id
       JOIN accredited_sellers seller ON seller.accredited_seller_id = c.accredited_seller_id
-      WHERE c.lot_project_account_id = ? AND seller.seller_group_id = ?
+      WHERE c.lot_project_account_id = ? AND (c.lot_project_commission_id = ? OR seller.seller_group_id = ?)
         AND cr.release_stage = ?
-      ORDER BY c.lot_project_commission_id ASC LIMIT 1 FOR UPDATE`,
-      [profit.lot_project_account_id, profit.seller_group_id, release.release_stage]);
+      ORDER BY (c.lot_project_commission_id = ?) DESC, c.lot_project_commission_id ASC LIMIT 1 FOR UPDATE`,
+      [profit.lot_project_account_id, profit.source_commission_id, profit.seller_group_id, release.release_stage, profit.source_commission_id]);
     if (!allowedSourceStages.has(source?.release_status)) {
       await connection.rollback(); inTransaction = false;
       return res.status(409).json({ success: false, message: 'The corresponding commission milestone is not eligible yet. Refresh the commission progress.' });
@@ -254,6 +262,7 @@ export const getNetworkCompanyProfitAcknowledgments = async (req, res) => {
       WHERE r.release_status = 'Released'${projectFilter}
       ORDER BY r.release_recorded_at DESC, r.id DESC LIMIT 500
     `, access.allProjects ? [] : access.projectIds);
+    const terms = await loadNetworkCompanyProfitReleaseTerms(connection, [...new Set(rows.map(row => row.profit_id))]);
     return res.json({ success: true, data: rows.map((row) => ({
       profit: {
         id: Number(row.profit_id), accountId: Number(row.lot_project_account_id), projectId: Number(row.lot_project_id),
@@ -267,7 +276,7 @@ export const getNetworkCompanyProfitAcknowledgments = async (req, res) => {
         bankName: row.bank_name, accountNumber: row.account_number,
         receiptDate: row.receipt_date, witnessName: row.witness_name,
         actualReleaseDate: row.actual_release_date, payeeName: row.payee_name,
-        paymentMethod: row.payment_method, paymentReference: row.payment_reference },
+        paymentMethod: row.payment_method, paymentReference: row.payment_reference, ...terms.get(Number(row.release_id)) },
     })) });
   } catch (error) { return res.status(error.statusCode || 500).json({ success: false, message: getErrorMessage(error) }); }
   finally { connection.release(); }

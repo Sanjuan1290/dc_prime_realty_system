@@ -709,7 +709,7 @@ export const summarizeSellerIncomeRangeRows = (entries = []) => {
   return summary;
 };
 
-export const SELLER_INCOME_RANGE_QUERY = `
+const buildSellerIncomeRangeQuery = (hasTransferredPayees = false) => `
   SELECT *
   FROM (
     SELECT
@@ -757,10 +757,12 @@ export const SELLER_INCOME_RANGE_QUERY = `
     LEFT JOIN lot_project_commission_receipts receipt
       ON receipt.lot_project_commission_receipt_id = receipt_item.lot_project_commission_receipt_id
      AND receipt.receipt_status = 'active'
+    ${hasTransferredPayees ? 'LEFT JOIN lot_project_transferred_release_payees original ON original.release_id=r.lot_project_commission_release_id' : ''}
     WHERE (
-        c.accredited_seller_id = ?
+        COALESCE(receipt.accredited_seller_id, ${hasTransferredPayees ? 'original.original_payee_id,' : ''} c.accredited_seller_id) = ?
         OR (
-          c.commission_rate_type = 'direct'
+          receipt.accredited_seller_id IS NULL ${hasTransferredPayees ? 'AND original.original_payee_id IS NULL' : ''}
+          AND c.commission_rate_type = 'direct'
           AND c.sale_owner_accredited_seller_id = ?
         )
       )
@@ -809,6 +811,11 @@ export const SELLER_INCOME_RANGE_QUERY = `
         )
       )
       AND archived.actual_release_date BETWEEN ? AND ?
+      AND NOT EXISTS (
+        SELECT 1 FROM lot_project_commission_releases live
+        WHERE live.lot_project_commission_release_id=archived.source_commission_release_id
+          AND live.release_status='Released'
+      )
   ) income_rows
   ORDER BY actual_release_date ASC,
     lot_project_name ASC,
@@ -816,6 +823,7 @@ export const SELLER_INCOME_RANGE_QUERY = `
     FIELD(release_stage, '1st Release', '2nd Release', '3rd Release', '4th Release', 'Retention') ASC,
     lot_project_commission_release_id ASC
 `;
+export const SELLER_INCOME_RANGE_QUERY = buildSellerIncomeRangeQuery();
 
 const mapReleaseForReceipt = (row = {}) => {
   const triggerPercent = Number(row.release_trigger_percent || 0);
@@ -941,6 +949,7 @@ const loadSellerReceiptData = async (connection, sellerId) => {
   const seller = await getSellerReceiptIdentity(connection, sellerId);
   if (!seller) return null;
 
+  const hasTransferredPayees = await tableExists(connection, 'lot_project_transferred_release_payees');
   const [availableRows] = await connection.query(
     `
       SELECT
@@ -981,10 +990,11 @@ const loadSellerReceiptData = async (connection, sellerId) => {
         ON cp.lot_project_client_profile_id = c.lot_project_client_profile_id
       LEFT JOIN lot_project_commission_receipt_items receipt_item
         ON receipt_item.lot_project_commission_release_id = r.lot_project_commission_release_id
+      ${hasTransferredPayees ? 'LEFT JOIN lot_project_transferred_release_payees original ON original.release_id=r.lot_project_commission_release_id' : ''}
       WHERE (
-          c.accredited_seller_id = ?
+          ${hasTransferredPayees ? 'COALESCE(original.original_payee_id,c.accredited_seller_id)' : 'c.accredited_seller_id'} = ?
           OR (
-            c.commission_rate_type = 'direct'
+            ${hasTransferredPayees ? 'original.original_payee_id IS NULL AND' : ''} c.commission_rate_type = 'direct'
             AND c.sale_owner_accredited_seller_id = ?
           )
         )
@@ -1262,7 +1272,8 @@ export const getAccreditedSellerIncomeRangeReport = async (req, res) => {
     if (!seller) return res.status(404).json({ message: 'Accredited seller not found.' });
 
     const [rows] = await connection.query(
-      SELLER_INCOME_RANGE_QUERY,
+      await tableExists(connection, 'lot_project_transferred_release_payees')
+        ? buildSellerIncomeRangeQuery(true) : SELLER_INCOME_RANGE_QUERY,
       [
         sellerId,
         sellerId,
@@ -1332,6 +1343,7 @@ export const createAccreditedSellerProofOfIncomeReceipt = async (req, res) => {
     if (!seller) throw Object.assign(new Error('Accredited seller not found.'), { statusCode: 404 });
 
     const placeholders = releaseIds.map(() => '?').join(', ');
+    const hasTransferredPayees = await tableExists(connection,'lot_project_transferred_release_payees');
     const [releaseRows] = await connection.query(
       `
         SELECT
@@ -1356,7 +1368,8 @@ export const createAccreditedSellerProofOfIncomeReceipt = async (req, res) => {
           r.net_release_amount,
           r.release_status,
           r.actual_release_date,
-          receipt_item.lot_project_commission_receipt_item_id
+          receipt_item.lot_project_commission_receipt_item_id,
+          ${hasTransferredPayees ? 'original.original_payee_id' : 'NULL AS original_payee_id'}
         FROM lot_project_commission_releases r
         INNER JOIN lot_project_commissions c
           ON c.lot_project_commission_id = r.lot_project_commission_id
@@ -1368,6 +1381,7 @@ export const createAccreditedSellerProofOfIncomeReceipt = async (req, res) => {
           ON cp.lot_project_client_profile_id = c.lot_project_client_profile_id
         LEFT JOIN lot_project_commission_receipt_items receipt_item
           ON receipt_item.lot_project_commission_release_id = r.lot_project_commission_release_id
+        ${hasTransferredPayees ? 'LEFT JOIN lot_project_transferred_release_payees original ON original.release_id=r.lot_project_commission_release_id' : ''}
         WHERE r.lot_project_commission_release_id IN (${placeholders})
         FOR UPDATE
       `,
@@ -1390,7 +1404,7 @@ export const createAccreditedSellerProofOfIncomeReceipt = async (req, res) => {
     }
 
     const invalidRow = releaseRows.find((row) => {
-      const belongsToSeller =
+      const belongsToSeller = row.original_payee_id ? Number(row.original_payee_id) === sellerId :
         Number(row.accredited_seller_id) === sellerId ||
         (
           row.commission_rate_type === 'direct' &&

@@ -68,6 +68,8 @@ export const releaseAllInHouseMilestone = async (req, res) => {
     if (!company) throw problem('Company Profit milestone not found.');
     if (!['Pending','Released'].includes(company.release_status))
       throw problem(`Company Profit ${stage} is on hold or unavailable.`);
+    if (company.release_status === 'Pending' && Number(company.release_amount) <= 0)
+      throw problem('This Company Profit milestone has no amount to release. Use the seller release actions for this milestone.');
 
     // Discover the entire authoritative set of recipients from the saved account,
     // not the user-submitted dropdown. No other Network/account can be included.
@@ -79,8 +81,8 @@ export const releaseAllInHouseMilestone = async (req, res) => {
       FROM lot_project_commissions c
       JOIN accredited_sellers s ON s.accredited_seller_id=c.accredited_seller_id
       LEFT JOIN users u ON u.id=s.user_id
-      WHERE c.lot_project_id=? AND c.lot_project_account_id=? AND s.seller_group_id=?
-      ORDER BY c.lot_project_commission_id`, [project.lot_project_id,profit.lot_project_account_id,profit.seller_group_id]);
+      WHERE c.lot_project_id=? AND c.lot_project_account_id=? AND (s.seller_group_id=? OR c.lot_project_commission_id=?)
+      ORDER BY c.lot_project_commission_id`, [project.lot_project_id,profit.lot_project_account_id,profit.seller_group_id,profit.source_commission_id]);
     if (!sellers.length) throw problem('No saved seller commissions found for this Network/account.');
     if (sellers.some(s=>!['division_manager','sales_director','unit_manager','sales_agent'].includes(s.role)))
       throw problem('A recipient has an unexpected In-House role. Review the account before releasing.');

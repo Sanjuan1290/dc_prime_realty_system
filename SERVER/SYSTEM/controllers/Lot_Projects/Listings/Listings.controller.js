@@ -856,6 +856,7 @@ const archiveListingSaleDataForAvailable = async (
     (await tableExists(connection, 'lot_project_commission_releases')) &&
     (await tableExists(connection, 'lot_project_commissions'))
   ) {
+    const hasTransferredPayees = await tableExists(connection, 'lot_project_transferred_release_payees');
     await connection.query(
       `
         INSERT IGNORE INTO lot_project_archived_commission_releases (
@@ -907,8 +908,8 @@ const archiveListingSaleDataForAvailable = async (
           c.lot_project_id,
           c.lot_project_listing_id,
           c.lot_project_client_profile_id,
-          c.accredited_seller_id,
-          c.sale_owner_accredited_seller_id,
+          COALESCE(receipt.accredited_seller_id, ${hasTransferredPayees ? 'original.original_payee_id,' : ''} c.accredited_seller_id),
+          COALESCE(receipt.accredited_seller_id, ${hasTransferredPayees ? 'original.original_payee_id,' : ''} c.sale_owner_accredited_seller_id),
           p.lot_project_name,
           p.lot_project_location,
           l.lot_project_listing_unit_id,
@@ -950,6 +951,7 @@ const archiveListingSaleDataForAvailable = async (
           ON item.lot_project_commission_release_id = r.lot_project_commission_release_id
         LEFT JOIN lot_project_commission_receipts receipt
           ON receipt.lot_project_commission_receipt_id = item.lot_project_commission_receipt_id
+        ${hasTransferredPayees ? 'LEFT JOIN lot_project_transferred_release_payees original ON original.release_id=r.lot_project_commission_release_id' : ''}
         LEFT JOIN users creator
           ON creator.id = receipt.created_by_user_id
         WHERE c.lot_project_client_profile_id = ?

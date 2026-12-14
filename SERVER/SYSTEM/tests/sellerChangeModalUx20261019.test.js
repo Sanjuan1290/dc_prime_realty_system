@@ -57,7 +57,7 @@ test('changed commission rates and missing roles are highlighted without recompu
 })
 
 test('new seller preview includes current reporting chain only, while protected authorization uses the unchanged fingerprint',()=>{
-  assert.match(controller, /reportsUnder:result\.preview\.hierarchy\[index\+1\]/)
+  assert.match(controller, /reportsUnder:result\.preview\.hierarchy\?\.\[index\+1\]/)
   assert.match(controller, /fingerprint:result\.fingerprint/)
   assert.match(modal, /fingerprint: preview\.fingerprint/)
   assert.match(modal, /Email Verification Code/)

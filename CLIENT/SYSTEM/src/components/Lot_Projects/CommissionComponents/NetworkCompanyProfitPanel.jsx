@@ -23,8 +23,8 @@ export const NetworkProfitAcknowledgement = ({ profit, stage, onClose }) => {
     receipt={{ receiptDate: stage.receiptDate || stage.actualReleaseDate,
       bankName: stage.bankName, accountNumber: stage.accountNumber,
       referenceNumber: stage.paymentReference, witnessName: stage.witnessName,
-      unitId: profit.unit, buyerName: profit.buyer, grossCommission: profit.totalProfit,
-      commissionRate: profit.companyProfitRate, commissionRole: 'network_company_profit',
+      unitId: profit.unit, buyerName: profit.buyer, grossCommission: stage.totalProfit ?? profit.totalProfit,
+      commissionRate: stage.companyProfitRate ?? profit.companyProfitRate, commissionRole: 'network_company_profit',
       totalAmount: stage.amount, releasePercent: Number(stage.releasePercent),
       cumulativeTargetPercent: Number(stage.triggerPercent),
       releases: [{ stage: stage.stage, releasePercent: stage.releasePercent,
@@ -90,8 +90,8 @@ export default function NetworkCompanyProfitPanel({ projectSlug, canRelease = fa
           seller:{full_name:stage.payeeName || profit.payee,payee_name:stage.payeeName || profit.payee,role:'network_company_profit'},
           receipt:{receiptDate:stage.receiptDate || stage.actualReleaseDate,bankName:stage.bankName,
             accountNumber:stage.accountNumber,referenceNumber:stage.paymentReference,witnessName:stage.witnessName,
-            unitId:profit.unit,buyerName:profit.buyer,grossCommission:profit.totalProfit,
-            commissionRate:profit.companyProfitRate,commissionRole:'network_company_profit',totalAmount:stage.amount,
+            unitId:profit.unit,buyerName:profit.buyer,grossCommission:stage.totalProfit ?? profit.totalProfit,
+            commissionRate:stage.companyProfitRate ?? profit.companyProfitRate,commissionRole:'network_company_profit',totalAmount:stage.amount,
             releasePercent:stage.releasePercent,cumulativeTargetPercent:stage.triggerPercent,
             releases:[{stage:stage.stage,releasePercent:stage.releasePercent,triggerPercent:stage.triggerPercent}]}})
       }
@@ -102,7 +102,7 @@ export default function NetworkCompanyProfitPanel({ projectSlug, canRelease = fa
         const receipt=response?.data?.receipt
         if (!receipt?.receiptId) throw new Error(`${seller.seller}: receipt not found. Print individually after linking the missing receipt.`)
         receipts.push({key:`seller:${seller.commissionId||seller.id}`,
-          seller:{full_name:seller.seller,role:seller.rawRole,seller_group_name:seller.sellerGroup,
+          seller:response.data.payee || {full_name:seller.seller,role:seller.rawRole,seller_group_name:seller.sellerGroup,
             seller_group_type:seller.sellerGroupType},receipt})
       }
       if (!receipts.length) throw new Error('No released acknowledgments are available for this milestone.')

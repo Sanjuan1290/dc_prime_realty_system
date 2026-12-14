@@ -371,7 +371,7 @@ const ReleaseDetailsModal = ({ commissionGroup, projectSlug, onClose, onAction, 
         setSellerSignedChoice({ receiptId: payload.receipt.receiptId, sellerId: payload.accreditedSellerId, stage: stage.stage })
       } else {
         setSellerReceiptChoice({ receipt: payload.receipt,
-          seller: { full_name: commission.seller, role: commission.rawRole,
+          seller: payload.payee || { full_name: commission.seller, role: commission.rawRole,
             seller_group_type: commission.sellerGroupType, seller_group_name: commission.sellerGroup } })
       }
     } catch (error) {
@@ -599,7 +599,8 @@ const ReleaseDetailsModal = ({ commissionGroup, projectSlug, onClose, onAction, 
               canRelease={canRelease}
               canUnhold={canUnhold}
               paymentPercent={commissionGroup?.paymentPercent ?? commission.paymentPercent ?? 0}
-              sellers={sellers.filter(seller => Number(seller.sellerGroupId) === Number(selectedProfit.networkId))}
+              sellers={sellers.filter(seller => Number(seller.sellerGroupId) === Number(selectedProfit.networkId)
+                || Number(seller.commissionId || seller.id) === selectedProfit.sourceCommissionId)}
             />
           ) : selectedBeneficiary.startsWith('company:') ? (
             <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm font-semibold text-amber-900">This Company Profit record is no longer available for this buyer account. Select a seller or refresh the page.</p>

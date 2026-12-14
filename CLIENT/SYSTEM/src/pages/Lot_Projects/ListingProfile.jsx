@@ -438,6 +438,21 @@ const ListingProfile = () => {
     queryClient.invalidateQueries({ queryKey: ['lot-listing-profile', projectSlug, listingId] })
     queryClient.invalidateQueries({ queryKey: ['lot-commissions', projectSlug] })
     queryClient.invalidateQueries({ queryKey: ['lot-dashboard', projectSlug] })
+    queryClient.invalidateQueries({ queryKey: ['system-reports-accredited-seller-roster'] })
+    return result
+  }
+  const adjustUnitCompanyProfit = async (action, payload) => {
+    const result = await useFetchPost(
+      `/projects/lot-projects/${projectSlug}/listings/${listingId}/adjust-company-profit/${action}`,
+      payload, { confirmationHandled: 'compact' }
+    )
+    if (action === 'apply') {
+      setAlert({ type: 'success', message: result.message })
+      queryClient.invalidateQueries({ queryKey: ['lot-listing-profile', projectSlug, listingId] })
+      queryClient.invalidateQueries({ queryKey: ['network-company-profit', projectSlug] })
+      queryClient.invalidateQueries({ queryKey: ['lot-commissions', projectSlug] })
+      queryClient.invalidateQueries({ queryKey: ['lot-dashboard', projectSlug] })
+    }
     return result
   }
 
@@ -980,6 +995,8 @@ const ListingProfile = () => {
           onPreviewSellerChange={previewSellerChange}
           onRequestSellerChange={requestSellerChange}
           onConfirmSellerChange={confirmSellerChange}
+          onCompanyProfitAction={adjustUnitCompanyProfit}
+          autoOpenCompanyProfit={workflowAction === 'company_profit_adjustment'}
           canManageCancellation={canManageCancellation}
           canSettleCancellation={canSettleCancellation}
           canReleaseCancelledUnit={canReleaseCancelledUnit}

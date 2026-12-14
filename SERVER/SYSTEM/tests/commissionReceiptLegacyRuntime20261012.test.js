@@ -12,7 +12,7 @@ const source = readFileSync(resolve(root, 'SERVER/SYSTEM/controllers/Lot_Project
 
 const fakeRequest = { params: { projectSlug: 'bailen-project', commissionId: '8', releaseId: '11' } };
 
-const exercise = async (queryRows) => {
+const exercise = async (queryRows, hasTransferHistory = false) => {
   const events = [];
   const db = { getConnection: async () => ({
     query: async (sql, params) => {
@@ -21,7 +21,8 @@ const exercise = async (queryRows) => {
     },
     release: () => events.push({released: true}),
   }) };
-  const context = { db, getProjectBySlug: async () => ({lot_project_id: 13}), getErrorMessage: (err) => err.message };
+  const context = { db, getProjectBySlug: async () => ({lot_project_id: 13}), getErrorMessage: (err) => err.message,
+    tableExists: async () => hasTransferHistory };
   runInNewContext(source, context, {filename: 'CommissionReleaseReceipt.controller.js'});
   const result = {status: 200};
   const res = {
@@ -47,6 +48,12 @@ test('unpaid stage does not expose a path for a historical receipt', async () =>
   assert.equal(outcome.status, 404);
   assert.equal(outcome.data.legacyReceipt, undefined);
   assert.equal(outcome.events.at(-1).released, true);
+});
+
+test('a transferred paid stage keeps its original receipt payee', async () => {
+  const outcome = await exercise([[], [{accredited_seller_id: 25, original_payee_id: 18}]], true);
+  assert.equal(outcome.status, 404);
+  assert.equal(outcome.data.legacyReceipt.sellerId, 18);
 });
 
 test('a receipt covering two paid milestones prints both and preserves its total', async () => {

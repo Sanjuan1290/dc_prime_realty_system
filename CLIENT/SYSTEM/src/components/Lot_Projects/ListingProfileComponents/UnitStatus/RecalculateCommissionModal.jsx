@@ -34,6 +34,7 @@ const RecalculateCommissionModal = ({
   onClose,
   onRequestCode,
   onConfirm,
+  onOpenCompanyProfit,
 }) => {
   const currentHierarchy = useMemo(
     () => (Array.isArray(commissionState.currentHierarchy) ? commissionState.currentHierarchy : []),
@@ -202,7 +203,11 @@ const RecalculateCommissionModal = ({
           />
 
           <section aria-label="Network Company Profit" className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-            <h3 className="text-sm font-black text-slate-950">Network Company Profit</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-black text-slate-950">Network Company Profit</h3>
+              {onOpenCompanyProfit && <button type="button" onClick={onOpenCompanyProfit} disabled={busy}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-blue-800 disabled:opacity-50">Adjust Unit Company Profit</button>}
+            </div>
             {Array.isArray(companyProfit) ? (
               companyProfit.length ? (
                 <ul className="mt-2 divide-y divide-slate-200">
@@ -215,7 +220,7 @@ const RecalculateCommissionModal = ({
                 </ul>
               ) : <p className="mt-1 text-sm text-slate-600">No Company Profit payout is recorded for this buyer account.</p>
             ) : <p className="mt-1 text-sm text-slate-600">Company Profit information is unavailable.</p>}
-            <p className="mt-1 text-xs text-slate-600">Company Profit has its own payout record in Commissions. This form adjusts seller rates.</p>
+            <p className="mt-1 text-xs text-slate-600">Adjust this unit’s Company Profit separately. Payouts are recorded in Commissions.</p>
           </section>
 
           {!requestData ? (

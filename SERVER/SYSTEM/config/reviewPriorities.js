@@ -15,6 +15,7 @@ export const REVIEW_ACTION_PRIORITIES = Object.freeze({
   'payment.penalty_waiver.create': 'high',
   'payment.penalty_restore': 'high',
   'commission.adjust_unit': 'high',
+  'commission.adjust_unit_company_profit': 'high',
   'commission.assigned_seller_change': 'high',
   'payment_proof.verify': 'normal',
   'commission.release': 'high',

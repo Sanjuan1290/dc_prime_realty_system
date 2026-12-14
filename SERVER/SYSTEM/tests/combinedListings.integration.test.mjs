@@ -66,6 +66,9 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   const attributionMigration = await readFile(new URL('../migrations/20261213_sales_report_attribution.sql', import.meta.url), 'utf8');
   await admin.query(attributionMigration);
   await admin.query(attributionMigration);
+  const unitProfitMigration = await readFile(new URL('../migrations/20261214_unit_company_profit_adjustments.sql', import.meta.url), 'utf8');
+  await admin.query(unitProfitMigration);
+  await admin.query(unitProfitMigration);
   await admin.query("CREATE USER 'qa_combined_listings'@'127.0.0.1' IDENTIFIED BY ?", [password]);
   userCreated = true;
   await admin.query("GRANT ALL ON dc_prime_combined_listings_qa.* TO 'qa_combined_listings'@'127.0.0.1'");
@@ -742,5 +745,134 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
     const headApplied = await call(deleteLotProjectListingPayment, { params: headParams, actor: head, body: { reason } });
     ok(headApplied);
     assert.equal(headApplied.review.status, 'pending_auditor_review');
+
+    await qa.test('seller transfers and unit profit approvals preserve payout history', async () => {
+      const { getAssignedSellerChangeOptions, previewAssignedSellerChange, requestAssignedSellerChange, confirmAssignedSellerChange } =
+        await import('../controllers/Lot_Projects/ListingProfile/AssignedSellerChange.controller.js');
+      const { adjustUnitCompanyProfit } = await import('../controllers/Lot_Projects/ListingProfile/UnitCompanyProfit.controller.js');
+      const { getCommissionReleaseReceipt } = await import('../controllers/Lot_Projects/Commissions/CommissionReleaseReceipt.controller.js');
+      const { loadNetworkCompanyProfitReleaseTerms } = await import('../services/networkCompanyProfit.service.js');
+      const { loadProjectPerformance } = await import('../controllers/Lot_Projects/Dashboard/reportPerformance.service.js');
+      const createPartner = async (name) => {
+        const user = await actorFor('external_group', name);
+        const [network] = await admin.query(
+          "INSERT INTO seller_groups(seller_group_name,seller_group_type,seller_group_external_account_user_id) VALUES (?,'external',?)", [name,user.id]
+        );
+        await admin.query("INSERT INTO seller_group_lot_project_rates(seller_group_id,lot_project_id,commission_structure_type,seller_group_pool_rate) VALUES (?,?,'external',8)",
+          [network.insertId,correctionProject.insertId]);
+        const [partner] = await admin.query('INSERT INTO accredited_sellers(user_id,seller_group_id) VALUES (?,?)',[user.id,network.insertId]);
+        return partner.insertId;
+      };
+      const partner = await createPartner('commission-partner');
+      const secondPartner = await createPartner('commission-second-partner');
+      const makeBuyerAccount = async unitCode => {
+        const [listing] = await admin.query(
+          `INSERT INTO lot_project_listings(lot_project_id,lot_project_listing_unit_id,lot_project_listing_unit_type,
+            lot_project_listing_area_sqm,lot_project_listing_price_per_sqm,lot_project_listing_installment_price_per_sqm,
+            lot_project_listing_cash_price_per_sqm,lot_project_listing_reservation_fee)
+           VALUES (?,?,'Inner',100,4000,4000,3900,50000)`, [correctionProject.insertId,unitCode]
+        );
+        const listingParams = {...params,listingId:listing.insertId};
+        const result = await call(reserveLotProjectListing,{params:listingParams,body:{
+          clientProfile:body.clientProfile,reservation:{paymentTerms:{sellerId:seller.insertId,reservationFee:50000,modeOfPayment:'cash'}},
+        }});
+        ok(result,201);
+        return {params:listingParams,accountId:result.account_id,profileId:result.client_profile_id};
+      };
+      const approve = id => call(reviewProtectedChangeRequest,{
+        actor:head,params:{requestId:id},body:{decision:'approve'},
+      });
+      const beforePayment = await makeBuyerAccount('QC-2');
+      const financial = await makeBuyerAccount('QC-3');
+      const prepare = async (account, newSellerId, actor = staff) => {
+        const proposal = {accountId:account.accountId,newSellerId};
+        const preview = ok(await call(previewAssignedSellerChange,{ actor, params:account.params,body:proposal }));
+        return {preview,body:{...proposal,fingerprint:preview.fingerprint,reason:'Correct the assigned seller on this synthetic account.'}};
+      };
+      const normal = await prepare(beforePayment,partner,head);
+      assert.equal(normal.preview.protectedTransfer,false);
+      assert.equal(ok(await call(requestAssignedSellerChange,{actor:head,params:beforePayment.params,body:normal.body})).directHeadApproval,true);
+      ok(await call(confirmAssignedSellerChange,{actor:head,params:beforePayment.params,body:normal.body}));
+      const [[feeRow]] = await admin.query("SELECT lot_project_payment_schedule_id AS id FROM lot_project_payment_schedules WHERE lot_project_account_id=? AND description LIKE '%Reservation%'", [financial.accountId]);
+      const recorded = await call(createLotProjectListingPayment,{actor:head,params:financial.params,body:{
+        amount:50000,paymentType:'reservation',method:'Cash',soaRowId:feeRow.id,requestKey:'financial-reassignment-qa',
+      }});
+      ok(recorded,201);
+      const [[commission]] = await admin.query("SELECT lot_project_commission_id AS id,gross_commission_amount AS gross FROM lot_project_commissions WHERE lot_project_account_id=?", [financial.accountId]);
+      const paymentSnapshot = async () => (await admin.query('SELECT * FROM lot_project_payments WHERE lot_project_payment_id=?',[recorded.payment_id]))[0];
+      const paymentBefore = await paymentSnapshot();
+      assert.equal(ok(await call(getAssignedSellerChangeOptions,{ actor:staff,params:financial.params,query:{accountId:financial.accountId} })).protectedTransfer,true);
+      const paid = await prepare(financial,partner);
+      assert.equal(paid.preview.hasCommissionRelease,false);
+      const paidApproval = ok(await call(requestAssignedSellerChange,{actor:staff,params:financial.params,body:paid.body}));
+      const competing = await prepare(financial,secondPartner,otherStaff);
+      assert.equal((await call(requestAssignedSellerChange,{actor:otherStaff,params:financial.params,body:competing.body})).status,409);
+      ok(await approve(paidApproval.approvalRequestId));
+      const first = await call(confirmAssignedSellerChange,{ actor:staff,params:financial.params,body:{...paid.body,approvalRequestId:paidApproval.approvalRequestId} });
+      assert.equal(ok(first).workflow.status,'pending_auditor_review');
+
+      const releaseSnapshot = async () => (await admin.query('SELECT * FROM lot_project_commission_releases WHERE lot_project_commission_id=? ORDER BY lot_project_commission_release_id',[commission.id]))[0];
+      await admin.query("UPDATE lot_project_commission_releases SET release_status='Released',actual_release_date=? WHERE lot_project_commission_id=? AND release_stage IN ('1st Release','2nd Release')",
+        [reportDate,commission.id]);
+      const stagesBefore = await releaseSnapshot();
+      const [receipt] = await admin.query(`INSERT INTO lot_project_commission_receipts(lot_project_id,lot_project_listing_id,
+        lot_project_client_profile_id,lot_project_account_id,lot_project_commission_id,accredited_seller_id,bank_name,account_number,
+        receipt_date,reference_number,witness_name,total_amount) VALUES (?,?,?,?,?,?,'QA Bank','QA-ACCOUNT',?,'QA-ORIGINAL-PAYOUT','QA Witness',?)`,
+        [correctionProject.insertId,financial.params.listingId,financial.profileId,financial.accountId,commission.id,partner,reportDate,stagesBefore[1].net_release_amount]);
+      await admin.query('INSERT INTO lot_project_commission_receipt_items(lot_project_commission_receipt_id,lot_project_commission_release_id,release_amount) VALUES (?,?,?)',
+        [receipt.insertId,stagesBefore[1].lot_project_commission_release_id,stagesBefore[1].net_release_amount]);
+      const released = await prepare(financial,secondPartner);
+      assert.equal(released.preview.hasCommissionRelease,true);
+      assert.equal(released.preview.impact.commissionReleases.filter(stage=>stage.status==='Released').length,2);
+      const approval = ok(await call(requestAssignedSellerChange,{actor:staff,params:financial.params,body:released.body}));
+      ok(await approve(approval.approvalRequestId));
+      const confirm = () => call(confirmAssignedSellerChange,{actor:staff,params:financial.params,body:{...released.body,approvalRequestId:approval.approvalRequestId}});
+      assert.equal(ok(await confirm()).workflow.status,'pending_auditor_review');
+      assert.equal((await confirm()).alreadyApplied,true);
+      assert.deepEqual(await releaseSnapshot(),stagesBefore);
+      assert.deepEqual(await paymentSnapshot(),paymentBefore);
+      const [[current]] = await admin.query('SELECT lot_project_commission_id AS id,accredited_seller_id AS seller,gross_commission_amount AS gross FROM lot_project_commissions WHERE lot_project_account_id=?',[financial.accountId]);
+      assert.deepEqual(current,{id:commission.id,seller:secondPartner,gross:commission.gross});
+      const receiptResponse = await call(getCommissionReleaseReceipt,{params:{...financial.params,commissionId:commission.id,releaseId:stagesBefore[0].lot_project_commission_release_id}});
+      assert.equal(receiptResponse.legacyReceipt.sellerId,partner);
+      const linkedReceipt = ok(await call(getCommissionReleaseReceipt,{params:{...financial.params,commissionId:commission.id,releaseId:stagesBefore[1].lot_project_commission_release_id}}));
+      assert.equal(linkedReceipt.accreditedSellerId,partner);
+      assert.equal(linkedReceipt.receipt.referenceNumber,'QA-ORIGINAL-PAYOUT');
+      const report = await loadProjectPerformance(admin,correctionProject.insertId,reportDate,reportDate);
+      assert.equal(report.sellerPerformance.find(row=>row.id===secondPartner).grossCommission,Number(commission.gross));
+
+      const profitId = await provisionNetworkCompanyProfit(admin,{
+        projectId:correctionProject.insertId,listingId:financial.params.listingId,clientProfileId:financial.profileId,
+        networkId:profitNetwork.insertId,commissionBase:1000000,companyProfitRate:1,sourceCommissionId:commission.id,
+      });
+      const profitStages = async () => (await admin.query('SELECT * FROM lot_project_network_profit_releases WHERE profit_account_id=? ORDER BY id',[profitId]))[0];
+      await admin.query("UPDATE lot_project_network_profit_releases SET release_status='Released',actual_release_date=?,payment_reference='QA-COMPANY-RECEIPT' WHERE profit_account_id=? AND release_stage='1st Release'",[reportDate,profitId]);
+      const priorProfitStages = await profitStages();
+      const profitAction = (action, payload) => call(adjustUnitCompanyProfit,{actor:staff,
+        params:{...financial.params,action},body:{accountId:financial.accountId,profitId,basis:'rate',value:'2',...payload}});
+      const plan = ok(await profitAction('preview'));
+      assert.equal(plan.amount,20000);
+      assert.equal(plan.lockedAmount,2000);
+      const proposal = {fingerprint:plan.fingerprint,reason:'Synthetic unit-level Company Profit agreement.'};
+      const profitApproval = ok(await profitAction('request',proposal));
+      ok(await approve(profitApproval.approvalRequestId));
+      const applyProfit = () => profitAction('apply',{...proposal,approvalRequestId:profitApproval.approvalRequestId});
+      assert.equal(ok(await applyProfit()).review.status,'pending_auditor_review');
+      assert.equal((await applyProfit()).alreadyApplied,true);
+      const currentProfitStages = await profitStages();
+      assert.deepEqual(currentProfitStages[0],priorProfitStages[0]);
+      assert.deepEqual(currentProfitStages.map(stage=>stage.id),priorProfitStages.map(stage=>stage.id));
+      assert.equal(currentProfitStages.reduce((sum,stage)=>sum+Number(stage.release_amount),0),20000);
+      const receipts = await loadNetworkCompanyProfitReleaseTerms(admin,[profitId]);
+      assert.deepEqual(receipts.get(Number(priorProfitStages[0].id)),{companyProfitRate:1,totalProfit:10000});
+      const historicalDate = '2026-01-15';
+      await admin.query("UPDATE lot_project_accounts SET reservation_date=? WHERE lot_project_account_id=?", [historicalDate,financial.accountId]);
+      const historical = await loadProjectPerformance(admin,correctionProject.insertId,historicalDate,historicalDate,{hasProfitAdjustments:true});
+      assert.equal(historical.groupPerformance.find(row=>row.id===profitNetwork.insertId).companyProfit,10000);
+      const currentProfitReport = await loadProjectPerformance(admin,correctionProject.insertId,historicalDate,reportDate,{hasProfitAdjustments:true});
+      assert.equal(currentProfitReport.groupPerformance.find(row=>row.id===profitNetwork.insertId).companyProfit,20000);
+      const other = ok(await call(profileHandlers.getLotProjectListingProfile,{params:beforePayment.params}));
+      assert.deepEqual(other.listing.commissionAdjustment.companyProfit,[]);
+    });
   });
 });

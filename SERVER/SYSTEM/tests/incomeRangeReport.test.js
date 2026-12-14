@@ -130,7 +130,7 @@ test('second release keeps a 20 percent tranche and exposes the 40 percent cumul
 test('income range query filters released stages by actual release date', () => {
   assert.match(SELLER_INCOME_RANGE_QUERY, /r\.release_status = 'Released'/);
   assert.match(SELLER_INCOME_RANGE_QUERY, /r\.actual_release_date BETWEEN \? AND \?/);
-  assert.match(SELLER_INCOME_RANGE_QUERY, /c\.accredited_seller_id = \?/);
+  assert.match(SELLER_INCOME_RANGE_QUERY, /COALESCE\(receipt\.accredited_seller_id,\s*c\.accredited_seller_id\) = \?/);
   assert.match(SELLER_INCOME_RANGE_QUERY, /c\.sale_owner_accredited_seller_id = \?/);
   assert.match(SELLER_INCOME_RANGE_QUERY, /c\.commission_rate_type = 'direct'/);
   assert.match(SELLER_INCOME_RANGE_QUERY, /commission_rate_type/);

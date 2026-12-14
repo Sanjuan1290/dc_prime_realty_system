@@ -67,6 +67,7 @@ import {
   unholdLotProjectListing,
 } from '../../controllers/Lot_Projects/ListingProfile/ListingProfile.controller.js';
 import { getAssignedSellerChangeOptions, previewAssignedSellerChange, requestAssignedSellerChange, confirmAssignedSellerChange } from '../../controllers/Lot_Projects/ListingProfile/AssignedSellerChange.controller.js';
+import { adjustUnitCompanyProfit } from '../../controllers/Lot_Projects/ListingProfile/UnitCompanyProfit.controller.js';
 import { updateLotProjectClientProfile } from '../../controllers/Lot_Projects/ListingProfile/ClientProfile.controller.js';
 import { reserveLotProjectListing } from '../../controllers/Lot_Projects/ListingProfile/ReserveListing.controller.js';
 import {
@@ -257,6 +258,7 @@ router.get('/lot-projects/:projectSlug/listings/:listingId/change-seller/options
 router.post('/lot-projects/:projectSlug/listings/:listingId/change-seller/preview', requirePermission(PERMISSIONS.LOT_ASSIGNED_SELLER_EDIT), previewAssignedSellerChange);
 router.post('/lot-projects/:projectSlug/listings/:listingId/change-seller/request', requirePermission(PERMISSIONS.LOT_ASSIGNED_SELLER_EDIT), requestAssignedSellerChange);
 router.post('/lot-projects/:projectSlug/listings/:listingId/change-seller/confirm', requirePermission(PERMISSIONS.LOT_ASSIGNED_SELLER_EDIT), confirmAssignedSellerChange);
+router.post('/lot-projects/:projectSlug/listings/:listingId/adjust-company-profit/:action', requirePermission(PERMISSIONS.LOT_COMMISSIONS_ADJUST), adjustUnitCompanyProfit);
 router.get('/lot-projects/:projectSlug', requirePermission(PERMISSIONS.LOT_PROJECT_VIEW), getLotProjectBySlug);
 
 router.post('/lot-projects', requirePermission(PERMISSIONS.SYSTEM_PROJECTS_CREATE), createLotProject);

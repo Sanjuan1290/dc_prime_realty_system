@@ -34,8 +34,12 @@ export default function ChangeAssignedSellerModal({ listing, accountId, actorRol
   const searchRef = useRef(null)
   const loadOptionsRef = useRef(onLoadOptions)
   const previewSequence = useRef(0)
-  const owner = ['super_admin', 'system_admin'].includes(actorRole)
-  const isStaff = actorRole === 'accounting_staff'
+  const protectedTransfer = preview?.protectedTransfer ?? options?.protectedTransfer
+  const requestLabel = protectedTransfer ? ((preview?.hasCommissionRelease ?? options?.hasCommissionRelease)
+    ? 'Protected Seller and Commission Reassignment' : 'Protected Seller Reassignment') : 'Change Assigned Seller'
+  const owner = !protectedTransfer && ['super_admin', 'system_admin'].includes(actorRole)
+  const requiresApproval = protectedTransfer || actorRole === 'accounting_staff'
+  const impact = preview?.impact
   useEffect(() => { loadOptionsRef.current = onLoadOptions }, [onLoadOptions])
 
   useEffect(() => {
@@ -110,10 +114,10 @@ export default function ChangeAssignedSellerModal({ listing, accountId, actorRol
   })
   const save = () => submit(async () => {
     if (owner && (!verificationId || !/^\d{6}$/.test(code))) { setError('Enter the 6-digit verification code.'); return }
-    if (isStaff && !Number(approvalRequestId)) { setError('Enter an approved request number.'); return }
+    if (requiresApproval && !Number(approvalRequestId)) { setError('Enter an approved request number.'); return }
     await onConfirm({ accountId, newSellerId: Number(selectedSeller.id), fingerprint: preview.fingerprint, reason: reason.trim(),
       verificationId: owner ? verificationId : undefined, code: owner ? code : undefined,
-      approvalRequestId: isStaff ? Number(approvalRequestId) : undefined })
+      approvalRequestId: requiresApproval ? Number(approvalRequestId) : undefined })
     onClose()
   })
   const back = () => {
@@ -132,12 +136,12 @@ export default function ChangeAssignedSellerModal({ listing, accountId, actorRol
     && Math.abs(Number(preview?.oldCompanyProfitRate || 0) - Number(preview?.companyProfitRate || 0)) < 0.00005
 
   return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/60 p-2 backdrop-blur-[2px] sm:p-5" role="dialog" aria-modal="true" aria-label="Change Assigned Seller">
+    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/60 p-2 backdrop-blur-[2px] sm:p-5" role="dialog" aria-modal="true" aria-label={requestLabel}>
       <div className="flex max-h-[96dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:max-h-[94dvh] sm:rounded-3xl">
         <header className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-200 px-4 py-4 sm:px-6">
           <div className="flex min-w-0 items-start gap-3">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700"><FiUserCheck aria-hidden="true" size={18} /></span>
-            <div><h2 className="text-base font-black text-slate-950 sm:text-lg">Change Assigned Seller</h2>
+            <div><h2 className="text-base font-black text-slate-950 sm:text-lg">{requestLabel}</h2>
               <p className="mt-0.5 text-xs font-semibold text-slate-500">Unit {listing?.unit_id || '-'} · Buyer Account {options?.accountId || accountId}</p></div>
           </div>
           <button type="button" onClick={onClose} disabled={busy} aria-label="Close change seller dialog" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 disabled:opacity-50"><FiX /></button>
@@ -189,7 +193,7 @@ export default function ChangeAssignedSellerModal({ listing, accountId, actorRol
                   </div>
                 </div> : null}
               </div>
-              <p className="flex items-start gap-2 text-xs text-slate-500"><FiLock className="mt-0.5 shrink-0"/> Only eligible untouched buyer accounts can change sellers. Server checks the full hierarchy before proceeding.</p>
+              <p className="flex items-start gap-2 text-xs text-slate-500"><FiLock className="mt-0.5 shrink-0"/> {protectedTransfer ? 'Choose the correct seller for this account. Accounting Head approval is required.' : 'Choose a seller with active accreditation for this project.'}</p>
             </section>
             {selectedSeller ? <>
               {previewBusy ? <div role="status" className="flex items-center gap-3 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm font-semibold text-blue-800"><FiRefreshCw className="animate-spin"/> Calculating {selectedSeller.name}'s current commission hierarchy...</div> : null}
@@ -208,7 +212,24 @@ export default function ChangeAssignedSellerModal({ listing, accountId, actorRol
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-3"><p className="text-[10px] font-black uppercase text-slate-500">Company profit · Before → After</p><p className="mt-1 font-black tabular-nums text-slate-900">{Number(preview.oldCompanyProfitRate || 0).toFixed(4)}% <FiArrowRight className="inline text-slate-400"/> {Number(preview.companyProfitRate || 0).toFixed(4)}%</p></div>
             </div>
             {totalsSame ? <p className="flex items-center gap-2 text-xs font-semibold text-emerald-700"><FiCheckCircle/> No commission total or company profit rate changes; recipient assignments may differ.</p> : null}
-            <p className="flex items-start gap-2 rounded-xl border border-amber-100 bg-amber-50 p-3 text-xs font-semibold text-amber-900"><FiAlertTriangle className="mt-0.5 shrink-0"/> This intentionally changes the assigned seller and unpaid commission recipients on this eligible account only. Prior buyer information and protected financial history remain unchanged.</p>
+            {impact ? <details open className="rounded-xl border border-slate-200 p-4 text-sm">
+              <summary className="cursor-pointer font-black text-slate-900">Financial records on this account</summary>
+              <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                {[
+                  ['Buyer payments', impact.payments, row => [row.reference || `Payment #${row.paymentId}`, row.paymentDate, row.status, money(row.amount)]],
+                  ['Commission milestones', impact.commissionReleases, row => [`#${row.commissionId} ${row.stage}`, row.status, row.releaseDate, money(row.amount)]],
+                  ['Commission receipts', impact.receipts, row => [row.reference || `Receipt #${row.receiptId}`, row.receiptDate, row.status, money(row.amount)]],
+                  ['Company Profit', impact.companyProfit, row => [row.network, `${row.rate}%`, money(row.amount)]],
+                  ['Company Profit milestones', impact.companyProfitReleases, row => [row.stage, row.status, row.releaseDate, money(row.amount)]],
+                ].map(([label, rows, display]) => <div key={label}>
+                  <h4 className="font-bold">{label}</h4>
+                  {rows.length ? <ul className="mt-1 max-h-44 divide-y divide-slate-100 overflow-auto text-xs">
+                    {rows.map((row, index) => <li key={index} className="py-1.5">{display(row).filter(Boolean).join(' · ')}</li>)}
+                  </ul> : <p className="mt-1 text-xs text-slate-500">None recorded</p>}
+                </div>)}
+              </div>
+            </details> : null}
+            <p className="flex items-start gap-2 rounded-xl border border-amber-100 bg-amber-50 p-3 text-xs font-semibold text-amber-900"><FiAlertTriangle className="mt-0.5 shrink-0"/> {protectedTransfer ? 'The existing seller allocation transfers with its release history. Any payment already made keeps its original receipt and recipient.' : 'The replacement seller’s hierarchy determines this account’s commission distribution.'}</p>
             {stage === 'review' ? <section className="space-y-4 rounded-2xl border border-slate-200 p-4 sm:p-5">
               <h3 className="text-sm font-black text-slate-900">Reason and authorization</h3>
               <label className="block space-y-1.5"><span className="text-sm font-bold text-slate-800">Reason for Change <span className="text-red-600">*</span></span>
@@ -225,11 +246,11 @@ export default function ChangeAssignedSellerModal({ listing, accountId, actorRol
               {owner ? <label className="block space-y-1.5"><span className="flex items-center gap-2 text-sm font-bold text-slate-800"><FiKey/> Email Verification Code</span>
                 <input className={field} inputMode="numeric" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g,'').slice(0,6))} placeholder="6-digit code" />
               </label> : null}
-              {isStaff ? <label className="block space-y-1.5"><span className="text-sm font-bold text-slate-800">Approval Request ID</span>
+              {requiresApproval ? <label className="block space-y-1.5"><span className="text-sm font-bold text-slate-800">Approval Request ID</span>
                 <input className={field} inputMode="numeric" value={approvalRequestId} onChange={(e)=>setApprovalRequestId(e.target.value.replace(/\D/g,''))}/>
                 <span className="block text-xs font-semibold text-amber-700">Wait until the Accounting Head approves this exact request in Review Center.</span>
               </label> : null}
-              {!owner && !isStaff ? <p className="text-sm font-bold text-emerald-700"><FiCheckCircle className="mr-1 inline"/> Accounting Head approval is ready.</p> : null}
+              {!owner && !requiresApproval ? <p className="text-sm font-bold text-emerald-700"><FiCheckCircle className="mr-1 inline"/> Accounting Head approval is ready.</p> : null}
             </section> : null}
           </> : null}
         </div>
@@ -241,7 +262,7 @@ export default function ChangeAssignedSellerModal({ listing, accountId, actorRol
               disabled={busy || (stage === 'select' && (!preview || previewBusy || Number(preview.newSellerId) !== Number(selectedSeller?.id))) || (stage === 'review' && (reason.trim().length < 10 || (owner && !password)))}
               className="inline-flex h-11 flex-[2] items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-black text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-blue-300 sm:flex-none sm:px-5">
               {busy ? <FiRefreshCw className="animate-spin"/> : <FiCheckCircle/>}
-              {stage === 'select' ? 'Review Changes' : stage === 'review' ? owner ? 'Send Verification Code' : isStaff ? 'Request Approval' : 'Continue' : 'Confirm Seller Change'}
+              {stage === 'select' ? 'Review Changes' : stage === 'review' ? owner ? 'Send Verification Code' : requiresApproval ? 'Request Approval' : 'Continue' : 'Confirm Seller Change'}
             </button>
           </div>
         </footer>

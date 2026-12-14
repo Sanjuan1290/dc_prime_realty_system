@@ -7,12 +7,33 @@ import { automaticReviewPriority } from '../config/reviewPriorities.js';
 const requestNumber=(id)=>`APR-${String(id).padStart(8,'0')}`;
 const json=(value)=>JSON.stringify(value ?? null);
 
-export const createProtectedChangeRequest=async(connection,{actor,actionKey,department,projectId=null,entityType,entityId,entityLabel=null,payload,reason,expiresHours=24,reuseEntityRequest=false})=>{
+export const createProtectedChangeRequest=async(connection,{actor,actionKey,department,projectId=null,entityType,entityId,entityLabel=null,payload,reason,expiresHours=24,reuseEntityRequest=false,requireIndependentHead=false,exclusiveEntityRequest=false})=>{
   if(!actor?.id)throw Object.assign(new Error('Authenticated requester is required.'),{statusCode:401});
   const expectedHead=DEPARTMENT_HEAD_ROLE[department]; if(!expectedHead)throw Object.assign(new Error('Invalid approval department.'),{statusCode:400});
-  if(actor.role===expectedHead)return {directHeadApproval:true,status:'approved',reviewedByHeadUserId:actor.id};
+  if(actor.role===expectedHead&&!requireIndependentHead)return {directHeadApproval:true,status:'approved',reviewedByHeadUserId:actor.id};
   const cleanReason=String(reason||'').trim(); if(cleanReason.length<5)throw Object.assign(new Error('Enter a clear reason for this protected change.'),{statusCode:400});
   const payloadHash=buildReviewPayloadHash(payload);
+  if (exclusiveEntityRequest) {
+    // The caller holds the buyer-account lock while checking and creating an APR.
+    const [[prior]] = await connection.query(`SELECT protected_change_request_id, request_number, status,
+        requested_by_user_id, request_payload_hash
+        FROM protected_change_requests WHERE action_key=? AND entity_type=? AND entity_id=?
+         AND status IN ('pending','approved') AND expires_at>NOW()
+        ORDER BY protected_change_request_id DESC LIMIT 1 FOR UPDATE`, [actionKey, entityType, String(entityId)]);
+    if (prior) {
+      if (Number(prior.requested_by_user_id) !== Number(actor.id)) {
+        throw Object.assign(new Error(`${prior.request_number} is already open for this account. Resolve that request first.`), {statusCode:409});
+      }
+      if (prior.request_payload_hash === payloadHash) {
+        return {requestId:Number(prior.protected_change_request_id),requestNumber:prior.request_number,status:prior.status,reused:true};
+      }
+      await connection.query("UPDATE protected_change_requests SET status='expired' WHERE protected_change_request_id=?",
+        [prior.protected_change_request_id]);
+      await writeAuditLog(connection,null,{actor,action:'update',module:'Review Center',entityType:'protected_change_request',
+        entityId:String(prior.protected_change_request_id),entityLabel:prior.request_number,
+        title:'Superseded approval request',metadata:{before:{status:prior.status},after:{status:'expired'},reason:cleanReason}});
+    }
+  }
   if(reuseEntityRequest){
     const [requests]=await connection.query("SELECT * FROM protected_change_requests WHERE requested_by_user_id=? AND action_key=? AND entity_type=? AND entity_id=? AND status IN ('pending','approved','returned') AND expires_at>NOW() ORDER BY protected_change_request_id DESC LIMIT 1 FOR UPDATE",[actor.id,actionKey,entityType,String(entityId)]);
     const prior=requests[0];

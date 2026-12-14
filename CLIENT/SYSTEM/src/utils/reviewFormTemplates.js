@@ -48,8 +48,10 @@ export const REVIEW_FORM_TEMPLATES = Object.freeze({
     ['Seller / Commission',['assignedSellerId','assignedAccreditedSellerId','sellerName','saleChannel','commissionRate']],
   ]},
   lot_project_commission_account: {title:'Seller / Commission',sections:[
-    ['Assigned Seller',['assignedSellerId','assignedAccreditedSellerId','sellerName','saleChannel','previousSellerId','newSellerId']],
+    ['Assigned Seller',['assignedSellerId','assignedAccreditedSellerId','assignedSellerName','sellerName','saleChannel','previousSellerId','newSellerId']],
     ['Commission Distribution',['commissionRate','commissionBaseAmount','grossCommissionAmount','commissionDistribution','hierarchy']],
+    ['Company Profit',['companyProfitRate','companyProfitAmount','effectiveDate','payoutMilestones']],
+    ['Financial Records',['financialImpact','payments','commissionReleases','receipts','companyProfit','companyProfitReleases']],
   ]},
   lot_project_cancellation: {title:'Cancellation Details',sections:[
     ['Account & Cancellation',['account_reference','account_status','cancellation_reason','cancellation_status','settlementStatus']],

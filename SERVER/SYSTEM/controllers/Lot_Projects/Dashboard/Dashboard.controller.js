@@ -1373,6 +1373,7 @@ export const getLotProjectDashboard = async (req, res) => {
           hasCombinationAccounts: await tableExists(connection, 'lot_project_combination_accounts'),
           hasProfit: await tableExists(connection, 'lot_project_network_profit_accounts')
             && await tableExists(connection, 'lot_project_network_profit_releases'),
+          hasProfitAdjustments: await tableExists(connection, 'lot_project_unit_company_profit_adjustments'),
         })
       : { sellerPerformance: [], groupPerformance: [] };
 

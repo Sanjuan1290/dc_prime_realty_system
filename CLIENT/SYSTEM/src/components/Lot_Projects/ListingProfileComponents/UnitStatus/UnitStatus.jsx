@@ -21,6 +21,7 @@ import { getListingPricingForMode } from '../../../../utils/listingPricing.js'
 import EditUnitStatusModal from './EditUnitStatusModal'
 import RecalculateCommissionModal from './RecalculateCommissionModal'
 import ChangeAssignedSellerModal from './ChangeAssignedSellerModal'
+import UnitCompanyProfitModal from './UnitCompanyProfitModal'
 import CommissionDistribution from './CommissionDistribution'
 import CancellationSettlementModal from './CancellationSettlementModal'
 import ConfirmActionModal from '../../../Shared/ConfirmActionModal'
@@ -200,6 +201,8 @@ const UnitStatus = ({
   onPreviewSellerChange,
   onRequestSellerChange,
   onConfirmSellerChange,
+  onCompanyProfitAction,
+  autoOpenCompanyProfit = false,
   canManageCancellation = false,
   canSettleCancellation = false,
   canReleaseCancelledUnit = false,
@@ -223,6 +226,7 @@ const UnitStatus = ({
   const [showRecalculateModal, setShowRecalculateModal] = useState(false)
   const [showEditSellerChoice, setShowEditSellerChoice] = useState(false)
   const [showChangeSellerModal, setShowChangeSellerModal] = useState(false)
+  const [showCompanyProfitModal, setShowCompanyProfitModal] = useState(false)
   const [showSettlementModal, setShowSettlementModal] = useState(false)
   const [confirmAction, setConfirmAction] = useState(null)
   const [pendingCancellationAuthorization, setPendingCancellationAuthorization] = useState(null)
@@ -245,6 +249,10 @@ const UnitStatus = ({
   useEffect(() => {
     if (autoOpenSellerChange && canChangeAssignedSeller && !readOnly) setShowChangeSellerModal(true)
   }, [autoOpenSellerChange, canChangeAssignedSeller, readOnly])
+
+  useEffect(() => {
+    if (autoOpenCompanyProfit && canAdjustCommission && buyerAccountId && !readOnly) setShowCompanyProfitModal(true)
+  }, [autoOpenCompanyProfit, canAdjustCommission, buyerAccountId, readOnly])
 
   const unitData = useMemo(() => ({ ...fallbackListing, ...listing }), [listing])
   const members = combination?.members || []
@@ -819,7 +827,7 @@ const UnitStatus = ({
                 className="group flex w-full items-center gap-3 rounded-xl border border-slate-200 px-4 py-4 text-left transition hover:border-blue-300 hover:bg-blue-50/40 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-100 disabled:cursor-not-allowed disabled:opacity-45">
                 <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700"><FiUserCheck size={19}/></span>
                 <span className="min-w-0 flex-1"><span className="block text-sm font-black text-slate-900">Change Assigned Seller</span>
-                  <span className="mt-1 block text-xs leading-relaxed text-slate-500">Replace the seller and review the proposed commission distribution. Available only before financial activity.</span></span>
+                  <span className="mt-1 block text-xs leading-relaxed text-slate-500">Replace the seller or request a protected reassignment for an account with financial activity.</span></span>
                 <FiChevronRight className="shrink-0 text-slate-400 group-hover:text-blue-600"/>
               </button>
               <button type="button" disabled={!canAdjustCommission} onClick={() => {setShowEditSellerChoice(false);setShowRecalculateModal(true)}}
@@ -829,6 +837,13 @@ const UnitStatus = ({
                   <span className="mt-1 block text-xs leading-relaxed text-slate-500">Keep the assigned seller and adjust this buyer account's saved commission rates.</span></span>
                 <FiChevronRight className="shrink-0 text-slate-400 group-hover:text-blue-600"/>
               </button>
+              {canAdjustCommission && buyerAccountId ? <button type="button" onClick={() => { setShowEditSellerChoice(false); setShowCompanyProfitModal(true) }}
+                className="flex w-full items-center gap-3 rounded-xl border border-slate-200 px-4 py-4 text-left hover:border-blue-300 hover:bg-blue-50">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700"><FiDollarSign size={19}/></span>
+                <span className="min-w-0 flex-1"><span className="block text-sm font-black text-slate-900">Adjust Unit Company Profit</span>
+                  <span className="mt-1 block text-xs text-slate-500">Set a Company Profit rate or amount for this buyer account.</span></span>
+                <FiChevronRight className="shrink-0 text-slate-400"/>
+              </button> : null}
             </div>
             <footer className="flex justify-end border-t border-slate-100 bg-slate-50 px-5 py-3">
               <button type="button" onClick={() => setShowEditSellerChoice(false)} className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100">Cancel</button>
@@ -854,7 +869,13 @@ const UnitStatus = ({
           onClose={() => setShowRecalculateModal(false)}
           onRequestCode={onRequestCommissionAdjustmentCode}
           onConfirm={onAdjustCommission}
+          onOpenCompanyProfit={buyerAccountId ? () => { setShowRecalculateModal(false); setShowCompanyProfitModal(true) } : undefined}
         />
+      ) : null}
+      {!readOnly && canAdjustCommission && buyerAccountId && showCompanyProfitModal ? (
+        <UnitCompanyProfitModal unit={combination?.unitLabel || unitId} accountId={buyerAccountId}
+          records={unitData.commissionAdjustment?.companyProfit || []}
+          onClose={() => setShowCompanyProfitModal(false)} onAction={onCompanyProfitAction} />
       ) : null}
     </div>
   )
