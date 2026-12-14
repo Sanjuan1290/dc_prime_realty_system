@@ -11,6 +11,7 @@ import {
   getProjectBySlug,
   getUserFullName,
 } from '../_shared/lotProject.shared.js';
+import { findCombinationAccountIds, loadProjectCombinationUnits } from '../_shared/listingCombinations.js';
 
 const toNumber = (value) => Number(value || 0);
 const dateOnly = (value) => {
@@ -37,6 +38,7 @@ export const getLotProjectPaymentLogs = async (req, res) => {
     const action = String(req.query.action || 'all').trim();
     const category = resolveAuditCategory(String(req.query.category || 'all').trim());
     const canViewCommissionReleases = roleHasPermission(req.authUser, PERMISSIONS.LOT_COMMISSIONS_VIEW);
+    const canViewListingProfiles = roleHasPermission(req.authUser, PERMISSIONS.LOT_LISTING_PROFILE_VIEW);
     if (!canViewCommissionReleases && ['seller_commission', 'company_profit'].includes(category)) {
       return res.status(403).json({ success: false, message: 'Commission viewing permission is required for payout history.' });
     }
@@ -58,6 +60,17 @@ export const getLotProjectPaymentLogs = async (req, res) => {
     const includePayments = category === 'all' || category === 'buyer_payment';
     const includeSeller = canViewCommissionReleases && (category === 'all' || category === 'seller_commission') && (action === 'all' || action === 'released');
     const includeCompany = canViewCommissionReleases && (category === 'all' || category === 'company_profit') && (action === 'all' || action === 'released');
+    const unitsByAccount = await loadProjectCombinationUnits(connection, project.lot_project_id, project.lot_project_location_code);
+    const packageMatches = search ? findCombinationAccountIds(unitsByAccount, search) : [];
+    const auditUnit = (row) => {
+      const packageUnit = unitsByAccount.get(String(row.account_id));
+      return {
+        unit: packageUnit?.label || row.unit || '-',
+        listingId: row.listing_id ? Number(packageUnit?.primaryListingId || row.listing_id) : null,
+        historicalAccountId: row.account_id && String(row.account_id) !== String(row.current_account_id)
+          ? String(row.account_id) : null,
+      };
+    };
     const where = ['p.lot_project_id = ?'];
     const params = [project.lot_project_id];
 
@@ -84,9 +97,11 @@ export const getLotProjectPaymentLogs = async (req, res) => {
         OR p.lot_project_payment_reference_id LIKE ?
         OR pl.action_description LIKE ?
         OR CONCAT_WS(' ', u.first_name, u.middle_name, u.last_name) LIKE ?
+        ${packageMatches.length ? 'OR p.lot_project_account_id IN (?)' : ''}
       )`);
       const keyword = `%${search}%`;
       params.push(keyword, keyword, keyword, keyword, keyword, keyword);
+      if (packageMatches.length) params.push(packageMatches);
     }
 
     const [rows] = includePayments && action !== 'released' ? await connection.query(
@@ -103,8 +118,11 @@ export const getLotProjectPaymentLogs = async (req, res) => {
           p.lot_project_payment_date,
           p.lot_project_payment_reference_id,
           p.lot_project_payment_status,
-          l.lot_project_listing_unit_id,
+          l.lot_project_listing_unit_id AS unit,
+          l.lot_project_listing_id AS listing_id,
+          l.current_account_id,
           cp.buyer_full_name,
+          account.lot_project_account_id AS account_id,
           account.account_reference,
           account.account_status,
           lp.lot_project_name,
@@ -144,7 +162,7 @@ export const getLotProjectPaymentLogs = async (req, res) => {
       actionAt: row.action_at,
       actionAtText: dateTimeText(row.action_at),
       project: row.lot_project_name || project.lot_project_name,
-      unit: row.lot_project_listing_unit_id || '-',
+      ...auditUnit(row),
       buyer: row.buyer_full_name || 'No buyer name',
       accountReference: row.account_reference || '-',
       accountStatus: row.account_status || '-',
@@ -158,7 +176,7 @@ export const getLotProjectPaymentLogs = async (req, res) => {
     }));
 
     const projectName = project.lot_project_name;
-    const buildReleaseWhere = (timestampColumn, additionalSearch) => {
+    const buildReleaseWhere = (timestampColumn, additionalSearch, accountColumn) => {
       const clauses = [];
       const values = [];
       if (dateFrom && isDateOnly(dateFrom)) {
@@ -170,8 +188,13 @@ export const getLotProjectPaymentLogs = async (req, res) => {
         values.push(`${dateTo} 00:00:00`);
       }
       if (search) {
-        clauses.push(`(${additionalSearch.map((column) => `${column} LIKE ?`).join(' OR ')})`);
+        const matches = additionalSearch.map((column) => `${column} LIKE ?`);
         values.push(...additionalSearch.map(() => `%${search}%`));
+        if (packageMatches.length) {
+          matches.push(`${accountColumn} IN (?)`);
+          values.push(packageMatches);
+        }
+        clauses.push(`(${matches.join(' OR ')})`);
       }
       return { sql: clauses.length ? ` AND ${clauses.join(' AND ')}` : '', values };
     };
@@ -192,7 +215,7 @@ export const getLotProjectPaymentLogs = async (req, res) => {
           "CONCAT_WS(' ', su.first_name, su.middle_name, su.last_name)",
           "CONCAT_WS(' ', u.first_name, u.middle_name, u.last_name)",
           ...(hasReceipts ? ['receipt.reference_number'] : []),
-        ]);
+        ], 'c.lot_project_account_id');
         const receiptSelect = hasReceipts
           ? 'receipt.lot_project_commission_receipt_id AS receipt_id, receipt.reference_number AS receipt_reference'
           : 'NULL AS receipt_id, NULL AS receipt_reference';
@@ -205,6 +228,7 @@ export const getLotProjectPaymentLogs = async (req, res) => {
             r.net_release_amount, r.actual_release_date, r.release_recorded_at AS recorded_at, ${recordedTime} AS action_at,
             c.commission_role, c.seller_display_name_snapshot, c.seller_group_name_snapshot,
             l.lot_project_listing_unit_id AS unit,
+            l.lot_project_listing_id AS listing_id, l.current_account_id, account.lot_project_account_id AS account_id,
             account.account_reference, account.account_status,
             COALESCE(cp.buyer_full_name, account.buyer_name_snapshot) AS buyer,
             CONCAT_WS(' ', su.first_name, su.middle_name, su.last_name) AS seller_name,
@@ -234,7 +258,7 @@ export const getLotProjectPaymentLogs = async (req, res) => {
           'ar.unit_id_snapshot', 'ar.buyer_name_snapshot', 'account.account_reference',
           "CONCAT_WS(' ', su.first_name, su.middle_name, su.last_name)",
           'ar.receipt_reference_number',
-        ]);
+        ], 'ar.lot_project_account_id');
         const [archiveRows] = await connection.query(`
           SELECT ar.source_commission_release_id AS release_id, ar.source_commission_id AS commission_id,
             ar.source_commission_receipt_id AS receipt_id, ar.release_stage, ar.release_entry_mode,
@@ -242,11 +266,13 @@ export const getLotProjectPaymentLogs = async (req, res) => {
             ${archiveTime} AS action_at, ar.commission_role, ar.receipt_reference_number AS receipt_reference,
             NULL AS seller_display_name_snapshot, NULL AS seller_group_name_snapshot,
             ar.unit_id_snapshot AS unit, ar.buyer_name_snapshot AS buyer,
+            l.lot_project_listing_id AS listing_id, l.current_account_id, account.lot_project_account_id AS account_id,
             account.account_reference, account.account_status,
             CONCAT_WS(' ', su.first_name, su.middle_name, su.last_name) AS seller_name,
             NULL AS first_name, NULL AS middle_name, NULL AS last_name, NULL AS email,
             1 AS archived
           FROM lot_project_archived_commission_releases ar
+          LEFT JOIN lot_project_listings l ON l.lot_project_listing_id = ar.lot_project_listing_id AND l.lot_project_id = ar.lot_project_id
           LEFT JOIN lot_project_accounts account ON account.lot_project_account_id = ar.lot_project_account_id
           LEFT JOIN accredited_sellers seller ON seller.accredited_seller_id = ar.accredited_seller_id
           LEFT JOIN users su ON su.id = seller.user_id
@@ -272,13 +298,14 @@ export const getLotProjectPaymentLogs = async (req, res) => {
           'account.account_reference', 'p.network_name_snapshot', 'p.payee_name_snapshot',
           'r.payee_name', 'r.payment_reference',
           "CONCAT_WS(' ', u.first_name, u.middle_name, u.last_name)",
-        ]);
+        ], 'p.lot_project_account_id');
         const [profitRows] = await connection.query(`
           SELECT r.id AS release_id, r.release_stage, r.release_amount,
             r.actual_release_date, r.release_recorded_at AS recorded_at, r.payee_name, r.payment_method, r.payment_reference,
             ${recordedTime} AS action_at,
             p.network_name_snapshot, p.payee_name_snapshot,
             l.lot_project_listing_unit_id AS unit,
+            l.lot_project_listing_id AS listing_id, l.current_account_id, account.lot_project_account_id AS account_id,
             account.account_reference, account.account_status,
             COALESCE(cp.buyer_full_name, account.buyer_name_snapshot) AS buyer,
             u.first_name, u.middle_name, u.last_name, u.email
@@ -291,14 +318,20 @@ export const getLotProjectPaymentLogs = async (req, res) => {
           WHERE p.lot_project_id = ? AND r.release_status = 'Released'${filters.sql}
           ORDER BY ${recordedTime} DESC, r.id DESC LIMIT 300
         `, [project.lot_project_id, ...filters.values]);
-        companyLogs = profitRows.map((row) => mapCompanyProfitAuditRow(row, projectName, dateTimeText));
+        companyLogs = profitRows.map((row) => ({
+          ...mapCompanyProfitAuditRow(row, projectName, dateTimeText),
+          ...auditUnit(row),
+        }));
       }
     }
 
     const sellerMethods = await resolveSellerReleaseAuditMethods(connection, sellerReleaseRows, project.lot_project_id, tableExists);
-    const sellerLogs = sellerReleaseRows.map((row) => mapSellerReleaseAuditRow({
-      ...row, payment_method: sellerMethods.get(String(row.release_id)),
-    }, projectName, dateTimeText));
+    const sellerLogs = sellerReleaseRows.map((row) => ({
+      ...mapSellerReleaseAuditRow({
+        ...row, payment_method: sellerMethods.get(String(row.release_id)),
+      }, projectName, dateTimeText),
+      ...auditUnit(row),
+    }));
     const { entries: logs, stats } = combineProjectPaymentAudit(paymentLogs, sellerLogs, companyLogs);
 
     return res.json({
@@ -307,6 +340,7 @@ export const getLotProjectPaymentLogs = async (req, res) => {
       stats,
       unavailableCategories,
       canViewCommissionReleases,
+      canViewListingProfiles,
       project: {
         ...project,
         id: project.lot_project_id,

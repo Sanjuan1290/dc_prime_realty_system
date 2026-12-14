@@ -175,7 +175,7 @@ const buildHandler = (permission, exists = true, archivedRows = []) => {
         action_at: '2026-10-12 09:00:00', lot_project_payment_id: 9,
         lot_project_payment_amount: 100000, lot_project_payment_type: 'downpayment',
         lot_project_payment_method: 'Bank', lot_project_payment_reference_id: 'PAY9',
-        account_reference: 'ACCT-1', account_status: 'active', lot_project_listing_unit_id: 'LA-1805',
+        account_reference: 'ACCT-1', account_status: 'active', unit: 'LA-1805',
         buyer_full_name: 'Buyer A', lot_project_name: 'Bailen Project', first_name: 'Admin', last_name: 'Accountant',
       }]];
       if (sql.includes('FROM lot_project_commission_releases r')) return [[sellerRelease]];
@@ -197,6 +197,8 @@ const buildHandler = (permission, exists = true, archivedRows = []) => {
     resolveAuditCategory: (value) => ['buyer_payment', 'seller_commission', 'company_profit'].includes(value) ? value : 'all',
     mapSellerReleaseAuditRow, mapCompanyProfitAuditRow, combineProjectPaymentAudit,
     formatPaymentAuditMethod, resolveSellerReleaseAuditMethods,
+    loadProjectCombinationUnits: async () => new Map(),
+    findCombinationAccountIds: () => [],
     roleHasPermission: () => permission, PERMISSIONS: { LOT_COMMISSIONS_VIEW: 'lot_project.commissions.view' },
   };
   const handler = new Function(...Object.keys(dependencies), `${handlerBody}\nreturn getLotProjectPaymentLogs;`)(...Object.values(dependencies));

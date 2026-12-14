@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { FiActivity, FiSearch } from 'react-icons/fi'
 import PageHeader from '../../components/Shared/PageHeader'
@@ -35,7 +35,7 @@ const auditTableColumns = [
   { label: 'Project', width: 155 },
   { label: 'Account', width: 165 },
   { label: 'Account Status', width: 150 },
-  { label: 'Unit', width: 90 },
+  { label: 'Unit', width: 180 },
   { label: 'Buyer', width: 165 },
   { label: 'Payee', width: 170 },
   { label: 'Amount / Direction', width: 180, align: 'right' },
@@ -82,6 +82,7 @@ const PaymentLogs = () => {
   const project = data?.project || {}
   const unavailableCategories = data?.unavailableCategories || []
   const canViewCommissionReleases = data?.canViewCommissionReleases !== false
+  const listingBasePath = `/portal/lot-projects/${encodeURIComponent(projectSlug)}/listings`
   const totalPages = Math.max(1, Math.ceil(logs.length / pageSize))
   const currentPage = Math.min(page, totalPages)
   const startIndex = logs.length ? (currentPage - 1) * pageSize : 0
@@ -277,7 +278,16 @@ const PaymentLogs = () => {
                   <td className={`${auditCellClass} break-words font-semibold text-slate-700`}>{log.project}</td>
                   <td className={`${auditCellClass} whitespace-nowrap font-mono text-xs font-bold text-slate-900`}>{log.accountReference}</td>
                   <td className={`${auditCellClass} font-semibold capitalize text-slate-700`}>{String(log.accountStatus || '-').replaceAll('_', ' ')}</td>
-                  <td className={`${auditCellClass} whitespace-nowrap font-bold text-blue-700`}>{log.unit}</td>
+                  <td className={`${auditCellClass} break-words font-bold`}>
+                    {data?.canViewListingProfiles && log.listingId ? (
+                      <Link
+                        to={`${listingBasePath}/${log.listingId}${log.historicalAccountId ? `/accounts/${log.historicalAccountId}` : ''}?tab=unit`}
+                        className="rounded-sm text-blue-700 underline underline-offset-2 hover:text-blue-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+                      >
+                        {log.unit}
+                      </Link>
+                    ) : log.unit}
+                  </td>
                   <td className={`${auditCellClass} break-words font-bold text-slate-950`}>{log.buyer}</td>
                   <td className={`${auditCellClass} break-words font-semibold text-slate-700`}>{log.payee || '-'}</td>
                   <td className="px-4 py-4 align-top text-right tabular-nums leading-5">

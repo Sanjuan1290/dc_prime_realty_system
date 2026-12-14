@@ -166,8 +166,9 @@ export const loadProjectPerformance = async (connection, projectId, from, to, { 
   `, [projectId, from, to]);
   let profits = [];
   if (hasProfit) {
+    // Keep the original amount available for reports that end before the first adjustment.
     const effectiveAmount = hasProfitAdjustments
-      ? 'COALESCE(last_adjustment.new_amount, first_adjustment.old_amount, n.gross_profit_snapshot)'
+      ? 'COALESCE(adjustment.effective_amount, adjustment.original_amount, n.gross_profit_snapshot)'
       : 'n.gross_profit_snapshot';
     const [rows] = await connection.query(`
       SELECT n.seller_group_id AS group_id, n.network_name_snapshot AS group_name,
@@ -180,14 +181,21 @@ export const loadProjectPerformance = async (connection, projectId, from, to, { 
       JOIN lot_project_accounts a ON a.lot_project_account_id = n.lot_project_account_id
       JOIN lot_project_client_profiles p ON p.lot_project_client_profile_id = a.lot_project_client_profile_id
       ${hasProfitAdjustments ? `
-      LEFT JOIN lot_project_unit_company_profit_adjustments last_adjustment ON last_adjustment.id = (
-        SELECT revision.id FROM lot_project_unit_company_profit_adjustments revision
-        WHERE revision.profit_account_id = n.id AND revision.effective_date <= ?
-        ORDER BY revision.effective_date DESC, revision.id DESC LIMIT 1
-      )
-      LEFT JOIN lot_project_unit_company_profit_adjustments first_adjustment ON first_adjustment.id = (
-        SELECT MIN(revision.id) FROM lot_project_unit_company_profit_adjustments revision WHERE revision.profit_account_id = n.id
-      )` : ''}
+      LEFT JOIN (
+        SELECT revision.profit_account_id,
+               CASE WHEN revision.effective_date <= ? THEN revision.new_amount END AS effective_amount,
+               FIRST_VALUE(revision.old_amount) OVER (
+                 PARTITION BY revision.profit_account_id ORDER BY revision.id
+               ) AS original_amount,
+               ROW_NUMBER() OVER (
+                 PARTITION BY revision.profit_account_id
+                 ORDER BY (revision.effective_date <= ?) DESC, revision.effective_date DESC, revision.id DESC
+               ) AS revision_rank
+        FROM lot_project_unit_company_profit_adjustments revision
+        JOIN lot_project_network_profit_accounts revision_account
+          ON revision_account.id = revision.profit_account_id
+        WHERE revision_account.lot_project_id = ?
+      ) adjustment ON adjustment.profit_account_id = n.id AND adjustment.revision_rank = 1` : ''}
       LEFT JOIN (
         SELECT profit_account_id,
           SUM(CASE WHEN release_status = 'Released' THEN release_amount ELSE 0 END) AS released_profit,
@@ -199,7 +207,7 @@ export const loadProjectPerformance = async (connection, projectId, from, to, { 
       WHERE n.lot_project_id = ? AND a.account_status IN ('active','pending_cancellation','closed_fully_paid')
         AND DATE(COALESCE(a.reservation_date, p.lot_project_client_profile_created_at)) BETWEEN ? AND ?
       GROUP BY n.seller_group_id, n.network_name_snapshot, n.payee_name_snapshot
-    `, [...(hasProfitAdjustments ? [to,to] : []), projectId, from, to]);
+    `, [...(hasProfitAdjustments ? [to, to, projectId, to] : []), projectId, from, to]);
     profits = rows;
   }
   // Membership comes from the current project accreditation, not from a sale.

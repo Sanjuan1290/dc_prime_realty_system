@@ -17,6 +17,33 @@ export function formatCombinationUnitLabel(group, projectCode) {
   return unitIds.join('/');
 }
 
+export async function loadProjectCombinationUnits(connection, projectId, projectCode) {
+  if (!(await tableExists(connection, 'lot_project_combination_accounts'))
+    || !(await tableExists(connection, 'lot_project_listing_combinations'))) return new Map();
+
+  const [rows] = await connection.query(
+    `SELECT link.account_id, g.primary_listing_id, g.members
+       FROM lot_project_listing_combinations g
+       JOIN lot_project_combination_accounts link ON link.combination_id = g.id
+      WHERE g.project_id = ?`, [projectId]
+  );
+  return new Map(rows.map(row => {
+    const members = typeof row.members === 'string' ? JSON.parse(row.members) : row.members;
+    return [String(row.account_id), {
+      members,
+      label: formatCombinationUnitLabel({ members }, projectCode),
+      primaryListingId: row.primary_listing_id,
+    }];
+  }));
+}
+
+export function findCombinationAccountIds(unitsByAccount, search) {
+  const keyword = search.toLowerCase();
+  return [...unitsByAccount].filter(([, { label, members }]) =>
+    [label, ...members.map(member => member.unitId)].some(unit => String(unit || '').toLowerCase().includes(keyword))
+  ).map(([accountId]) => accountId);
+}
+
 export function combinationMemberDetails(row) {
   return {
     lotType: row.lot_project_listing_unit_type ? lotTypeLabel(row.lot_project_listing_unit_type) : null,

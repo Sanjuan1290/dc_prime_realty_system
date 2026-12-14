@@ -1723,7 +1723,7 @@ const PaymentsSOA = ({
                     {payment.method}
                   </td>
 
-                  <td className="px-4 py-4 font-semibold text-slate-600">
+                  <td className="whitespace-nowrap px-4 py-4 font-semibold text-slate-600">
                     {payment.referenceId}
                   </td>
 
@@ -1998,7 +1998,7 @@ const PaymentsSOA = ({
 
                   <td className="px-4 py-3 font-black text-amber-700">{money(row.remainingDue)}</td>
 
-                  <td className="px-4 py-3 font-semibold text-slate-600">
+                  <td className="whitespace-nowrap px-4 py-3 font-semibold text-slate-600">
                     {row.referenceId || '-'}
                   </td>
 

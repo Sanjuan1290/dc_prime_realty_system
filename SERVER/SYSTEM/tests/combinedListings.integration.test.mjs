@@ -116,6 +116,7 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   const { getLotProjectListingAccountHistory } = await import('../controllers/Lot_Projects/Accounts/Accounts.controller.js');
   const { createLotProjectListingPayment, getLotProjectListingPaymentPreflight } = await import('../controllers/Lot_Projects/ListingProfile/PaymentsSOA.controller.js');
   const { getLotProjectCommissions } = await import('../controllers/Lot_Projects/Commissions/Commissions.controller.js');
+  const { getLotProjectPaymentLogs } = await import('../controllers/Lot_Projects/PaymentLogs/PaymentLogs.controller.js');
   const { loadSalesAnalytics } = await import('../controllers/Lot_Projects/Dashboard/salesAnalytics.service.js');
   const { updateLotProjectClientProfile } = await import('../controllers/Lot_Projects/ListingProfile/ClientProfile.controller.js');
   const { getNextCashReference, mapListingRow, todayDateOnly } = await import('../controllers/Lot_Projects/_shared/lotProject.shared.js');
@@ -335,6 +336,24 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   const legacyReference = `CASH-${dateKey}-QA1-P${paymentSequence}`;
   await setPaymentReference(legacyReference);
   await assertSavedReference(legacyReference);
+  const combinedPaymentAudit = async (search) => {
+    const audit = await call(getLotProjectPaymentLogs, { query: { category: 'buyer_payment', action: 'created', search } });
+    assert.equal(audit.status, 200, audit.message);
+    assert.equal(audit.data.length, 1);
+    assert.equal(audit.stats.buyerPaymentLogs, 1);
+    assert.equal(audit.canViewListingProfiles, true);
+    const [log] = audit.data;
+    assert.equal(log.unit, 'QA-1/2/3');
+    assert.equal(log.listingId, ids[0]);
+    assert.equal(log.paymentId, payment.payment_id);
+    assert.equal(log.amount, 50000);
+    return log;
+  };
+  for (const search of ['QA-2', 'QA-3', 'QA-1/2/3']) {
+    const log = await combinedPaymentAudit(search);
+    assert.equal(log.historicalAccountId, null);
+    assert.equal(log.referenceId, legacyReference);
+  }
   await setPaymentReference(payment.reference_id);
   const preflight = ok(await call(getLotProjectListingPaymentPreflight, { params: { listingId: ids[0] } }));
   assert.equal(preflight.accountId, reserve.account_id);
@@ -556,6 +575,8 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   assert.equal((await saveBulk(archivedPackageEdit)).status, 409);
   assert.equal((await editMember({ ...packageEdit, combinationMemberEdit: { id: combination.id, version: edited.combination.memberVersion } })).status, 409);
   ok(await call(listingHandlers.uncombineListings, { params: { combinationId: combination.id } }));
+  const archivedPayment = await combinedPaymentAudit('QA-3');
+  assert.equal(archivedPayment.historicalAccountId, String(reserve.account_id));
   const archived = ok(await call(profileHandlers.getLotProjectListingProfile, { params: { listingId: ids[2], accountId: reserve.account_id } }));
   assert.equal(archived.readOnly, true);
   assert.equal(archived.combination.members.length, 3);
@@ -943,6 +964,21 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
       assert.equal(historical.groupPerformance.find(row=>row.id===profitNetwork.insertId).companyProfit,10000);
       const currentProfitReport = await loadProjectPerformance(admin,correctionProject.insertId,historicalDate,reportDate,{hasProfitAdjustments:true});
       assert.equal(currentProfitReport.groupPerformance.find(row=>row.id===profitNetwork.insertId).companyProfit,20000);
+
+      const revisedPlan = ok(await profitAction('preview', { value: '2.5' }));
+      const revision = { value: '2.5', fingerprint: revisedPlan.fingerprint, reason: 'Second Company Profit change on the same day.' };
+      const revisedApproval = ok(await profitAction('request', revision));
+      ok(await approve(revisedApproval.approvalRequestId));
+      ok(await profitAction('apply', { ...revision, approvalRequestId: revisedApproval.approvalRequestId }));
+
+      const { getLotProjectDashboard } = await import('../controllers/Lot_Projects/Dashboard/Dashboard.controller.js');
+      const dashboard = ok(await call(getLotProjectDashboard, {
+        params: financial.params, query: { range: 'custom', from: historicalDate, to: reportDate },
+      }));
+      assert.ok(dashboard.stats.totalUnits > 0);
+      assert.equal(dashboard.performanceRankings.groupPerformance.find(row => row.id === profitNetwork.insertId).companyProfit, 25000);
+      const profitBeforeBothRevisions = await loadProjectPerformance(admin, correctionProject.insertId, historicalDate, historicalDate, { hasProfitAdjustments: true });
+      assert.equal(profitBeforeBothRevisions.groupPerformance.find(row => row.id === profitNetwork.insertId).companyProfit, 10000);
       const other = ok(await call(profileHandlers.getLotProjectListingProfile,{params:beforePayment.params}));
       assert.deepEqual(other.listing.commissionAdjustment.companyProfit,[]);
     });
