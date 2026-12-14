@@ -87,13 +87,14 @@ const parseRequestBody = (body) => {
 }
 
 export class ApiError extends Error {
-  constructor(message, { status = 0, code = '', data = null, cause = null, retryAfterSeconds = 0 } = {}) {
+  constructor(message, { status = 0, code = '', data = null, cause = null, retryAfterSeconds = 0, requestId = '' } = {}) {
     super(message)
     this.name = 'ApiError'
     this.status = Number(status || 0)
     this.code = String(code || '')
     this.data = data
     this.cause = cause
+    this.requestId = data?.requestId || requestId
     this.retryAfterSeconds = getRetryAfterSeconds(data?.retryAfterSeconds ?? retryAfterSeconds)
   }
 }
@@ -268,6 +269,7 @@ export const requestApi = async (
         status: response.status,
         code: data?.code || '',
         data,
+        requestId: response.headers.get('x-request-id'),
         retryAfterSeconds: getRetryAfterSeconds(response.headers.get('retry-after')),
       })
       if (shouldRedirectOnUnavailable(method, redirectOnUnavailable) && isMaintenanceError(error)) {

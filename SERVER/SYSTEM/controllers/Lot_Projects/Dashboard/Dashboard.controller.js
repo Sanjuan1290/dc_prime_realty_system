@@ -12,8 +12,8 @@ import {
   todayDateOnly,
   getLatestActiveScheduleGenerationPredicate,
   getDownpaymentDiscountTotal,
-  refreshStaleDailyPenaltyCaches,
 } from '../_shared/lotProject.shared.js';
+import { respondToReportError } from '../../../utils/requestErrors.js';
 import { writeAuditLog } from '../../System/auditLogs.controller.js';
 import { loadProjectPerformance } from './reportPerformance.service.js';
 import { combinationAvailable, groupSaleableListings, loadProjectCombinations } from '../_shared/listingCombinations.js';
@@ -21,9 +21,9 @@ import { combinationAvailable, groupSaleableListings, loadProjectCombinations } 
 const toNumber = (value) => Number(value || 0);
 const roundMoney = (value) => Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
 
-const buildProjectPayload = async (project) => {
-  const cadastralLots = await getProjectCadastralLots(project.lot_project_id);
-  const defaultDocuments = await getProjectDefaultDocuments(project.lot_project_id);
+const buildProjectPayload = async (project, connection) => {
+  const cadastralLots = await getProjectCadastralLots(project.lot_project_id, connection);
+  const defaultDocuments = await getProjectDefaultDocuments(project.lot_project_id, connection);
 
   return {
     ...project,
@@ -367,17 +367,19 @@ const buildEarnedDiscountTrendRows = (paymentRows = [], dateRange = {}) => {
 };
 
 export const getLotProjectDashboard = async (req, res) => {
-  const connection = await db.getConnection();
-
+  let connection;
+  let operation = 'projectDashboard.connect';
   try {
+    connection = await db.getConnection();
+    operation = 'projectDashboard.project';
     const slug = String(req.params.projectSlug || '').trim();
-    const project = await getProjectBySlug(slug);
+    const project = await getProjectBySlug(slug, connection);
 
     if (!project) {
       return res.status(404).json({ success: false, message: 'Lot project not found.' });
     }
 
-    const projectPayload = await buildProjectPayload(project);
+    const projectPayload = await buildProjectPayload(project, connection);
     const hasListings = await tableExists(connection, 'lot_project_listings');
     const dateRange = resolveDashboardDateRange(req.query, req.authUser);
 
@@ -449,20 +451,12 @@ export const getLotProjectDashboard = async (req, res) => {
       });
     }
 
+    operation = 'projectDashboard.schema';
     const hasPayments = await tableExists(connection, 'lot_project_payments');
     const hasSchedules = await tableExists(connection, 'lot_project_payment_schedules');
     const hasCommissions = await tableExists(connection, 'lot_project_commissions');
     const hasCommissionReleases = await tableExists(connection, 'lot_project_commission_releases');
     const hasClientProfiles = await tableExists(connection, 'lot_project_client_profiles');
-
-    // Penalties are cached derived values. Refresh only stale overdue rows for
-    // this project before any dashboard aggregate reads penalty_amount.
-    if (hasSchedules && hasClientProfiles) {
-      await refreshStaleDailyPenaltyCaches(connection, {
-        lotProjectId: project.lot_project_id,
-        asOfDate: todayDateOnly(),
-      });
-    }
 
     const hasAccounts = await tableExists(connection, 'lot_project_accounts');
     const hasListingDocuments = await tableExists(connection, 'lot_project_listing_documents');
@@ -676,6 +670,7 @@ export const getLotProjectDashboard = async (req, res) => {
                THEN 0 ELSE ${listingTcpExpr} END`
       : listingTcpExpr;
 
+    operation = 'projectDashboard.inventory';
     const [summaryRows] = await connection.query(
       `
         SELECT
@@ -699,6 +694,7 @@ export const getLotProjectDashboard = async (req, res) => {
       [project.lot_project_id]
     );
 
+    operation = 'projectDashboard.collections';
     const [moneyRows] = await connection.query(
       `
         SELECT
@@ -719,6 +715,7 @@ export const getLotProjectDashboard = async (req, res) => {
       [project.lot_project_id]
     );
 
+    operation = 'projectDashboard.commissions';
     const [commissionRows] = hasCommissions
       ? await connection.query(
           `
@@ -772,6 +769,7 @@ export const getLotProjectDashboard = async (req, res) => {
     END`;
     const dueBalanceExpr = `GREATEST((${dueCashRequiredExpr}) - s.amount_paid, 0)`;
 
+    operation = 'projectDashboard.paymentSchedules';
     const [scheduleRows] = hasSchedules
       ? await connection.query(
           `
@@ -846,6 +844,7 @@ export const getLotProjectDashboard = async (req, res) => {
       : 'DATE(l.lot_project_listing_updated_at)';
     const saleClientJoin = getCurrentClientJoin();
 
+    operation = 'projectDashboard.trends';
     const [salesTrendRows] = hasReservationHistory
       ? await connection.query(
           `
@@ -963,6 +962,7 @@ export const getLotProjectDashboard = async (req, res) => {
         )
       : [[]];
 
+    operation = 'projectDashboard.reservations';
     const [reservationSummaryRows] = hasReservationHistory
       ? await connection.query(
           `
@@ -1125,6 +1125,7 @@ export const getLotProjectDashboard = async (req, res) => {
       `
       : '';
 
+    operation = 'projectDashboard.sellerCommissions';
     const [sellerRows] = hasCommissions
       ? await connection.query(
           sellerPerformanceQuery,
@@ -1310,6 +1311,7 @@ export const getLotProjectDashboard = async (req, res) => {
             NULL AS oldest_overdue_date
         ) sbalance ON 1 = 0`;
 
+    operation = 'projectDashboard.recentUnits';
     const [recentRows] = await connection.query(
       `
         SELECT
@@ -1368,6 +1370,7 @@ export const getLotProjectDashboard = async (req, res) => {
 
     // Rankings are separate from the pre-existing Seller/Network series and KPI calculations.
     // Keep groupPerformance untouched for the original Network Sales Comparison chart.
+    operation = 'projectDashboard.performance';
     const performanceRankings = hasCommissions && hasCommissionReleases && hasPayments && hasClientProfiles
       ? await loadProjectPerformance(connection, project.lot_project_id, dateRange.from, dateRange.to, {
           hasCombinationAccounts: await tableExists(connection, 'lot_project_combination_accounts'),
@@ -1524,26 +1527,25 @@ export const getLotProjectDashboard = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error('Lot project dashboard error:', error);
-    return res.status(error?.statusCode || 500).json({ success: false, message: getErrorMessage(error) });
+    return respondToReportError(req, res, error, operation);
   } finally {
-    connection.release();
+    connection?.release();
   }
 };
 
 
 export const getLotProjectPriceList = async (req, res) => {
-  const connection = await db.getConnection();
-
+  let connection;
   try {
+    connection = await db.getConnection();
     const slug = String(req.params.projectSlug || '').trim();
-    const project = await getProjectBySlug(slug);
+    const project = await getProjectBySlug(slug, connection);
 
     if (!project) {
       return res.status(404).json({ success: false, message: 'Lot project not found.' });
     }
 
-    const projectPayload = await buildProjectPayload(project);
+    const projectPayload = await buildProjectPayload(project, connection);
     const requestedStatus = String(req.query.status || 'available').trim().toLowerCase();
     const supportedStatuses = new Set(BULK_STATUS_OPTIONS.map(([value]) => value));
     const statusFilter = supportedStatuses.has(requestedStatus) ? requestedStatus : 'available';
@@ -1599,7 +1601,7 @@ export const getLotProjectPriceList = async (req, res) => {
   } catch (error) {
     return res.status(500).json({ success: false, message: getErrorMessage(error) });
   } finally {
-    connection.release();
+    connection?.release();
   }
 };
 
@@ -1608,7 +1610,7 @@ export const auditLotProjectPriceListPrint = async (req, res) => {
   const connection = await db.getConnection();
   try {
     const slug = String(req.params.projectSlug || '').trim();
-    const project = await getProjectBySlug(slug);
+    const project = await getProjectBySlug(slug, connection);
     if (!project) return res.status(404).json({ success: false, message: 'Lot project not found.' });
 
     const requestedStatus = String(req.body?.status || 'available').trim().toLowerCase();

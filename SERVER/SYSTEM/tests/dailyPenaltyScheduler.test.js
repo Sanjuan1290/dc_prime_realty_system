@@ -49,11 +49,10 @@ test('scheduler state serializes same-day claims and records completion', () => 
 
 test('financial penalty calculation remains delegated to refreshListingPenaltyCache', () => {
   const job = read('SERVER/SYSTEM/jobs/dailyPenalty.job.js');
+  const shared = read('SERVER/SYSTEM/controllers/Lot_Projects/_shared/lotProject.shared.js');
 
-  assert.match(job, /await refreshListingPenaltyCache\(connection, listing, asOfDate\)/);
-  assert.match(job, /soa_penalty_calculation_method = 'daily'/);
-  assert.match(job, /lot_project_client_profile_status = 'active'/);
-  assert.match(job, /lot_project_listing_status = 'sold'/);
+  assert.match(job, /await refreshStaleDailyPenaltyCaches\(connection\)/);
+  assert.match(shared, /await refreshListingPenaltyCache\(connection, staleListing, cleanAsOfDate\)/);
 });
 
 

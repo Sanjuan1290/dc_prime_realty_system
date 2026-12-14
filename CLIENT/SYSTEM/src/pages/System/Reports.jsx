@@ -4,7 +4,7 @@ import { applyContractSalesToTrend, grossSalesWithFees } from '../../utils/repor
 import { includeUnrankedSellers, mergePerformance } from '../../utils/reportPerformance'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useQueries, useQuery } from '@tanstack/react-query'
 import {
   Area,
   Bar,
@@ -218,7 +218,7 @@ const MetricCard = ({ label, value, formula, helper, icon: Icon, tone = 'blue' }
   )
 }
 
-const PenaltySummaryCard = ({ paid, outstanding, isLoading = false }) => (
+const PenaltySummaryCard = ({ paid, outstanding, format }) => (
   <div className="rounded-3xl border border-red-100 bg-red-50 p-5 shadow-sm">
     <div className="flex items-start justify-between gap-4">
       <div className="min-w-0 flex-1">
@@ -226,11 +226,11 @@ const PenaltySummaryCard = ({ paid, outstanding, isLoading = false }) => (
         <div className="mt-4 grid grid-cols-2 overflow-hidden rounded-2xl border border-red-100 bg-white/80">
           <div className="min-w-0 p-3">
             <p className="text-[8px] font-black uppercase tracking-wide text-emerald-700">Paid Penalties</p>
-            <p className="mt-1 break-words text-[8px] font-black text-emerald-700">{isLoading ? '...' : money(paid)}</p>
+            <p className="mt-1 break-words text-[8px] font-black text-emerald-700">{format(paid)}</p>
           </div>
           <div className="min-w-0 border-l border-red-100 p-3">
             <p className="text-[8px] font-black uppercase tracking-wide text-red-700">Outstanding Penalties</p>
-            <p className="mt-1 break-words text-[8px] font-black text-red-700">{isLoading ? '...' : money(outstanding)}</p>
+            <p className="mt-1 break-words text-[8px] font-black text-red-700">{format(outstanding)}</p>
           </div>
         </div>
         <p className="mt-2 text-xs font-semibold text-slate-500">For the selected reservation accounts.</p>
@@ -365,7 +365,7 @@ const Reports = () => {
   const canLoadRange = !hasInvalidOrder && !administratorNeedsConfirmation
   const financeQuery = useQuery({
     queryKey: ['company-finances',fromDate,toDate],
-    queryFn: () => useFetch(`/company-finances/overview?${new URLSearchParams({from:fromDate,to:toDate})}`),
+    queryFn: () => useFetch(`/company-finances/overview?${new URLSearchParams({from:fromDate,to:toDate})}`, { redirectOnUnavailable: false }),
     enabled: canViewCompanyFinances && canLoadRange,
   })
 
@@ -405,19 +405,19 @@ const Reports = () => {
   const shouldLoadHouseLotProjects = projectScope !== 'lot' && houseLotEnabled
   const analytics = useQuery({
     queryKey: ['system-sales-analytics', dashboardQuery],
-    queryFn: () => useFetch(`/projects/reports/sales-analytics?${dashboardQuery}`),
+    queryFn: () => useFetch(`/projects/reports/sales-analytics?${dashboardQuery}`, { redirectOnUnavailable: false }),
     enabled: shouldLoadLotProjects && canLoadRange,
   })
 
   const lotProjectsQuery = useQuery({
     queryKey: ['system-dashboard-lot-projects'],
-    queryFn: () => useFetch('/projects/lot-projects'),
+    queryFn: () => useFetch('/projects/lot-projects', { redirectOnUnavailable: false }),
     enabled: shouldLoadLotProjects,
   })
 
   const houseLotProjectsQuery = useQuery({
     queryKey: ['system-dashboard-house-lot-projects'],
-    queryFn: () => useFetch('/projects/house-lot-projects'),
+    queryFn: () => useFetch('/projects/house-lot-projects', { redirectOnUnavailable: false }),
     enabled: shouldLoadHouseLotProjects,
   })
 
@@ -446,30 +446,27 @@ const Reports = () => {
     shouldLoadLotProjects,
   ])
 
-  const projectKeys = selectedProjects
-    .map((project) => `${project.projectType}:${project.slug || project.lot_project_slug || project.house_lot_project_slug}`)
-    .join('|')
-
-  const {
-    data: dashboardList = [],
-    isLoading: isDashboardsLoading,
-    isFetching: isDashboardsFetching,
-    isError: isDashboardsError,
-    error: dashboardsError,
-    refetch,
-  } = useQuery({
-    queryKey: ['system-dashboard-project-stats', projectScope, projectKeys, dashboardQuery],
-    queryFn: () => Promise.all(selectedProjects.map((project) => {
+  const dashboards = useQueries({
+    queries: selectedProjects.map((project) => {
       const slug = project.slug || project.lot_project_slug || project.house_lot_project_slug
-      return useFetch(`${project.dashboardBasePath}/${slug}/dashboard?${dashboardQuery}`)
-    })),
-    enabled: selectedProjects.length > 0 && canLoadRange,
+      return {
+        queryKey: ['system-dashboard-project-stats', project.projectType, slug, dashboardQuery],
+        queryFn: () => useFetch(`${project.dashboardBasePath}/${encodeURIComponent(slug)}/dashboard?${dashboardQuery}`, { redirectOnUnavailable: false }),
+        enabled: canLoadRange,
+      }
+    }),
   })
+  const isDashboardsLoading = dashboards.some(query => query.isLoading)
+  const isDashboardsFetching = dashboards.some(query => query.isFetching)
+  const failedDashboards = canLoadRange ? selectedProjects.flatMap((project, index) =>
+    dashboards[index].isError ? [{ project, query: dashboards[index] }] : []
+  ) : []
 
-  const projectReports = useMemo(() => selectedProjects.map((project, index) => {
-    const dashboard = dashboardList[index]?.data || {}
+  const projectReports = useMemo(() => canLoadRange ? selectedProjects.flatMap((project, index) => {
+    const dashboard = dashboards[index].data?.data
+    if (!dashboard) return []
     const payload = dashboard.project || project
-    return {
+    return [{
       id: payload.id || payload.lot_project_id || project.id || project.lot_project_id,
       name: payload.name || payload.lot_project_name || payload.house_lot_project_name || project.name || project.lot_project_name || project.house_lot_project_name || 'Project',
       projectType: project.projectType,
@@ -478,8 +475,8 @@ const Reports = () => {
       cancellationTrend: dashboard.cancellationTrend || [],
       sellerPerformance: dashboard.performanceRankings?.sellerPerformance || [],
       groupPerformance: dashboard.performanceRankings?.groupPerformance || [],
-    }
-  }), [dashboardList, selectedProjects])
+    }]
+  }) : [], [canLoadRange, dashboards, selectedProjects])
 
   const summary = useMemo(() => projectReports.reduce((total, report) => {
     const stats = report.stats || {}
@@ -535,7 +532,7 @@ const Reports = () => {
 
   const sellerRosterQuery = useQuery({
     queryKey: ['system-reports-accredited-seller-roster'],
-    queryFn: () => useFetch('/projects/reports/seller-roster'),
+    queryFn: () => useFetch('/projects/reports/seller-roster', { redirectOnUnavailable: false }),
     enabled: shouldLoadLotProjects,
   })
   const crossProjectSellers = useMemo(() => includeUnrankedSellers(
@@ -591,6 +588,10 @@ const Reports = () => {
     || (shouldLoadHouseLotProjects && houseLotProjectsQuery.isError)
   const projectsError = lotProjectsQuery.error || houseLotProjectsQuery.error
   const isLoading = isProjectsLoading || (canLoadRange && isDashboardsLoading)
+  const dashboardsUnavailable = !canLoadRange || (!projectReports.length && (isProjectsError || failedDashboards.length > 0))
+  const dashboardValue = value => isLoading && !projectReports.length ? '…' : dashboardsUnavailable ? 'Unavailable' : value
+  const dashboardMoney = value => dashboardValue(money(value))
+  const finance = financeQuery.data?.data
   const selectedScopeLabel = projectScopeOptions.find((option) => option.value === projectScope)?.label || 'All Projects'
 
   const handleExportPdf = async () => {
@@ -656,9 +657,25 @@ const Reports = () => {
       </div>
 
       {isProjectsLoading ? <StatusAlert type="loading" message="Loading system dashboard..." /> : null}
-      {isProjectsError ? <StatusAlert type="error" message={projectsError?.message || 'Failed to load system dashboard.'} /> : null}
+      {isProjectsError ? <StatusAlert type="error" message={`Failed to load a project list. ${projectsError?.message || ''}${projectsError?.requestId ? ` Request ID ${projectsError.requestId}.` : ''}`} /> : null}
       {projectScope === 'house_lot' && !houseLotEnabled ? <StatusAlert type="info" message="House & Lot project reporting is not active yet." /> : null}
-      {isDashboardsError && canLoadRange ? <StatusAlert type="error" message={dashboardsError?.message || 'Failed to load project dashboard totals.'} /> : null}
+      {isDashboardsLoading && projectReports.length > 0 ? <p role="status" className="text-sm text-slate-600">Loading remaining project totals…</p> : null}
+      {failedDashboards.length > 0 && (
+        <section className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950" aria-label="Project report errors">
+          <p role="status" className="font-bold">{projectReports.length ? 'Project dashboard totals are based on available data.' : 'Project dashboard totals are unavailable.'}</p>
+          <ul className="mt-2 space-y-2">
+            {failedDashboards.map(({ project, query }) => {
+              const name = project.name || project.lot_project_name || project.house_lot_project_name || project.slug
+              return (
+                <li key={`${project.projectType}:${project.slug || name}`} className="flex flex-wrap items-center justify-between gap-2">
+                  <span><strong>{name}</strong> · {query.error?.message || 'Failed to load.'}{query.error?.requestId && ` Request ID ${query.error.requestId}.`}</span>
+                  <button type="button" onClick={() => query.refetch()} disabled={query.isFetching} aria-label={`Retry ${name}`} className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 font-bold disabled:opacity-50">Retry</button>
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      )}
       {exportAlert ? <StatusAlert type={exportAlert.type} message={exportAlert.message} onClose={exportAlert.type === 'loading' ? undefined : () => setExportAlert(null)} /> : null}
 
       <DateRangeFilter
@@ -677,15 +694,15 @@ const Reports = () => {
       {canViewCompanyFinances ? (
         <section className="mb-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm" aria-label="Company cash summary">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-lg font-black text-slate-900">Company Cash Summary</h2><p className="text-sm text-slate-500">Actual received and paid money from the company finance tracker.</p></div><Link to={`${roleBasePath}/company-finances`} className="text-sm font-bold text-blue-700 hover:underline">Open Company Finances</Link></div>
-          {financeQuery.isError ? <p className="text-sm font-semibold text-amber-700">Company cash summary unavailable: {financeQuery.error?.message}</p> : financeQuery.isLoading ? <p className="text-sm text-slate-500">Loading company cash…</p> : <>
+          {!canLoadRange ? <p className="text-sm text-slate-500">Company cash will load when the selected dates are applied.</p> : financeQuery.isError ? <p className="text-sm font-semibold text-amber-700">Company cash summary unavailable. {financeQuery.error?.message}{financeQuery.error?.requestId && ` Request ID ${financeQuery.error.requestId}.`}</p> : !finance ? <p className="text-sm text-slate-500">Loading company cash…</p> : <>
             <div className="grid gap-3 sm:grid-cols-3">
-              <div className="rounded-xl bg-slate-50 p-4"><p className="text-sm text-slate-500">Money In</p><p className="mt-1 text-xl font-black text-emerald-700">{money(financeQuery.data.data.money_in)}</p></div>
-              <div className="rounded-xl bg-slate-50 p-4"><p className="text-sm text-slate-500">Money Out</p><p className="mt-1 text-xl font-black text-rose-700">{money(financeQuery.data.data.money_out)}</p></div>
-              <div className="rounded-xl bg-blue-50 p-4"><p className="text-sm text-blue-800">Available Cash</p><p className="mt-1 text-xl font-black text-blue-950">{financeQuery.data.data.balance_verified ? money(financeQuery.data.data.available_balance) : 'Needs Review'}</p></div>
+              <div className="rounded-xl bg-slate-50 p-4"><p className="text-sm text-slate-500">Money In</p><p className="mt-1 text-xl font-black text-emerald-700">{money(finance.money_in)}</p></div>
+              <div className="rounded-xl bg-slate-50 p-4"><p className="text-sm text-slate-500">Money Out</p><p className="mt-1 text-xl font-black text-rose-700">{money(finance.money_out)}</p></div>
+              <div className="rounded-xl bg-blue-50 p-4"><p className="text-sm text-blue-800">Available Cash</p><p className="mt-1 text-xl font-black text-blue-950">{finance.balance_verified ? money(finance.available_balance) : 'Needs Review'}</p></div>
             </div>
-            <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm text-slate-600"><span>Property Collections: <strong>{money(financeQuery.data.data.sources?.property_collections)}</strong></span><span>Commission & Network Paid: <strong>{money(Number(financeQuery.data.data.sources?.commissions_paid||0)+Number(financeQuery.data.data.sources?.network_payouts||0))}</strong></span><span>Property Refunds Paid <strong>{money(financeQuery.data.data.sources?.refunds_paid)}</strong></span></div>
+            <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm text-slate-600"><span>Property Collections: <strong>{money(finance.sources?.property_collections)}</strong></span><span>Commission & Network Paid: <strong>{money(Number(finance.sources?.commissions_paid||0)+Number(finance.sources?.network_payouts||0))}</strong></span><span>Property Refunds Paid <strong>{money(finance.sources?.refunds_paid)}</strong></span></div>
             <p className="mt-3 text-sm text-slate-600">Balance begins at ₱0.00 and includes recorded property payments and other income, less paid expenses. Cash Collected below is a separate sales measure.</p>
-            {(financeQuery.data.data.warnings||[]).map(w=><p key={w} className="mt-2 text-sm font-semibold text-amber-800">⚠ {w}</p>)}
+            {(finance.warnings||[]).map(w=><p key={w} className="mt-2 text-sm font-semibold text-amber-800">⚠ {w}</p>)}
           </>}
         </section>
       ) : null}
@@ -719,22 +736,22 @@ const Reports = () => {
       ) : null}
 
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
-        <MetricCard label="Total Gross Sales" value={shouldLoadLotProjects ? salesValue(grossSalesWithFees(reportSales?.total)) : money(summary.totalGrossSales)} formula={shouldLoadLotProjects ? 'Saved Base Selling Price + Legal / Misc. Fees' : 'Saved Base Selling Price'} helper="Before sale discounts." icon={FiTrendingUp} tone="blue" />
-        <MetricCard label="Cash Collected" value={isLoading ? '...' : money(summary.cashCollected)} formula="Verified payments from current buyer accounts" helper="Includes active and pending-cancellation accounts only. Finalized cancelled-account cash stays in the cancellation totals." icon={FiActivity} tone="green" />
-        <PenaltySummaryCard paid={summary.penaltyPaid} outstanding={summary.penaltyOutstanding} isLoading={isLoading} />
-        <MetricCard label="Cash Collectibles − Discount" value={isLoading ? '...' : money(summary.netCashCollectibles)} formula="Gross Cash Collectibles − Earned Downpayment Discount" helper={`${money(summary.grossCashCollectibles)} gross collectibles less ${money(summary.discountApplied)} earned downpayment discount.`} icon={FiGrid} tone="amber" />
-        <MetricCard label="Total Number of Reservations" value={isLoading ? '...' : number(summary.reservationCount)} formula="Reservation-history records created in range" helper={<>
+        <MetricCard label="Total Gross Sales" value={shouldLoadLotProjects ? salesValue(grossSalesWithFees(reportSales?.total)) : dashboardMoney(summary.totalGrossSales)} formula={shouldLoadLotProjects ? 'Saved Base Selling Price + Legal / Misc. Fees' : 'Saved Base Selling Price'} helper="Before sale discounts." icon={FiTrendingUp} tone="blue" />
+        <MetricCard label="Cash Collected" value={dashboardMoney(summary.cashCollected)} formula="Verified payments from current buyer accounts" helper="Includes active and pending-cancellation accounts only. Finalized cancelled-account cash stays in the cancellation totals." icon={FiActivity} tone="green" />
+        <PenaltySummaryCard paid={summary.penaltyPaid} outstanding={summary.penaltyOutstanding} format={dashboardMoney} />
+        <MetricCard label="Cash Collectibles − Discount" value={dashboardMoney(summary.netCashCollectibles)} formula="Gross Cash Collectibles − Earned Downpayment Discount" helper={dashboardsUnavailable ? null : `${money(summary.grossCashCollectibles)} gross collectibles less ${money(summary.discountApplied)} earned downpayment discount.`} icon={FiGrid} tone="amber" />
+        <MetricCard label="Total Number of Reservations" value={dashboardValue(number(summary.reservationCount))} formula="Reservation-history records created in range" helper={<>
           {shouldLoadLotProjects && <span className="block font-black text-slate-700">Units sold {analytics.isLoading ? '…' : reportSales ? number(reportSales.total.units) : 'unavailable'}</span>}
           <span>Reservation count includes finalized cancellations.</span>
         </>} icon={FiUsers} tone="indigo" />
-        <MetricCard label="Total Net Sales" value={shouldLoadLotProjects ? salesValue(reportSales?.total?.net) : money(summary.totalNetSales)} formula="Saved Net Selling Price" helper="After sale discounts and before legal / misc. fees." icon={FiLayers} tone="slate" />
+        <MetricCard label="Total Net Sales" value={shouldLoadLotProjects ? salesValue(reportSales?.total?.net) : dashboardMoney(summary.totalNetSales)} formula="Saved Net Selling Price" helper="After sale discounts and before legal / misc. fees." icon={FiLayers} tone="slate" />
       </section>
 
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <MetricCard label="Pending Cancellations" value={isLoading ? '...' : `${number(summary.pendingCancellationCount)} · ${money(summary.pendingCancellationValue)}`} formula="Current pending-cancellation units and TCP" helper="Operational cases still awaiting a final cancellation decision." icon={FiAlertTriangle} tone="amber" />
-        <MetricCard label="Finalized Cancellations" value={isLoading ? '...' : `${number(summary.cancelledCount)} · ${money(summary.cancelledValue)}`} formula="Cancellation events and value in the selected range" helper="Historical cancellation activity, separate from current inventory status." icon={FiTrendingDown} tone="slate" />
-        <MetricCard label="Refunded Amount" value={isLoading ? '...' : money(summary.totalRefundedAmount)} formula="Sum of refunds on cancellations finalized in the selected range" helper="The Company Cash Summary records refunds by payment date." icon={FiTrendingDown} tone="blue" />
-        <MetricCard label="Discontinued Amount" value={isLoading ? '...' : money(summary.totalDiscontinuedAmount)} formula="Cancellation cash collected − refunded amount" helper="Cancelled-buyer cash retained by the company across the included projects in the selected range." icon={FiActivity} tone="amber" />
+        <MetricCard label="Pending Cancellations" value={dashboardValue(`${number(summary.pendingCancellationCount)} · ${money(summary.pendingCancellationValue)}`)} formula="Current pending-cancellation units and TCP" helper="Operational cases still awaiting a final cancellation decision." icon={FiAlertTriangle} tone="amber" />
+        <MetricCard label="Finalized Cancellations" value={dashboardValue(`${number(summary.cancelledCount)} · ${money(summary.cancelledValue)}`)} formula="Cancellation events and value in the selected range" helper="Historical cancellation activity, separate from current inventory status." icon={FiTrendingDown} tone="slate" />
+        <MetricCard label="Refunded Amount" value={dashboardMoney(summary.totalRefundedAmount)} formula="Sum of refunds on cancellations finalized in the selected range" helper="The Company Cash Summary records refunds by payment date." icon={FiTrendingDown} tone="blue" />
+        <MetricCard label="Discontinued Amount" value={dashboardMoney(summary.totalDiscontinuedAmount)} formula="Cancellation cash collected − refunded amount" helper="Cancelled-buyer cash retained by the company across the included projects in the selected range." icon={FiActivity} tone="amber" />
       </section>
 
       {shouldLoadLotProjects && canLoadRange ? <SalesAnalytics company data={analytics.data?.data} isLoading={analytics.isLoading} error={analytics.error} /> : null}

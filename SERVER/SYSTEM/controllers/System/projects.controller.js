@@ -72,6 +72,7 @@ import { writeAuditLog } from './auditLogs.controller.js';
 import { createProjectStorageCode } from '../../services/storageCodes.service.js';
 import { resolveDocumentRequiredFlag, resolveDocumentResponsibleParty } from '../../utils/documentRequirement.js';
 import { getAccessibleProjectIds, grantAdminProjectAccess } from '../../services/projectAccess.service.js';
+import { respondToReportError } from '../../utils/requestErrors.js';
 
 export const getSystemDashboardSummary = async (req, res) => {
   try {
@@ -167,7 +168,7 @@ export const getSystemDashboardSummary = async (req, res) => {
       data: { summary, projects },
     });
   } catch (error) {
-    return res.status(500).json({ message: getErrorMessage(error) });
+    return respondToReportError(req, res, error, 'systemDashboard.summary');
   }
 };
 
@@ -217,7 +218,7 @@ export const getLotProjects = async (req, res) => {
       data: mapProjectRows(projects, cadastralRows),
     });
   } catch (error) {
-    return res.status(500).json({ message: getErrorMessage(error) });
+    return respondToReportError(req, res, error, 'systemReports.projectList');
   }
 };
 

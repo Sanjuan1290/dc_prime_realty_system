@@ -119,7 +119,8 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   const { getLotProjectPaymentLogs } = await import('../controllers/Lot_Projects/PaymentLogs/PaymentLogs.controller.js');
   const { loadSalesAnalytics } = await import('../controllers/Lot_Projects/Dashboard/salesAnalytics.service.js');
   const { updateLotProjectClientProfile } = await import('../controllers/Lot_Projects/ListingProfile/ClientProfile.controller.js');
-  const { getNextCashReference, mapListingRow, todayDateOnly } = await import('../controllers/Lot_Projects/_shared/lotProject.shared.js');
+  const { getNextCashReference, mapListingRow, refreshStaleDailyPenaltyCaches, todayDateOnly } =
+    await import('../controllers/Lot_Projects/_shared/lotProject.shared.js');
   const call = async (handler, { body = {}, params = {}, query = {}, role = 'super_admin', actor } = {}) => {
     let status = 200;
     let result;
@@ -810,6 +811,58 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
         const preview = ok(await call(previewAssignedSellerChange,{ actor, params:account.params,body:proposal }));
         return {preview,body:{...proposal,fingerprint:preview.fingerprint,reason:'Correct the assigned seller on this synthetic account.'}};
       };
+      await sellerQa.test('Accounting Staff dashboards keep reads on one connection and penalty refreshes serialize', async reportQa => {
+        const account = await makeBuyerAccount('QC-5');
+        await admin.query(`UPDATE lot_project_client_profiles
+          SET soa_penalty_calculation_method = 'daily', soa_penalty_rate_percent = 1
+          WHERE lot_project_client_profile_id = ?`, [account.profileId]);
+        await admin.query(`UPDATE lot_project_payment_schedules
+          SET due_date = DATE_SUB(?, INTERVAL 5 DAY), penalty_calculated_through = NULL
+          WHERE lot_project_account_id = ?`, [reportDate, account.accountId]);
+        const readCache = async () => (await admin.query(`SELECT lot_project_payment_schedule_id, penalty_amount, penalty_calculated_through
+          FROM lot_project_payment_schedules WHERE lot_project_account_id = ? ORDER BY lot_project_payment_schedule_id`, [account.accountId]))[0];
+        const before = await readCache();
+        assert.ok(before.length > 0);
+
+        const { getLotProjectDashboard } = await import('../controllers/Lot_Projects/Dashboard/Dashboard.controller.js');
+        const { getSystemDashboardSummary, getLotProjects } = await import('../controllers/System/projects.controller.js');
+        const { getSalesAnalytics } = await import('../controllers/Lot_Projects/Dashboard/SalesAnalytics.controller.js');
+        for (const handler of [getSystemDashboardSummary, getLotProjects, getSalesAnalytics]) {
+          ok(await call(handler, { actor: staff, query: { range: 'this_month' } }));
+        }
+        const acquire = pool.getConnection.bind(pool);
+        let acquiredConnections = 0;
+        const acquireOnce = reportQa.mock.method(pool, 'getConnection', async () => {
+          acquiredConnections += 1;
+          assert.equal(acquiredConnections, 1, 'Dashboard must reuse its borrowed connection');
+          return acquire();
+        });
+        const nestedQuery = reportQa.mock.method(pool, 'query', () => {
+          throw new Error('Dashboard must run all SQL on its borrowed connection');
+        });
+        try {
+          const dashboard = ok(await call(getLotProjectDashboard, {
+            actor: staff, params: account.params, query: { range: 'this_month' },
+          }));
+          assert.ok(dashboard.stats.totalUnits > 0);
+          assert.deepEqual(await readCache(), before);
+        } finally {
+          acquireOnce.mock.restore();
+          nestedQuery.mock.restore();
+        }
+
+        const refresh = async () => {
+          const connection = await pool.getConnection();
+          try {
+            return await refreshStaleDailyPenaltyCaches(connection, { lotProjectId: correctionProject.insertId, asOfDate: reportDate });
+          } finally {
+            connection.release();
+          }
+        };
+        const results = await Promise.all([refresh(), refresh()]);
+        assert.deepEqual(results.map(result => result.refreshed).sort(), [0, 1]);
+        assert.ok((await readCache()).every(row => row.penalty_calculated_through === reportDate));
+      });
       await sellerQa.test('a paid reservation uses the external project rate when changing commission structures before payout', async () => {
         const divisionManager = await actorFor('division_manager', 'network-reassignment-dm');
         const [inHouse] = await admin.query(

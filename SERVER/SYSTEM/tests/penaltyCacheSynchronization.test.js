@@ -17,7 +17,7 @@ test('historical reservation creation seeds the canonical penalty cache immediat
   assert.match(source, /await recomputeListingScheduleBalances\(connection, reservedListing, \{ asOfDate: today \}\)/);
 });
 
-test('dashboard and notifications repair stale caches before reading stored penalties', () => {
+test('dashboard is read-only and notification refreshes share a locked per-listing repair', () => {
   const shared = read('SERVER/SYSTEM/controllers/Lot_Projects/_shared/lotProject.shared.js');
   const dashboard = read('SERVER/SYSTEM/controllers/Lot_Projects/Dashboard/Dashboard.controller.js');
   const notifications = read('SERVER/SYSTEM/controllers/System/notifications.controller.js');
@@ -26,7 +26,8 @@ test('dashboard and notifications repair stale caches before reading stored pena
   assert.match(shared, /penalty_calculated_through IS NULL OR s\.penalty_calculated_through < \?/);
   assert.match(shared, /l\.current_account_id/);
   assert.match(shared, /getLatestActiveScheduleGenerationPredicate\('s'\)/);
-  assert.match(dashboard, /await refreshStaleDailyPenaltyCaches\(connection, \{[\s\S]*lotProjectId: project\.lot_project_id/);
+  assert.doesNotMatch(dashboard, /refreshStaleDailyPenaltyCaches/);
+  assert.match(shared, /beginTransaction\(\)[\s\S]*lot_project_listing_id = \? FOR UPDATE[\s\S]*staleListingsSql[\s\S]*recomputeListingScheduleBalances/);
   assert.ok((notifications.match(/refreshStaleDailyPenaltyCaches\(/g) || []).length >= 2);
 });
 

@@ -224,7 +224,9 @@ const Dashboard = () => {
       </div>
 
       {dashboardQuery.isLoading ? <StatusAlert type="loading" message="Loading dashboard overview..." /> : null}
-      {dashboardQuery.isError ? <StatusAlert type="error" message={dashboardQuery.error?.message || 'Failed to load dashboard overview.'} /> : null}
+      {dashboardQuery.isError ? (
+        <StatusAlert type="error" message={`${dashboardQuery.error?.message || 'Failed to load dashboard overview.'}${dashboardQuery.error?.requestId ? ` Request ID ${dashboardQuery.error.requestId}.` : ''}`} />
+      ) : null}
 
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
         <OverviewCard

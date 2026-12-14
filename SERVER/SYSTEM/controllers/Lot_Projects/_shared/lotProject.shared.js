@@ -340,8 +340,8 @@ export const mapProjectRows = (projects = [], cadastralRows = []) => {
   }));
 };
 
-export const getProjectBySlug = async (slug) => {
-  const [projectRows] = await db.query(
+export const getProjectBySlug = async (slug, connection = db) => {
+  const [projectRows] = await connection.query(
     `
       SELECT *
       FROM lot_projects
@@ -354,8 +354,8 @@ export const getProjectBySlug = async (slug) => {
   return projectRows[0] || null;
 };
 
-export const getProjectDefaultDocuments = async (lotProjectId) => {
-  const [defaultDocuments] = await db.query(
+export const getProjectDefaultDocuments = async (lotProjectId, connection = db) => {
+  const [defaultDocuments] = await connection.query(
     `
       SELECT
         lpdd.lot_project_default_document_id,
@@ -390,8 +390,8 @@ export const getProjectDefaultDocuments = async (lotProjectId) => {
   }));
 };
 
-export const getProjectCadastralLots = async (lotProjectId) => {
-  const connection = await db.getConnection();
+export const getProjectCadastralLots = async (lotProjectId, existingConnection) => {
+  const connection = existingConnection ?? await db.getConnection();
 
   try {
     const hasListingCadastralLinks = await tableExists(connection, 'lot_project_listing_cadastral_lots');
@@ -446,7 +446,7 @@ export const getProjectCadastralLots = async (lotProjectId) => {
       usedCount: Number(lot.usedCount || 0),
     }));
   } finally {
-    connection.release();
+    if (!existingConnection) connection.release();
   }
 };
 
@@ -1997,8 +1997,7 @@ export const refreshStaleDailyPenaltyCaches = async (
   const params = [cleanAsOfDate, cleanAsOfDate];
   if (projectId) params.push(projectId);
 
-  const [listings] = await connection.query(
-    `
+  const staleListingsSql = `
       SELECT DISTINCT
         l.lot_project_id,
         l.lot_project_listing_id,
@@ -2022,16 +2021,35 @@ export const refreshStaleDailyPenaltyCaches = async (
         ${scheduleAccountScope}
         AND ${getLatestActiveScheduleGenerationPredicate('s')}
         ${projectScope}
-    `,
-    params
-  );
+    `;
+  const [listings] = await connection.query(staleListingsSql, params);
 
+  let refreshed = 0;
   for (const listing of listings) {
-    await refreshListingPenaltyCache(connection, listing, cleanAsOfDate);
-    await recomputeListingScheduleBalances(connection, listing, { asOfDate: cleanAsOfDate });
+    await connection.beginTransaction();
+    try {
+      const listingId = listing.lot_project_listing_id;
+      // Check eligibility again after taking the same listing lock used by payment mutations.
+      await connection.query(
+        'SELECT lot_project_listing_id FROM lot_project_listings WHERE lot_project_listing_id = ? FOR UPDATE',
+        [listingId]
+      );
+      const [[staleListing]] = await connection.query(
+        `${staleListingsSql} AND l.lot_project_listing_id = ?`, [...params, listingId]
+      );
+      if (staleListing) {
+        await refreshListingPenaltyCache(connection, staleListing, cleanAsOfDate);
+        await recomputeListingScheduleBalances(connection, staleListing, { asOfDate: cleanAsOfDate });
+      }
+      await connection.commit();
+      if (staleListing) refreshed += 1;
+    } catch (error) {
+      try { await connection.rollback(); } catch {}
+      throw error;
+    }
   }
 
-  return { refreshed: listings.length, asOfDate: cleanAsOfDate };
+  return { refreshed, asOfDate: cleanAsOfDate };
 };
 
 export const getStoredScheduleType = (row = {}) => {

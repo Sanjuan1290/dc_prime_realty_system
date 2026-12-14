@@ -1,5 +1,6 @@
 import 'dotenv/config'
 import { requestControl, requestControlHeaderNames } from './utils/requestControl.js'
+import { isDatabaseRequestError, logRequestError } from './utils/requestErrors.js'
 import { carryForwardOpenAuditCases } from './services/auditCaseWorkflow.service.js'
 import express from 'express'
 import cors from 'cors'
@@ -152,21 +153,23 @@ app.use('/api/v1/company-finances', companyFinancesRouter)
 app.use('/api/v1/internal/finance', hrSalaryEventsRouter)
 app.use('/api/v1/workflow', workflowRouter)
 
-app.use((err, _req, res, _next) => {
-  const isDatabaseError =
-    String(err?.code || '').startsWith('ER_')
-    || err?.sqlMessage
-    || err?.sql
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err)
+  const isDatabaseError = isDatabaseRequestError(err)
 
   const statusCode = Number(err?.statusCode || err?.status || 0)
     || (isDatabaseError ? 503 : 500)
 
   if (statusCode === 429 && !res.getHeader('Retry-After')) res.set('Retry-After', String(err.retryAfterSeconds || 60))
+  const requestId = statusCode >= 500
+    ? logRequestError(req, res, err, 'system.request')
+    : res.getHeader('X-Request-ID')
   res.status(statusCode).json({
-    code: err?.code || (isDatabaseError ? 'SERVER_UNAVAILABLE' : 'INTERNAL_ERROR'),
+    code: isDatabaseError ? 'DATABASE_OPERATION_FAILED' : err?.code || 'INTERNAL_ERROR',
+    requestId,
     message: isDatabaseError
       ? 'Database operation failed. Please try again.'
-      : err.message || 'Internal server error',
+      : statusCode >= 500 ? 'Internal server error' : err.message || 'Request failed',
   })
 })
 
