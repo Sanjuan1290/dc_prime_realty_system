@@ -622,13 +622,23 @@ export const normalizeSellerIncomeRange = (startDateValue, endDateValue) => {
   return { startDate, endDate, dayCount };
 };
 
+const incomeRangeUnits = (row) => {
+  const members = typeof row.combination_members === 'string'
+    ? JSON.parse(row.combination_members) : row.combination_members;
+  const units = (members || []).map(({ id, unitId }) => ({ listingId: Number(id), unitId }));
+  return units.length ? units : [{ listingId: Number(row.lot_project_listing_id || 0), unitId: row.lot_project_listing_unit_id }];
+};
+
 export const mapSellerIncomeRangeRow = (row = {}) => ({
   releaseId: Number(row.lot_project_commission_release_id || 0),
   commissionId: Number(row.lot_project_commission_id || 0),
   recipientAccreditedSellerId: Number(row.accredited_seller_id || 0),
   saleOwnerAccreditedSellerId: Number(row.sale_owner_accredited_seller_id || row.accredited_seller_id || 0),
   projectId: Number(row.lot_project_id || 0),
+  projectSlug: row.lot_project_slug || null,
   listingId: Number(row.lot_project_listing_id || 0),
+  accountId: Number(row.lot_project_account_id || 0) || null,
+  units: incomeRangeUnits(row),
   clientProfileId: Number(row.lot_project_client_profile_id || 0),
   projectName: row.lot_project_name,
   projectLocation: row.lot_project_location,
@@ -665,7 +675,9 @@ export const summarizeSellerIncomeRangeRows = (entries = []) => {
 
   const summary = entries.reduce((totals, entry) => {
     commissionIds.add(Number(entry.commissionId || 0));
-    listingIds.add(Number(entry.listingId || 0));
+    for (const { listingId } of entry.units || [entry]) {
+      if (listingId > 0) listingIds.add(Number(listingId));
+    }
 
     totals.grossIncome = roundMoney(totals.grossIncome + Number(entry.grossAmount || 0));
     totals.deductions = roundMoney(totals.deductions + Number(entry.deductionAmount || 0));
@@ -704,19 +716,20 @@ export const summarizeSellerIncomeRangeRows = (entries = []) => {
   });
 
   summary.commissionCount = [...commissionIds].filter(Boolean).length;
-  summary.propertyCount = [...listingIds].filter(Boolean).length;
+  summary.propertyCount = listingIds.size;
   summary.monthlyTotals = [...monthMap.values()].sort((a, b) => a.month.localeCompare(b.month));
   return summary;
 };
 
-const buildSellerIncomeRangeQuery = (hasTransferredPayees = false) => `
-  SELECT *
+export const buildSellerIncomeRangeQuery = (hasTransferredPayees = false, hasCombinations = false) => `
+  SELECT income_rows.*, project.lot_project_slug${hasCombinations ? ', combined_lots.members AS combination_members' : ''}
   FROM (
     SELECT
       r.lot_project_commission_release_id,
       c.lot_project_commission_id,
       c.lot_project_id,
       c.lot_project_listing_id,
+      c.lot_project_account_id,
       c.lot_project_client_profile_id,
       c.accredited_seller_id,
       c.sale_owner_accredited_seller_id,
@@ -776,6 +789,7 @@ const buildSellerIncomeRangeQuery = (hasTransferredPayees = false) => `
       archived.source_commission_id AS lot_project_commission_id,
       archived.lot_project_id,
       archived.lot_project_listing_id,
+      archived.lot_project_account_id,
       archived.lot_project_client_profile_id,
       archived.accredited_seller_id,
       archived.sale_owner_accredited_seller_id,
@@ -817,13 +831,17 @@ const buildSellerIncomeRangeQuery = (hasTransferredPayees = false) => `
           AND live.release_status='Released'
       )
   ) income_rows
-  ORDER BY actual_release_date ASC,
-    lot_project_name ASC,
-    lot_project_listing_unit_id ASC,
-    FIELD(release_stage, '1st Release', '2nd Release', '3rd Release', '4th Release', 'Retention') ASC,
-    lot_project_commission_release_id ASC
+  LEFT JOIN lot_projects project ON project.lot_project_id = income_rows.lot_project_id
+  ${hasCombinations ? `LEFT JOIN lot_project_combination_accounts package_account
+    ON package_account.account_id = income_rows.lot_project_account_id
+  LEFT JOIN lot_project_listing_combinations combined_lots
+    ON combined_lots.id = package_account.combination_id AND combined_lots.project_id = income_rows.lot_project_id` : ''}
+  ORDER BY income_rows.actual_release_date ASC,
+    income_rows.lot_project_name ASC,
+    income_rows.lot_project_listing_unit_id ASC,
+    FIELD(income_rows.release_stage, '1st Release', '2nd Release', '3rd Release', '4th Release', 'Retention') ASC,
+    income_rows.lot_project_commission_release_id ASC
 `;
-export const SELLER_INCOME_RANGE_QUERY = buildSellerIncomeRangeQuery();
 
 const mapReleaseForReceipt = (row = {}) => {
   const triggerPercent = Number(row.release_trigger_percent || 0);
@@ -1271,9 +1289,11 @@ export const getAccreditedSellerIncomeRangeReport = async (req, res) => {
     const seller = await getSellerReceiptIdentity(connection, sellerId);
     if (!seller) return res.status(404).json({ message: 'Accredited seller not found.' });
 
+    const hasTransferredPayees = await tableExists(connection, 'lot_project_transferred_release_payees');
+    const hasCombinations = await tableExists(connection, 'lot_project_combination_accounts')
+      && await tableExists(connection, 'lot_project_listing_combinations');
     const [rows] = await connection.query(
-      await tableExists(connection, 'lot_project_transferred_release_payees')
-        ? buildSellerIncomeRangeQuery(true) : SELLER_INCOME_RANGE_QUERY,
+      buildSellerIncomeRangeQuery(hasTransferredPayees, hasCombinations),
       [
         sellerId,
         sellerId,

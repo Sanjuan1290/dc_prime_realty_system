@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useFetch as fetchJson, useFetchPost as postJson } from '../../../../utils/useFetch'
 import NetworkCompanyProfitPanel from '../NetworkCompanyProfitPanel'
 import CommissionBatchActionsPanel from '../CommissionBatchActionsPanel'
+import CommissionUnitLink from '../CommissionUnitLink'
 import CommissionReceiptPreview from '../CommissionReceiptPreview'
 import SignedCopyUploadModal from '../../../Shared/SignedCopyUploadModal'
 import { FiFileText, FiPrinter } from 'react-icons/fi'
@@ -308,7 +309,7 @@ const ReleaseConfirmDialog = ({
   )
 }
 
-const ReleaseDetailsModal = ({ commissionGroup, projectSlug, onClose, onAction, canRelease = false, canViewSigned = false, canUploadSigned = false, canHold = false, canUnhold = false, isSaving = false, serverNotice = null, onClearServerNotice }) => {
+const ReleaseDetailsModal = ({ commissionGroup, projectSlug, onClose, onAction, defaultCommissionId, canViewProfile = false, canRelease = false, canViewSigned = false, canUploadSigned = false, canHold = false, canUnhold = false, isSaving = false, serverNotice = null, onClearServerNotice }) => {
   const sellers = Array.isArray(commissionGroup?.sellers) ? commissionGroup.sellers : []
   // Network profit remains a separate financial ledger; this selector only joins the UI.
   // Match by the buyer ACCOUNT ID, never by unit or seller name (both may repeat).
@@ -322,15 +323,15 @@ const ReleaseDetailsModal = ({ commissionGroup, projectSlug, onClose, onAction, 
     companyProfits.length || sellers.some(seller => seller.sellerGroupType === 'in_house' && seller.sellerGroupId)
   ))
   const [manualBeneficiary, setManualBeneficiary] = useState(null)
-  // Resolve the default from the loaded account's Company Profit data in the same render.
-  // A deliberate user selection always wins; seller is the fallback when no profit exists.
-  const selectedBeneficiary = manualBeneficiary || (isProfitLoading
-    ? '__loading__'
-    : companyProfits.length ? `company:${companyProfits[0].id}` : `seller:${sellers[0]?.commissionId || sellers[0]?.id || ''}`)
+  const defaultBeneficiary = defaultCommissionId
+    ? `seller:${defaultCommissionId}`
+    : hasBatchActions ? 'batch' : `seller:${sellers[0]?.commissionId || sellers[0]?.id || ''}`
+  const selectedBeneficiary = isProfitLoading ? '__loading__' : manualBeneficiary || defaultBeneficiary
   const selectedProfit = selectedBeneficiary.startsWith('company:')
     ? companyProfits.find((profit) => `company:${profit.id}` === selectedBeneficiary)
     : null
   const commission = sellers.find((seller) => `seller:${seller.commissionId || seller.id}` === selectedBeneficiary) || sellers[0] || {}
+  const unitMembers = commissionGroup?.unitMembers || [{ listingId: commissionGroup?.listingId, unitId: commissionGroup?.unit }]
   const grossCommission = Number(commission.grossCommission || commission.gross || 0)
   const released = Number(commission.released || 0)
   const netRemaining = Math.max(Number(commission.netRemaining ?? grossCommission - released), 0)
@@ -596,8 +597,35 @@ const ReleaseDetailsModal = ({ commissionGroup, projectSlug, onClose, onAction, 
           {isProfitLoading ? <p className="mb-3 text-xs font-semibold text-slate-500">Loading Company Profit options for this buyer account...</p> : null}
           {isProfitError ? <p role="alert" className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900">Company Profit could not load: {profitError?.message || 'Refresh and try again.'} Seller commissions remain available.</p> : null}
           {isProfitLoading ? <p role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm font-semibold text-slate-600">Loading Company Profit and seller records...</p> : selectedBeneficiary === 'batch' && hasBatchActions ? (
-            <CommissionBatchActionsPanel commissionGroup={commissionGroup} sellers={sellers} profits={companyProfits}
-              projectSlug={projectSlug} canRelease={canRelease} profitUnavailable={isProfitError} />
+            <>
+              <section aria-labelledby="commission-property-details" className="mb-5 space-y-3">
+                <h3 id="commission-property-details" className="text-sm font-black text-slate-950">Property / Payment</h3>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <InfoCard label="Project" value={commissionGroup.project || '-'} />
+                  <InfoCard label="Total Contract Price" value={money(commissionGroup.tcp)} />
+                  <InfoCard label="Paid" value={money(commissionGroup.paid)} />
+                </div>
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full whitespace-nowrap text-left text-xs">
+                    <thead className="bg-slate-50 text-slate-600">
+                      <tr><th scope="col" className="p-3">Unit ID</th><th scope="col" className="p-3">Lot Type</th><th scope="col" className="p-3">Classification</th><th scope="col" className="p-3">Area</th></tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {unitMembers.map(unit => (
+                        <tr key={unit.listingId || unit.unitId}>
+                          <td className="p-3 font-bold"><CommissionUnitLink unit={unit} projectSlug={projectSlug} accountId={commissionGroup.accountId} canViewProfile={canViewProfile} /></td>
+                          <td className="p-3">{unit.lotType || '—'}</td>
+                          <td className="p-3">{unit.classification || '—'}</td>
+                          <td className="p-3">{unit.area ? `${unit.area.toLocaleString('en-PH')} sqm` : '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+              <CommissionBatchActionsPanel commissionGroup={commissionGroup} sellers={sellers} profits={companyProfits}
+                projectSlug={projectSlug} canRelease={canRelease} profitUnavailable={isProfitError} />
+            </>
           ) : selectedProfit ? (
             <NetworkCompanyProfitPanel
               key={selectedProfit.id}

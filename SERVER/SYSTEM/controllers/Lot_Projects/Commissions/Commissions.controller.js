@@ -11,6 +11,7 @@ import {
   getLatestActiveScheduleGenerationPredicate,
   getAuthenticatedUser,
   getUserFullName,
+  lotTypeLabel,
   todayDateOnly,
 } from '../_shared/lotProject.shared.js';
 import { writeAuditLog } from '../../System/auditLogs.controller.js';
@@ -494,6 +495,15 @@ const mapCommissionRow = (row = {}, releases = [], releaseDateInfo = {}, package
     client: row.buyer_full_name || 'No buyer name',
     unit: packageUnits?.label || row.lot_project_listing_unit_id || '-',
     unitCount: packageUnits?.members.length || 1,
+    unitMembers: (packageUnits?.members || [{
+      id: row.lot_project_listing_id,
+      unitId: row.lot_project_listing_unit_id,
+      area: row.lot_project_listing_area_sqm,
+      lotType: row.lot_project_listing_unit_type && lotTypeLabel(row.lot_project_listing_unit_type),
+      classification: row.lot_project_listing_classification,
+    }]).map(({ id, unitId, area, lotType, classification }) => ({
+      listingId: Number(id), unitId, area: Number(area) || null, lotType, classification,
+    })),
     isHistoricalAccount: buildAccountContext({ account: row }).isHistoricalEntry,
     project: row.lot_project_name || '-',
     seller: row.seller_display_name_snapshot || row.seller_name || getUserFullName(row),
@@ -838,6 +848,7 @@ export const getLotProjectCommissions = async (req, res) => {
     const packageUnitsByAccount = await loadProjectCombinationUnits(
       connection, project.lot_project_id, project.lot_project_location_code
     );
+    const hasClassification = await columnExists(connection, 'lot_project_listings', 'lot_project_listing_classification');
 
     if (status !== 'all') {
       const statusMap = {
@@ -896,6 +907,9 @@ export const getLotProjectCommissions = async (req, res) => {
           c.*,
           lp.lot_project_name,
           l.lot_project_listing_unit_id,
+          l.lot_project_listing_area_sqm,
+          l.lot_project_listing_unit_type,
+          ${hasClassification ? 'l.lot_project_listing_classification' : 'NULL AS lot_project_listing_classification'},
           ${effectiveTcpSql} AS lot_project_listing_tcp,
           cp.buyer_full_name,
           COALESCE(cp.soa_is_historical_entry, 0) AS soa_is_historical_entry,

@@ -207,11 +207,11 @@ const ListingProfile = () => {
     if (primaryListingId && Number(listingId) !== primaryListingId && !reviewView) {
       const base = `/portal/lot-projects/${projectSlug}/listings/${primaryListingId}`
       const nextParams = new URLSearchParams(searchParams)
-      if (isListingEditWorkflow) nextParams.set('packageMember', listingId)
+      nextParams.set('packageMember', listingId)
       const query = nextParams.toString()
       navigate(`${base}${accountId ? `/accounts/${accountId}` : ''}${query ? `?${query}` : ''}`, { replace: true })
     }
-  }, [accountId, isListingEditWorkflow, listingId, navigate, primaryListingId, projectSlug, reviewView, searchParams])
+  }, [accountId, listingId, navigate, primaryListingId, projectSlug, reviewView, searchParams])
   const account = profile.account || null
   // A review record is strictly read-only. The normal page fetch is still
   // protected by its existing project/account permissions.
@@ -983,6 +983,7 @@ const ListingProfile = () => {
           project={project}
           combination={combination}
           fixedMemberId={isListingEditWorkflow ? searchParams.get('packageMember') || listingId : reviewView ? listingId : null}
+          initialMemberId={searchParams.get('packageMember') || listingId}
           listingDocuments={documents}
           libraryDocuments={documentLibrary}
           projectDefaultDocuments={project.defaultDocuments || []}

@@ -47,6 +47,7 @@ export const groupCommissionRecords = (records = []) => {
         accountId,
         clientProfileId,
         unit: record.unit || '-',
+        unitMembers: record.unitMembers || [{ listingId, unitId: record.unit }],
         client: record.client || 'No buyer name',
         project: record.project || '-',
         commissionBase: toNumber(record.commissionBase),

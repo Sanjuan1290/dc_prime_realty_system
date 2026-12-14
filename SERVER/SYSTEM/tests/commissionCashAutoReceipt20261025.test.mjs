@@ -54,10 +54,10 @@ test('Proof of Income Cash receipt gets its permanent reference after INSERT, wi
   assert.match(src,/kind: 'proof'/);
   assert.match(src,/paymentMethod === 'cash' \? 'Not applicable \(Cash\)'/);
 });
-test('dropdown defaults to Company Profit after asynchronous data load without overriding manual selection',()=>{
+test('dropdown defaults to batch actions after loading while preserving seller selections and review targets',()=>{
   const src=read('CLIENT/SYSTEM/src/components/Lot_Projects/CommissionComponents/ReleaseDetailsModal/ReleaseDetailsModal.jsx');
-  assert.match(src,/manualBeneficiary \|\| \(isProfitLoading/);
-  assert.match(src,/companyProfits\.length \? `company:\$\{companyProfits\[0\]\.id\}`/);
+  assert.match(src,/isProfitLoading \? '__loading__' : manualBeneficiary \|\| defaultBeneficiary/);
+  assert.match(src,/defaultCommissionId\s*\? `seller:\$\{defaultCommissionId\}`\s*: hasBatchActions \? 'batch'/);
   assert.match(src,/setManualBeneficiary\(event\.target\.value\)/);
   assert.match(src,/Loading Company Profit\.\.\./);
 });

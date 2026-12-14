@@ -188,6 +188,7 @@ const UnitStatus = ({
   project = {},
   combination = null,
   fixedMemberId = null,
+  initialMemberId = null,
   listingDocuments = [],
   libraryDocuments = [],
   projectDefaultDocuments = [],
@@ -254,9 +255,10 @@ const UnitStatus = ({
 
   const unitData = useMemo(() => ({ ...fallbackListing, ...listing }), [listing])
   const members = combination?.members || []
+  const initialMember = members.find(item => String(item.id) === String(initialMemberId))
   const memberId = memberSelection?.combinationId === combination?.id
     ? memberSelection?.memberId
-    : combination?.primaryListingId
+    : initialMember?.id ?? combination?.primaryListingId
   const member = members.find(item => String(item.id) === String(fixedMemberId ?? memberId)) || members[0]
   const memberNoticeVisible = showMemberNotice && member && memberSelection?.combinationId === combination?.id
   const memberInstallment = member ? getListingPricingForMode(member) : null

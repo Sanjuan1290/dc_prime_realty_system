@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  SELLER_INCOME_RANGE_QUERY,
+  buildSellerIncomeRangeQuery,
   mapSellerIncomeRangeRow,
   normalizeSellerIncomeRange,
   summarizeSellerIncomeRangeRows,
@@ -127,7 +127,32 @@ test('second release keeps a 20 percent tranche and exposes the 40 percent cumul
   assert.equal(entry.cumulativeGrossTarget, 12480);
 });
 
+test('an income entry lists the lots on its buyer account and counts each lot once across releases', () => {
+  const members = [{ id: 62, unitId: 'LA-1804' }, { id: 63, unitId: 'LA-1805' }, { id: 64, unitId: 'LA-1806' }];
+  const account = {
+    lot_project_account_id: 12,
+    lot_project_listing_id: 62,
+    lot_project_listing_unit_id: 'LA-1804',
+    lot_project_slug: 'luntiang-aguinaldo',
+    net_release_amount: 18480,
+  };
+  const live = mapSellerIncomeRangeRow({ ...account, combination_members: JSON.stringify(members) });
+  const archived = mapSellerIncomeRangeRow({ ...account, combination_members: members, is_archived: 1 });
+  const priorSingleLot = mapSellerIncomeRangeRow({
+    lot_project_account_id: 11, lot_project_listing_id: 63, lot_project_listing_unit_id: 'LA-1805',
+  });
+  assert.equal(live.accountId, 12);
+  assert.equal(live.projectSlug, 'luntiang-aguinaldo');
+  assert.deepEqual(live.units, members.map(({ id, unitId }) => ({ listingId: id, unitId })));
+  assert.deepEqual(archived.units, live.units);
+  assert.deepEqual(priorSingleLot.units, [{ listingId: 63, unitId: 'LA-1805' }]);
+  assert.equal(summarizeSellerIncomeRangeRows([live]).releaseCount, 1);
+  assert.equal(summarizeSellerIncomeRangeRows([live]).netIncome, 18480);
+  assert.equal(summarizeSellerIncomeRangeRows([live, archived, priorSingleLot]).propertyCount, 3);
+});
+
 test('income range query filters released stages by actual release date', () => {
+  const SELLER_INCOME_RANGE_QUERY = buildSellerIncomeRangeQuery();
   assert.match(SELLER_INCOME_RANGE_QUERY, /r\.release_status = 'Released'/);
   assert.match(SELLER_INCOME_RANGE_QUERY, /r\.actual_release_date BETWEEN \? AND \?/);
   assert.match(SELLER_INCOME_RANGE_QUERY, /COALESCE\(receipt\.accredited_seller_id,\s*c\.accredited_seller_id\) = \?/);
@@ -136,6 +161,15 @@ test('income range query filters released stages by actual release date', () => 
   assert.match(SELLER_INCOME_RANGE_QUERY, /commission_rate_type/);
   assert.match(SELLER_INCOME_RANGE_QUERY, /c\.gross_commission_amount/);
   assert.match(SELLER_INCOME_RANGE_QUERY, /r\.release_trigger_percent/);
+});
+
+test('combined income rows link by buyer account for current and archived releases', () => {
+  const query = buildSellerIncomeRangeQuery(true, true);
+  assert.match(query, /c\.lot_project_account_id/);
+  assert.match(query, /archived\.lot_project_account_id/);
+  assert.match(query, /package_account\.account_id = income_rows\.lot_project_account_id/);
+  assert.match(query, /combined_lots\.members AS combination_members/);
+  assert.doesNotMatch(buildSellerIncomeRangeQuery(), /lot_project_combination_accounts/);
 });
 
 

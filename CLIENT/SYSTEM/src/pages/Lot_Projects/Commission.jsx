@@ -550,8 +550,11 @@ const Commission = () => {
       {reviewView && !totalsLoading && !totalsError && !reviewedGroup ? <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm font-semibold text-amber-900">The exact commission was not found. <button type="button" className="ml-2 underline" onClick={returnToReview}>Back to Review</button></div> : null}
       {selected ? (
         <ReleaseDetailsModal
+          key={selected.id}
           commissionGroup={selected}
           projectSlug={projectSlug}
+          defaultCommissionId={reviewedGroup?.id === selected.id ? reviewCommissionId : null}
+          canViewProfile={canViewProfile}
           isSaving={updateCommissionMutation.isPending}
           onClose={() => {
             setSelected(null)

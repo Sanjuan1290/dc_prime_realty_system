@@ -1,4 +1,5 @@
 import ReleaseReceiptFields, { validateReleaseReceipt } from '../../components/Lot_Projects/CommissionComponents/ReleaseReceiptFields';
+import CommissionUnitLink from '../../components/Lot_Projects/CommissionComponents/CommissionUnitLink';
 import NetworkProfitAcknowledgementLibrary from '../../components/Lot_Projects/CommissionComponents/NetworkProfitAcknowledgementLibrary'
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -12,7 +13,7 @@ import { FaUserPlus } from "react-icons/fa";
 import { FiCalendar, FiDownload, FiExternalLink, FiFileText, FiHome, FiEye, FiLoader, FiPrinter, FiSearch, FiUsers, FiX } from "react-icons/fi";
 import { formatDateTime } from "../../utils/formatDateTime";
 import {useFetch as fetchApi, useFetchPost as postApi, getDoubleCheckNotice} from "../../utils/useFetch";
-import { PERMISSIONS, hasPermission } from "../../config/permissions";
+import { PERMISSIONS, hasPermission, hasProjectScope } from "../../config/permissions";
 import { openSignedReceiptPrintPreview } from "../../components/Lot_Projects/ListingProfileComponents/Printouts/signedReceiptPrint";
 import { canOpenMalwareScannedFile, getMalwareScanStatus, malwareScanLabel } from "../../utils/cloudinaryUploadSecurity";
 import { safeLocalStorage } from "../../utils/safeStorage";
@@ -108,7 +109,27 @@ const displayOldUnitIds = (value) => {
   return text && text !== "-" ? text : "";
 };
 
-const IncomeRangeReportPanel = ({ seller, sellerId, receipts = EMPTY_LIST, receiptsLoading = false, receiptsError = null, canPrint = false }) => {
+const IncomeEntryProperty = ({ entry, viewer }) => {
+  const units = entry.units?.length ? entry.units : [entry];
+  const canViewProfile = hasPermission(viewer, PERMISSIONS.LOT_LISTING_PROFILE_VIEW)
+    && hasProjectScope(viewer, entry.projectSlug);
+  return (
+    <>
+      <p className="font-black text-slate-800">{entry.projectName}</p>
+      <ul className="flex flex-wrap gap-x-2 text-xs font-semibold text-slate-700" aria-label="Unit IDs">
+        {units.map(unit => (
+          <li key={unit.listingId || unit.unitId}>
+            <CommissionUnitLink unit={unit} projectSlug={entry.projectSlug} accountId={entry.accountId} canViewProfile={canViewProfile} />
+          </li>
+        ))}
+      </ul>
+      {entry.projectLocation && <p className="text-xs font-semibold text-slate-500">{entry.projectLocation}</p>}
+      {entry.isArchived && <span className="mt-1 inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-black uppercase tracking-wide text-slate-600">Archived cancelled sale</span>}
+    </>
+  );
+};
+
+const IncomeRangeReportPanel = ({ seller, sellerId, viewer, receipts = EMPTY_LIST, receiptsLoading = false, receiptsError = null, canPrint = false }) => {
   const defaultRange = useMemo(() => getIncomeRangePreset("last12"), []);
   const [rangeForm, setRangeForm] = useState(defaultRange);
   const [appliedRange, setAppliedRange] = useState(defaultRange);
@@ -369,7 +390,7 @@ const IncomeRangeReportPanel = ({ seller, sellerId, receipts = EMPTY_LIST, recei
                     {entries.map((entry) => (
                       <tr key={entry.releaseId} className="align-top">
                         <td className="px-4 py-3 font-black text-slate-900">{entry.releaseDate || "-"}</td>
-                        <td className="px-4 py-3"><p className="font-black text-slate-800">{entry.projectName} · {entry.unitId}</p><p className="text-xs font-semibold text-slate-500">{entry.projectLocation || "-"}</p>{entry.isArchived ? <span className="mt-1 inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-black uppercase tracking-wide text-slate-600">Archived cancelled sale</span> : null}</td>
+                        <td className="px-4 py-3"><IncomeEntryProperty entry={entry} viewer={viewer} /></td>
                         <td className="px-4 py-3 font-semibold text-slate-700">{entry.buyerName || "-"}</td>
                         <td className="px-4 py-3"><p className="font-black text-slate-800">{titleCase(entry.commissionRateType)}</p><p className="text-xs font-semibold text-slate-500">{roleLabels[entry.commissionRole] || titleCase(entry.commissionRole)} · {Number(entry.commissionRate || 0).toFixed(4)}%</p></td>
                         <td className="px-4 py-3"><p className="font-black text-slate-800">{entry.releaseStage}</p><p className="text-xs font-semibold text-slate-500">{releaseMilestoneLabel(entry)}{entry.receiptReference ? ` · Receipt ${entry.receiptReference}` : ""}</p></td>
@@ -387,9 +408,8 @@ const IncomeRangeReportPanel = ({ seller, sellerId, receipts = EMPTY_LIST, recei
                   <article key={entry.releaseId} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                     <div className="flex items-start justify-between gap-3">
                       <div>
-                        <p className="font-black text-slate-950">{entry.projectName} · {entry.unitId}</p>
+                        <IncomeEntryProperty entry={entry} viewer={viewer} />
                         <p className="mt-1 text-xs font-semibold text-slate-500">Released {entry.releaseDate || "-"}</p>
-                        {entry.isArchived ? <span className="mt-1 inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-black uppercase tracking-wide text-slate-600">Archived cancelled sale</span> : null}
                       </div>
                       <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-black text-emerald-700">{money(entry.netAmount)}</span>
                     </div>
@@ -417,7 +437,7 @@ const IncomeRangeReportPanel = ({ seller, sellerId, receipts = EMPTY_LIST, recei
   );
 };
 
-const ProofOfIncomeReceiptModal = ({ seller, onClose, onGenerated, canPrint = false, canUpload = false }) => {
+const ProofOfIncomeReceiptModal = ({ seller, viewer, onClose, onGenerated, canPrint = false, canUpload = false }) => {
   const queryClient = useQueryClient();
   const sellerId = Number(seller?.accredited_seller_id || 0);
   const [selectedCommissionId, setSelectedCommissionId] = useState("");
@@ -659,6 +679,7 @@ const ProofOfIncomeReceiptModal = ({ seller, onClose, onGenerated, canPrint = fa
             <IncomeRangeReportPanel
               seller={receiptSeller}
               sellerId={sellerId}
+              viewer={viewer}
               receipts={receipts}
               receiptsLoading={receiptQuery.isLoading}
               receiptsError={receiptQuery.isError ? receiptQuery.error : null}
@@ -1065,6 +1086,7 @@ const Accredited = () => {
       {proofSeller && canOpenProofWorkspace ? (
         <ProofOfIncomeReceiptModal
           seller={proofSeller}
+          viewer={actor}
           canPrint={canPrint}
           canUpload={canUploadProof}
           onClose={() => setProofSeller(null)}
