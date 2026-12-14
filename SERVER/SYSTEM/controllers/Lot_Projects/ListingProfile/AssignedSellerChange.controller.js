@@ -1,11 +1,11 @@
-// Untouched reservations use the standard seller change. Accounts with payment
-// or release activity use an independently approved transfer of existing rows.
+// Buyer payment or commission activity requires independent Accounting Head approval.
 import crypto from 'node:crypto';
 import bcrypt from 'bcrypt';
 import { db } from '../../../db/connect.js';
 import { getProjectBySlug, getListingLookupWhere, getErrorMessage, getUserFullName, tableExists } from '../_shared/lotProject.shared.js';
 import { isOwnerAdministrator } from '../../../config/permissions.js';
 import { getReservationCommissionPreview, replaceReservationCommissions } from '../Commissions/commissionHierarchy.service.js';
+import { syncCommissionProgressForListing } from '../../../services/commissionProgress.service.js';
 import { sellerChangeError, isSellerChangeStageUntouched, isNetworkProfitStageUntouched, safeJsonHash, sellerChangePayload, sellerChangeSnapshot } from '../../../services/assignedSellerChangeGuard.service.js';
 import { sendEmail } from '../../../services/email.service.js';
 import { createProtectedChangeRequest, consumeProtectedChange } from '../../../services/protectedChange.service.js';
@@ -107,11 +107,18 @@ const getEvidence = async (connection, listing, { lock = false } = {}) => {
   const [[unitProfitAdjustment]] = profitAccounts.length && await tableExists(connection,'lot_project_unit_company_profit_adjustments')
     ? await connection.query('SELECT id FROM lot_project_unit_company_profit_adjustments WHERE lot_project_account_id=? LIMIT 1',[accountId])
     : [[]];
-  const hasActivity = hasCommissionRelease || payments.length > 0 || paidSchedules.length > 0 || profitFiles.length > 0 || Boolean(unitProfitAdjustment)
-    || commissions.some(row => !['Pending','On Hold'].includes(row.commission_status) || Number(row.payment_percent) > 0)
-    || releases.some(row => !isSellerChangeStageUntouched(row))
+  // Buyer payments can make a milestone eligible before any commission payout.
+  const hasProtectedCommissionActivity = hasCommissionRelease || profitFiles.length > 0 || Boolean(unitProfitAdjustment)
+    || commissions.some(row => !['Pending','On Hold'].includes(row.commission_status))
+    || releases.some(row => row.scheduled_release_date || !isSellerChangeStageUntouched(
+      row.release_status === 'Eligible' ? { ...row, release_status: 'Pending' } : row
+    ))
     || profitReleases.some(row => !isNetworkProfitStageUntouched(row));
-  return { payments, commissions, releases, receiptRows, profitAccounts, profitReleases, hasActivity, hasCommissionRelease };
+  const hasActivity = hasProtectedCommissionActivity || payments.length > 0 || paidSchedules.length > 0
+    || commissions.some(row => Number(row.payment_percent) > 0)
+    || releases.some(row => row.release_status === 'Eligible');
+  return { payments, commissions, releases, receiptRows, profitAccounts, profitReleases,
+    hasActivity, hasCommissionRelease, hasProtectedCommissionActivity };
 };
 
 const describeFinancialImpact = (evidence) => ({
@@ -153,8 +160,15 @@ const buildProposal = async (connection, req, { lock = false } = {}) => {
   if (!Number.isSafeInteger(newSellerId)||newSellerId<=0) throw sellerChangeError('Select a replacement seller.',400);
   if (newSellerId===Number(listing.assigned_accredited_seller_id)) throw sellerChangeError('Choose a different seller.');
   const previous=sellerChangeSnapshot(evidence.commissions);
-  if (evidence.hasActivity || listing.account_status === 'closed_fully_paid') {
-    const seller = await getTransferSeller(connection, project.lot_project_id, newSellerId, lock);
+  const protectedTransfer = evidence.hasActivity || listing.account_status === 'closed_fully_paid';
+  const seller = protectedTransfer ? await getTransferSeller(connection, project.lot_project_id, newSellerId, lock) : null;
+  const savedExternalAllocation = evidence.commissions.every(row => row.commission_role === 'external_group');
+  const changesCommissionStructure = seller && (seller.seller_group_type === 'external') !== savedExternalAllocation;
+  if (changesCommissionStructure && evidence.hasProtectedCommissionActivity) {
+    throw sellerChangeError('Switching between In-House and External commission structures requires an Accounting correction when commission or Company Profit records have payout, hold, or adjustment history.');
+  }
+  const impact = protectedTransfer ? describeFinancialImpact(evidence) : undefined;
+  if (protectedTransfer && !changesCommissionStructure) {
     const oldSellerId = Number(listing.assigned_accredited_seller_id);
     const transferred = evidence.commissions.filter(row => Number(row.accredited_seller_id) === oldSellerId
       || (row.commission_seller_type === 'selling_agent' && Number(row.sale_owner_accredited_seller_id) === oldSellerId));
@@ -166,12 +180,12 @@ const buildProposal = async (connection, req, { lock = false } = {}) => {
     const next = previous.map(row => row.commissionId === commissionId
       ? { ...row, accreditedSellerId: newSellerId, sellerName: seller.full_name, sellerGroup: seller.seller_group_name }
       : row);
-    const impact = describeFinancialImpact(evidence);
     const fingerprint = safeJsonHash({ accountId: listing.lot_project_account_id, oldSellerId, next, previous, impact });
     const preview = { assignedSeller: seller, groupType: seller.seller_group_type,
       companyProfitRate: Number(evidence.profitAccounts[0]?.company_profit_rate_snapshot
         ?? evidence.commissions[0].company_profit_rate_snapshot ?? 0) };
-    return { project, listing, evidence, preview, previous, next, fingerprint, newSellerId, commissionId, impact, protectedTransfer: true };
+    return { project, listing, evidence, preview, previous, next, fingerprint, newSellerId, commissionId, impact,
+      protectedTransfer, preservesAllocation: true };
   }
   // Existing reservation allocation is the authoritative sale base, not new project prices.
   const savedBase=Number(evidence.commissions[0].commission_base_amount||0);
@@ -196,8 +210,9 @@ const buildProposal = async (connection, req, { lock = false } = {}) => {
     rate:r.rate,grossCommission:r.estimatedAmount,commissionBase:preview.commissionBase}));
   const fingerprint=safeJsonHash({accountId:listing.lot_project_account_id,currentSellerId:listing.assigned_accredited_seller_id,
     previous,oldReleaseRows:evidence.releases,oldProfit:evidence.profitAccounts,oldProfitReleases:evidence.profitReleases,
-    newSellerId,preview:{hierarchy:next,poolRate:preview.poolRate,companyProfitRate:preview.companyProfitRate,groupType:preview.groupType}});
-  return {project,listing,evidence,preview,previous,next,fingerprint,newSellerId};
+    newSellerId,preview:{hierarchy:next,poolRate:preview.poolRate,companyProfitRate:preview.companyProfitRate,groupType:preview.groupType},
+    ...(protectedTransfer ? { impact } : {})});
+  return {project,listing,evidence,preview,previous,next,fingerprint,newSellerId,protectedTransfer,impact};
 };
 export const getAssignedSellerChangeOptions=async(req,res)=>{
   const connection=await db.getConnection();
@@ -247,7 +262,8 @@ export const previewAssignedSellerChange=async(req,res)=>{
       oldCompanyProfitRate:Number(result.evidence.profitAccounts[0]?.company_profit_rate_snapshot
         ?? result.evidence.commissions[0]?.company_profit_rate_snapshot ?? 0),
       companyProfitRate:result.preview.companyProfitRate,networkType:result.preview.groupType,
-      protectedTransfer:Boolean(result.protectedTransfer),hasCommissionRelease:result.evidence.hasCommissionRelease,impact:result.impact}});
+      protectedTransfer:Boolean(result.protectedTransfer),preservesAllocation:Boolean(result.preservesAllocation),
+      hasCommissionRelease:result.evidence.hasCommissionRelease,impact:result.impact}});
   } catch(error){return fail(res,error)}finally{connection.release()}
 };
 const getRequestData=(req,proposal)=>{
@@ -258,9 +274,10 @@ const getRequestData=(req,proposal)=>{
     ...sellerChangePayload({accountId:proposal.listing.lot_project_account_id,listingId:proposal.listing.lot_project_listing_id,
       currentSellerId:proposal.listing.assigned_accredited_seller_id,newSellerId:proposal.newSellerId,fingerprint:proposal.fingerprint,reason}),
     ...(proposal.protectedTransfer ? {
-      mode: 'transfer',
+      mode: proposal.preservesAllocation ? 'transfer' : 'replace_unreleased_allocation',
       before: { assignedSellerName: proposal.listing.current_seller_name, hierarchy: proposal.previous },
-      after: { assignedSellerName: proposal.preview.assignedSeller.full_name, hierarchy: proposal.next },
+      after: { assignedSellerName: proposal.preview.assignedSeller.full_name, hierarchy: proposal.next,
+        ...(proposal.preservesAllocation ? {} : { companyProfitRate: proposal.preview.companyProfitRate, networkType: proposal.preview.groupType }) },
       ...proposal.impact,
     } : {}),
   }};
@@ -344,7 +361,7 @@ export const confirmAssignedSellerChange=async(req,res)=>{
     await connection.query('UPDATE lot_project_client_profiles SET assigned_accredited_seller_id=?,sale_channel=? WHERE lot_project_client_profile_id=?',[
       proposal.newSellerId,proposal.preview.groupType==='external'?'external_group':'distributed',proposal.listing.lot_project_client_profile_id]);
     let savedCommissions = proposal.next;
-    if (proposal.protectedTransfer) {
+    if (proposal.preservesAllocation) {
       const released = proposal.evidence.releases.filter(row =>
         Number(row.lot_project_commission_id) === proposal.commissionId && row.release_status === 'Released');
       if (released.length) {
@@ -367,7 +384,7 @@ export const confirmAssignedSellerChange=async(req,res)=>{
         proposal.commissionId,proposal.listing.lot_project_client_profile_id,
       ]);
     } else {
-      // Untouched reservations can use the replacement Network's current distribution.
+      // Replace provisional allocations using the approved Network distribution.
       for (const profit of proposal.evidence.profitAccounts){
         await connection.query('DELETE FROM lot_project_network_profit_releases WHERE profit_account_id=?',[profit.id]);
         await connection.query('DELETE FROM lot_project_network_profit_accounts WHERE id=?',[profit.id]);
@@ -380,11 +397,12 @@ export const confirmAssignedSellerChange=async(req,res)=>{
       },proposal.listing.lot_project_client_profile_id,proposal.newSellerId);
       await connection.query('UPDATE lot_project_commissions SET lot_project_account_id=? WHERE lot_project_client_profile_id=? AND lot_project_account_id IS NULL',[
         proposal.listing.lot_project_account_id,proposal.listing.lot_project_client_profile_id]);
+      if (proposal.protectedTransfer) await syncCommissionProgressForListing(connection, proposal.listing);
     }
     const original = {hierarchy:proposal.previous,networkProfit:proposal.evidence.profitAccounts,
       ...(proposal.protectedTransfer ? {financialImpact:proposal.impact} : {networkProfitStages:proposal.evidence.profitReleases})};
     const reassigned = {hierarchy:proposal.next,companyProfitRate:proposal.preview.companyProfitRate,networkType:proposal.preview.groupType,
-      ...(proposal.protectedTransfer ? {transferredCommissionId:proposal.commissionId, preservedReleaseIds:proposal.impact.commissionReleases
+      ...(proposal.preservesAllocation ? {transferredCommissionId:proposal.commissionId, preservedReleaseIds:proposal.impact.commissionReleases
         .filter(row=>row.commissionId===proposal.commissionId).map(row=>row.releaseId), approverId:headUserId} : {})};
     const [saved]=await connection.query('INSERT INTO lot_project_assigned_seller_changes (lot_project_id,lot_project_listing_id,lot_project_account_id,lot_project_client_profile_id,old_seller_id,new_seller_id,old_sale_channel,new_sale_channel,before_snapshot_json,after_snapshot_json,changed_by_user_id,reason,authorization_type,authorization_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[
       proposal.project.lot_project_id,proposal.listing.lot_project_listing_id,proposal.listing.lot_project_account_id,proposal.listing.lot_project_client_profile_id,

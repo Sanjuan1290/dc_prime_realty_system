@@ -198,7 +198,17 @@ export default function ChangeAssignedSellerModal({ listing, accountId, actorRol
             {selectedSeller ? <>
               {previewBusy ? <div role="status" className="flex items-center gap-3 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm font-semibold text-blue-800"><FiRefreshCw className="animate-spin"/> Calculating {selectedSeller.name}'s current commission hierarchy...</div> : null}
               {previewError ? <div role="alert" className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm font-semibold text-amber-900"><FiAlertTriangle className="mt-0.5 shrink-0"/> {previewError} Choose another seller or reselect this seller to retry.</div> : null}
-              {!previewBusy && preview && Number(preview.newSellerId)===Number(selectedSeller.id) ? <SellerChangeHierarchy rows={preview.next || []} title="Proposed Commission Hierarchy" subtitle={`${selectedSeller.network} · ${formatRole(selectedSeller.role)} · Based on saved reservation pricing`} proposal showReportsUnder /> : null}
+              {!previewBusy && preview && Number(preview.newSellerId) === Number(selectedSeller.id) ? (
+                <SellerChangeHierarchy
+                  rows={after}
+                  title={preview.preservesAllocation ? 'Commission Ownership Preview' : 'Proposed Commission Hierarchy'}
+                  subtitle={preview.preservesAllocation
+                    ? 'The saved commission rates and amounts carry over with the reassignment.'
+                    : `${selectedSeller.network} · ${preview.networkType === 'external' ? 'External project pool rate' : 'In-House project rates'} · Based on saved reservation pricing`}
+                  showReportsUnder={!preview.preservesAllocation && preview.networkType !== 'external'}
+                  proposal
+                />
+              ) : null}
             </> : null}
           </> : null}
           {stage !== 'select' && preview ? <>
@@ -229,7 +239,9 @@ export default function ChangeAssignedSellerModal({ listing, accountId, actorRol
                 </div>)}
               </div>
             </details> : null}
-            <p className="flex items-start gap-2 rounded-xl border border-amber-100 bg-amber-50 p-3 text-xs font-semibold text-amber-900"><FiAlertTriangle className="mt-0.5 shrink-0"/> {protectedTransfer ? 'The existing seller allocation transfers with its release history. Any payment already made keeps its original receipt and recipient.' : 'The replacement seller’s hierarchy determines this account’s commission distribution.'}</p>
+            <p className="flex items-start gap-2 rounded-xl border border-amber-100 bg-amber-50 p-3 text-xs font-semibold text-amber-900"><FiAlertTriangle className="mt-0.5 shrink-0"/> {preview.preservesAllocation
+              ? 'The existing seller allocation transfers with its release history. Any payment already made keeps its original receipt and recipient.'
+              : 'The selected network’s project rates determine the new commission allocation. Buyer payments keep their original amounts and receipts.'}</p>
             {stage === 'review' ? <section className="space-y-4 rounded-2xl border border-slate-200 p-4 sm:p-5">
               <h3 className="text-sm font-black text-slate-900">Reason and authorization</h3>
               <label className="block space-y-1.5"><span className="text-sm font-bold text-slate-800">Reason for Change <span className="text-red-600">*</span></span>
