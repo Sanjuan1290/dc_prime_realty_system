@@ -1,19 +1,15 @@
 import { COMPANY_PROFIT_STAGES, roundProfitMoney } from './networkCompanyProfitTerms.js';
 
 const problem = (message, statusCode = 409) => Object.assign(new Error(message), { statusCode });
-const roundRate = value => Math.round(value * 10000) / 10000;
 
-export function planUnitCompanyProfit({ basis, value, base, stages = [] }) {
-  const precision = basis === 'rate' ? 4 : 2;
+export function planUnitCompanyProfit({ basis = 'rate', value, base, stages = [] }) {
   const input = String(value ?? '').trim();
-  if (!['rate', 'amount'].includes(basis) || !new RegExp(`^\\d+(?:\\.\\d{1,${precision}})?$`).test(input)) {
-    throw problem('Enter a nonnegative rate or peso amount.', 400);
+  const rate = Number(input);
+  if (basis !== 'rate' || !/^\d+(?:\.\d{1,4})?$/.test(input) || rate > 100) {
+    throw problem('Enter a Company Profit rate from 0% to 100% with up to four decimal places.', 400);
   }
-  const number = Number(input);
   if (!(base > 0)) throw problem('A saved commission base is required for this account.');
-  if (number > (basis === 'rate' ? 100 : base)) throw problem('Company Profit cannot exceed the saved commission base.', 400);
-  const rate = basis === 'rate' ? number : roundRate(number / base * 100);
-  const amount = basis === 'amount' ? number : roundProfitMoney(base * rate / 100);
+  const amount = roundProfitMoney(base * rate / 100);
   const previous = stages.length ? stages : COMPANY_PROFIT_STAGES.map(([stage, triggerPercent, weight]) => ({
     stage, triggerPercent, weight, status: 'Pending', amount: 0, locked: false,
   }));

@@ -849,7 +849,7 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
       await admin.query("UPDATE lot_project_network_profit_releases SET release_status='Released',actual_release_date=?,payment_reference='QA-COMPANY-RECEIPT' WHERE profit_account_id=? AND release_stage='1st Release'",[reportDate,profitId]);
       const priorProfitStages = await profitStages();
       const profitAction = (action, payload) => call(adjustUnitCompanyProfit,{actor:staff,
-        params:{...financial.params,action},body:{accountId:financial.accountId,profitId,basis:'rate',value:'2',...payload}});
+        params:{...financial.params,action},body:{accountId:financial.accountId,profitId,value:'2',...payload}});
       const plan = ok(await profitAction('preview'));
       assert.equal(plan.amount,20000);
       assert.equal(plan.lockedAmount,2000);

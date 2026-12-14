@@ -112,7 +112,7 @@ export async function adjustUnitCompanyProfit(req, res) {
     if (req.body?.fingerprint !== fingerprint) throw problem('Company Profit or payout details changed. Review the latest preview.');
     const entityLabel = `Unit ${listing.lot_project_listing_unit_id}`;
     await assertEntityNotReviewLocked(connection,{actor,entityType,entityId:accountId});
-    const payload = { ...plan, fingerprint, reason, basis:req.body.basis,
+    const payload = { ...plan, fingerprint, reason, basis:'rate',
       before: {companyProfitRate:plan.oldRate,companyProfitAmount:plan.oldAmount,payoutMilestones:plan.beforeStages},
       after: {companyProfitRate:plan.rate,companyProfitAmount:plan.amount,payoutMilestones:plan.stages},
     };

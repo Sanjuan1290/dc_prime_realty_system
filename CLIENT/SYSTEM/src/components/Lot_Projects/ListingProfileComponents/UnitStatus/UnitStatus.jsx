@@ -21,7 +21,6 @@ import { getListingPricingForMode } from '../../../../utils/listingPricing.js'
 import EditUnitStatusModal from './EditUnitStatusModal'
 import RecalculateCommissionModal from './RecalculateCommissionModal'
 import ChangeAssignedSellerModal from './ChangeAssignedSellerModal'
-import UnitCompanyProfitModal from './UnitCompanyProfitModal'
 import CommissionDistribution from './CommissionDistribution'
 import CancellationSettlementModal from './CancellationSettlementModal'
 import ConfirmActionModal from '../../../Shared/ConfirmActionModal'
@@ -226,7 +225,6 @@ const UnitStatus = ({
   const [showRecalculateModal, setShowRecalculateModal] = useState(false)
   const [showEditSellerChoice, setShowEditSellerChoice] = useState(false)
   const [showChangeSellerModal, setShowChangeSellerModal] = useState(false)
-  const [showCompanyProfitModal, setShowCompanyProfitModal] = useState(false)
   const [showSettlementModal, setShowSettlementModal] = useState(false)
   const [confirmAction, setConfirmAction] = useState(null)
   const [pendingCancellationAuthorization, setPendingCancellationAuthorization] = useState(null)
@@ -251,7 +249,7 @@ const UnitStatus = ({
   }, [autoOpenSellerChange, canChangeAssignedSeller, readOnly])
 
   useEffect(() => {
-    if (autoOpenCompanyProfit && canAdjustCommission && buyerAccountId && !readOnly) setShowCompanyProfitModal(true)
+    if (autoOpenCompanyProfit && canAdjustCommission && buyerAccountId && !readOnly) setShowRecalculateModal(true)
   }, [autoOpenCompanyProfit, canAdjustCommission, buyerAccountId, readOnly])
 
   const unitData = useMemo(() => ({ ...fallbackListing, ...listing }), [listing])
@@ -837,13 +835,6 @@ const UnitStatus = ({
                   <span className="mt-1 block text-xs leading-relaxed text-slate-500">Keep the assigned seller and adjust this buyer account's saved commission rates.</span></span>
                 <FiChevronRight className="shrink-0 text-slate-400 group-hover:text-blue-600"/>
               </button>
-              {canAdjustCommission && buyerAccountId ? <button type="button" onClick={() => { setShowEditSellerChoice(false); setShowCompanyProfitModal(true) }}
-                className="flex w-full items-center gap-3 rounded-xl border border-slate-200 px-4 py-4 text-left hover:border-blue-300 hover:bg-blue-50">
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700"><FiDollarSign size={19}/></span>
-                <span className="min-w-0 flex-1"><span className="block text-sm font-black text-slate-900">Adjust Unit Company Profit</span>
-                  <span className="mt-1 block text-xs text-slate-500">Set a Company Profit rate or amount for this buyer account.</span></span>
-                <FiChevronRight className="shrink-0 text-slate-400"/>
-              </button> : null}
             </div>
             <footer className="flex justify-end border-t border-slate-100 bg-slate-50 px-5 py-3">
               <button type="button" onClick={() => setShowEditSellerChoice(false)} className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100">Cancel</button>
@@ -869,13 +860,10 @@ const UnitStatus = ({
           onClose={() => setShowRecalculateModal(false)}
           onRequestCode={onRequestCommissionAdjustmentCode}
           onConfirm={onAdjustCommission}
-          onOpenCompanyProfit={buyerAccountId ? () => { setShowRecalculateModal(false); setShowCompanyProfitModal(true) } : undefined}
+          companyProfitAccountId={buyerAccountId}
+          onCompanyProfitAction={onCompanyProfitAction}
+          focusCompanyProfit={autoOpenCompanyProfit}
         />
-      ) : null}
-      {!readOnly && canAdjustCommission && buyerAccountId && showCompanyProfitModal ? (
-        <UnitCompanyProfitModal unit={combination?.unitLabel || unitId} accountId={buyerAccountId}
-          records={unitData.commissionAdjustment?.companyProfit || []}
-          onClose={() => setShowCompanyProfitModal(false)} onAction={onCompanyProfitAction} />
       ) : null}
     </div>
   )
