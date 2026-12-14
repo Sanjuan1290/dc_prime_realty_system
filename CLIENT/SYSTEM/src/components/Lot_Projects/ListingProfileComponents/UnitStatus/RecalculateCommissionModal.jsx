@@ -56,6 +56,7 @@ const RecalculateCommissionModal = ({
   const [notice, setNotice] = useState(null)
 
   const unitId = listing?.unit_id || listing?.unitCode || '-'
+  const companyProfit = commissionState.companyProfit
   const isAllowed = Boolean(commissionState.allowed)
   const busy = isRequestingCode || isSaving
   // Super Admin and System Admin are both owner-level. Opened from an Auditor
@@ -97,7 +98,7 @@ const RecalculateCommissionModal = ({
       if (!Number.isFinite(row.rate) || row.rate <= 0) return `${row.roleLabel || row.role} rate must be greater than 0%.`
       if (row.rate > numericGroupRate + 0.0001) return `${row.roleLabel || row.role} rate cannot be greater than the Unit Network Distribution Rate.`
     }
-    if (unallocatedRate > 0.0001) return `Allocate the remaining ${unallocatedRate.toFixed(4)}% before saving. Unallocated must be 0.0000%.`
+    if (unallocatedRate > 0.0001) return `Allocate the remaining ${unallocatedRate.toFixed(4)}% to sellers before saving. Unallocated must be 0.0000%.`
     if (overallocatedRate > 0.0001) return `Allocated commission exceeds the Unit Network Distribution Rate by ${overallocatedRate.toFixed(4)}%.`
     if (reason.trim().length < 10) return 'Enter an adjustment reason with at least 10 characters.'
     return ''
@@ -200,13 +201,30 @@ const RecalculateCommissionModal = ({
             compact
           />
 
+          <section aria-label="Network Company Profit" className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+            <h3 className="text-sm font-black text-slate-950">Network Company Profit</h3>
+            {Array.isArray(companyProfit) ? (
+              companyProfit.length ? (
+                <ul className="mt-2 divide-y divide-slate-200">
+                  {companyProfit.map(record => (
+                    <li key={record.id} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-2 text-sm">
+                      <span className="font-semibold text-slate-600">{record.network}</span>
+                      <span className="font-black tabular-nums text-slate-950">{record.companyProfitRate.toFixed(4)}% · {money(record.totalProfit)}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="mt-1 text-sm text-slate-600">No Company Profit payout is recorded for this buyer account.</p>
+            ) : <p className="mt-1 text-sm text-slate-600">Company Profit information is unavailable.</p>}
+            <p className="mt-1 text-xs text-slate-600">Company Profit has its own payout record in Commissions. This form adjusts seller rates.</p>
+          </section>
+
           {!requestData ? (
             <>
               <section className="rounded-2xl border border-blue-200 bg-blue-50/40 p-4 sm:p-5">
                 <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
                   <div>
                     <h3 className="text-base font-black text-slate-950">Proposed Unit Commission</h3>
-                    <p className="mt-1 text-xs font-semibold text-slate-600">The Unit Network Distribution Rate is editable, but the final role allocation must equal it exactly.</p>
+                    <p className="mt-1 text-xs font-semibold text-slate-600">The seller rates below must add up to the Unit Network Distribution Rate.</p>
                   </div>
                   <label className="mt-3 sm:mt-0">
                     <span className="mb-1 block text-xs font-black text-slate-700">Unit Network Distribution Rate *</span>
@@ -250,7 +268,7 @@ const RecalculateCommissionModal = ({
 
                 {Math.abs(difference) > 0.0001 ? (
                   <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm font-bold text-amber-900">
-                    <FiAlertTriangle className="mr-2 inline" />The final saved distribution must have Allocated = Unit Network Distribution Rate and Unallocated = 0.0000%.
+                    <FiAlertTriangle className="mr-2 inline" />Adjust the seller rates or the distribution rate until the difference is 0.0000%.
                   </div>
                 ) : null}
               </section>

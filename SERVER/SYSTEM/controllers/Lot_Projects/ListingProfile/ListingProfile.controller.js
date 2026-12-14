@@ -79,6 +79,7 @@ import { writeAuditLog } from '../../System/auditLogs.controller.js';
 import { PERMISSIONS, roleHasPermission } from '../../../config/permissions.js';
 import { buildAccountFinancialSnapshot } from '../../../services/accountFinancialSnapshot.service.js';
 import { buildAccountContext } from '../../../services/accountContext.service.js';
+import { loadNetworkCompanyProfitSummary } from '../../../services/networkCompanyProfit.service.js';
 import {
   allocateCommissionReleaseAmounts,
   isCommissionFullyReleased,
@@ -909,6 +910,10 @@ export const getLotProjectListingProfile = async (req, res) => {
         snapshot: commissionSnapshot,
       }),
       currentHierarchy: savedCommissionHierarchy,
+      companyProfit: canViewCommissions ? await loadNetworkCompanyProfitSummary(connection, {
+        projectId: project.lot_project_id,
+        accountId: selectedAccountId,
+      }) : null,
       commissionBase: roundMoneyValue(savedCommissionBase > 0 ? savedCommissionBase : fallbackCommissionBase),
       groupRate: roundCommissionRateValue(
         savedCommissionHierarchy.reduce((sum, item) => sum + Number(item.rate || 0), 0)

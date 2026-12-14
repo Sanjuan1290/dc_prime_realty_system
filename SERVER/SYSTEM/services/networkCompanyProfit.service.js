@@ -3,6 +3,25 @@
 import { tableExists } from '../controllers/Lot_Projects/_shared/lotProject.shared.js';
 
 import { splitNetworkProfit, roundProfitMoney } from './networkCompanyProfitTerms.js';
+
+export const loadNetworkCompanyProfitSummary = async (connection, { projectId, accountId }) => {
+  if (!accountId) return [];
+  if (!(await tableExists(connection, 'lot_project_network_profit_accounts'))) return null;
+  const [rows] = await connection.query(
+    `SELECT id, network_name_snapshot, company_profit_rate_snapshot, gross_profit_snapshot
+       FROM lot_project_network_profit_accounts
+      WHERE lot_project_id = ? AND lot_project_account_id = ?
+      ORDER BY id`,
+    [projectId, accountId]
+  );
+  return rows.map(row => ({
+    id: Number(row.id),
+    network: row.network_name_snapshot,
+    companyProfitRate: Number(row.company_profit_rate_snapshot),
+    totalProfit: Number(row.gross_profit_snapshot),
+  }));
+};
+
 // Called inside the existing reservation transaction, after seller commission lines
 // are created. UNIQUE(account, network) and UNIQUE(account, stage) guarantee idempotency.
 export const provisionNetworkCompanyProfit = async (connection, {

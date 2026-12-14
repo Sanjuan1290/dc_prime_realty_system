@@ -556,6 +556,21 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   const archived = ok(await call(profileHandlers.getLotProjectListingProfile, { params: { listingId: ids[2], accountId: reserve.account_id } }));
   assert.equal(archived.readOnly, true);
   assert.equal(archived.combination.members.length, 3);
+  assert.deepEqual(archived.listing.commissionAdjustment.companyProfit, []);
+  const { provisionNetworkCompanyProfit } = await import('../services/networkCompanyProfit.service.js');
+  const [profitNetwork] = await admin.query("INSERT INTO seller_groups (seller_group_name, seller_group_type) VALUES ('QA Network Payout', 'in_house')");
+  const profitId = await provisionNetworkCompanyProfit(admin, {
+    projectId: project.insertId, listingId: ids[0], clientProfileId: reserve.client_profile_id,
+    networkId: profitNetwork.insertId, commissionBase: 1000000, companyProfitRate: 1,
+  });
+  const withProfit = ok(await call(profileHandlers.getLotProjectListingProfile, { params: { listingId: ids[2], accountId: reserve.account_id } }));
+  assert.deepEqual(withProfit.listing.commissionAdjustment.companyProfit, [
+    { id: profitId, network: 'QA Network Payout', companyProfitRate: 1, totalProfit: 10000 },
+  ]);
+  const anotherAccount = ok(await call(profileHandlers.getLotProjectListingProfile, {
+    params: { projectSlug: 'qa-cash', listingId: cashUnit.insertId },
+  }));
+  assert.deepEqual(anotherAccount.listing.commissionAdjustment.companyProfit, []);
   const archivedReport = await loadSalesAnalytics(admin, { projectIds: [project.insertId], from: reportDate, to: reportDate });
   assert.equal(archivedReport.sellers.find(row => row.id === seller.insertId).direct.cancelledUnits, 3);
   await admin.query(
