@@ -5,16 +5,19 @@ import { useFetchPost } from '../../../utils/useFetch'
 import ReleaseReceiptFields, { emptyReleaseReceipt, validateReleaseReceipt } from './ReleaseReceiptFields'
 
 const money = (value) => new Intl.NumberFormat('en-PH',{style:'currency',currency:'PHP'}).format(Number(value||0))
-const keyOf = (row) => row.type === 'company' ? 'company' : `seller:${row.commissionId}`
 const METHODS = [ ['bank_transfer','Bank Transfer'],['cash','Cash'],['check','Check'],['other','Other'] ]
 
 export const getReleaseAllRecipients = (profit, sellers, stageName) => [
-  { key:'company', type:'company', name:profit.payee, role:'Company Profit',
-    stage:(profit.stages||[]).find(s=>s.stage===stageName), profitId:profit.id },
+  ...(profit ? [{ key:'company', type:'company', name:profit.payee, role:'Company Profit',
+    stage:(profit.stages||[]).find(s=>s.stage===stageName), profitId:profit.id }] : []),
   ...sellers.map(s=>({key:`seller:${s.commissionId||s.id}`,type:'seller',name:s.seller,
     role:s.role, commissionId:s.commissionId||s.id,
     stage:(s.releaseMilestones||[]).find(m=>m.stage===stageName)})),
 ]
+export const getBatchReleaseRecipients = (profit, sellers, stageName) =>
+  getReleaseAllRecipients(profit, sellers, stageName).filter(row =>
+    row.type !== 'company' || !row.stage || row.stage.status === 'Released' || Number(row.stage.amount) > 0)
+
 export const releaseAllBlockedReason = (rows, releaseDay) => {
   if (!releaseDay) return 'Wait until the next scheduled commission release date.'
   if (rows.some(r=>!r.stage)) return 'At least one recipient has no matching milestone.'
@@ -23,16 +26,17 @@ export const releaseAllBlockedReason = (rows, releaseDay) => {
   if (bad) return `${bad.name}: milestone is not eligible or is on hold.`
   return ''
 }
-export default function ReleaseAllCommissionsModal({ profit, sellers, stage, projectSlug, onClose, onSuccess }) {
+export default function ReleaseAllCommissionsModal({ profit, sellers, stageName, projectSlug, accountId, networkId, network, unit, releaseDay, onClose, onSuccess }) {
   const queryClient = useQueryClient()
-  const recipients = useMemo(()=>getReleaseAllRecipients(profit,sellers,stage.stage),[profit,sellers,stage.stage])
+  const recipients = useMemo(() => getBatchReleaseRecipients(profit, sellers, stageName), [profit, sellers, stageName])
   const pending = recipients.filter(r=>r.stage?.status!=='Released')
   const [forms,setForms] = useState(()=>Object.fromEntries(pending.map(r=>[r.key,{paymentMethod:'bank_transfer',receiptDetails:emptyReleaseReceipt()}])))
   const [selected,setSelected] = useState(pending[0]?.key || '')
   const [confirmed,setConfirmed] = useState(false)
   const [error,setError] = useState('')
   const [copyFeedback,setCopyFeedback] = useState(null)
-  const blocked = releaseAllBlockedReason(recipients, profit.releaseDateInfo?.isReleaseDate)
+  const blocked = releaseAllBlockedReason(recipients, releaseDay)
+  const endpoint = profit ? `network-company-profit/${profit.id}` : `commission-accounts/${accountId}/networks/${networkId}`
   const update = (key, change) => {
     setForms(current=>({...current,[key]:{...current[key],...change}}))
     setCopyFeedback(null)
@@ -50,8 +54,8 @@ export default function ReleaseAllCommissionsModal({ profit, sellers, stage, pro
       : 'All pending recipients already have the same receipt date and witness.'})
   }
   const mutation = useMutation({
-    mutationFn: () => useFetchPost(`/projects/lot-projects/${projectSlug}/network-company-profit/${profit.id}/release-all`,{
-      stage:stage.stage,confirmReleaseAll:true,
+    mutationFn: () => useFetchPost(`/projects/lot-projects/${projectSlug}/${endpoint}/release-all`,{
+      stage:stageName,confirmReleaseAll:true,
       recipients:recipients.map(row=>({type:row.type,commissionId:row.commissionId,
         paymentMethod:forms[row.key]?.paymentMethod,
         paymentReference:forms[row.key]?.receiptDetails?.referenceNumber?.trim(),
@@ -83,7 +87,7 @@ export default function ReleaseAllCommissionsModal({ profit, sellers, stage, pro
   const currentForm=chosen && forms[chosen.key]
   return <div role="dialog" aria-modal="true" aria-label="Review all commission releases" className="fixed inset-0 z-[96] overflow-y-auto bg-slate-950/65 p-3 sm:p-6">
     <div className="mx-auto max-w-3xl rounded-2xl bg-white shadow-2xl">
-      <header className="border-b px-5 py-4"><h3 className="text-lg font-black">Release All — {stage.stage}</h3><p className="text-xs text-slate-500">{profit.unit} · {profit.network} · {recipients.length} recipients · one database transaction</p></header>
+      <header className="border-b px-5 py-4"><h3 className="text-lg font-black">Release All — {stageName}</h3><p className="text-xs text-slate-500">{unit} · {network} · {recipients.length} recipients</p></header>
       <div className="max-h-[73vh] space-y-4 overflow-y-auto p-5">
         {blocked ? <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm font-bold text-amber-900">{blocked}</p> : null}
         {error ? <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm font-bold text-red-800">{error}</p> : null}

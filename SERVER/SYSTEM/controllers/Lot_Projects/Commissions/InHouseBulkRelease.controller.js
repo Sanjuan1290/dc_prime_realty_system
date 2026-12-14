@@ -28,21 +28,25 @@ const validReceipt = (row, today) => {
 
 // A preview is informational. The POST revalidates all conditions under locks.
 export const releaseAllInHouseMilestone = async (req, res) => {
-  const connection = await db.getConnection();
+  let connection;
   let transaction = false;
   try {
-    const actor = await getAuthenticatedUser(req);
+    const actor = req.authUser || await getAuthenticatedUser(req);
     if (!actor) throw problem('Please sign in.', 401);
-    const project = await getProjectBySlug(clean(req.params.projectSlug));
+    connection = await db.getConnection();
+    const project = await getProjectBySlug(clean(req.params.projectSlug), connection);
     if (!project) throw problem('Project not found.', 404);
     const profitId = id(req.params.profitId);
+    const accountId = id(req.params.accountId);
+    const networkId = id(req.params.networkId);
     const stage = clean(req.body?.stage);
-    if (!profitId || !STAGES.includes(stage) || req.body?.confirmReleaseAll !== true)
+    if ((req.params.profitId != null ? !profitId : !accountId || !networkId)
+      || !STAGES.includes(stage) || req.body?.confirmReleaseAll !== true)
       throw problem('Review the selected milestone and confirm Release All.', 400);
     if (!Array.isArray(req.body.recipients) || req.body.recipients.length > 100)
       throw problem('Invalid recipient list.', 400);
     const today = todayDateOnly();
-    if (!(await tableExists(connection, 'lot_project_network_profit_releases')) ||
+    if ((profitId && !(await tableExists(connection, 'lot_project_network_profit_releases'))) ||
         !(await tableExists(connection, 'lot_project_commission_receipts')) ||
         !(await tableExists(connection, 'lot_project_commission_receipt_items')))
       throw problem('Commission receipt/release tables are missing. Apply the existing receipt migrations first.', 503);
@@ -52,24 +56,32 @@ export const releaseAllInHouseMilestone = async (req, res) => {
 
     await connection.beginTransaction(); transaction = true;
     // Lock Company Profit first; individual Company Profit releases use this lock order.
-    const [[profit]] = await connection.query(`SELECT p.*, a.account_status, l.lot_project_listing_unit_id AS unit,
+    const [[batch]] = profitId ? await connection.query(`SELECT p.*, a.account_status, l.lot_project_listing_unit_id AS unit,
       sg.seller_group_type, sg.seller_group_status
       FROM lot_project_network_profit_accounts p
       JOIN lot_project_accounts a ON a.lot_project_account_id=p.lot_project_account_id
       JOIN lot_project_listings l ON l.lot_project_listing_id=p.lot_project_listing_id
       JOIN seller_groups sg ON sg.seller_group_id=p.seller_group_id
-      WHERE p.id=? AND p.lot_project_id=? LIMIT 1 FOR UPDATE`, [profitId, project.lot_project_id]);
-    if (!profit) throw problem('Company Profit record not found.', 404);
-    if (profit.seller_group_type !== 'in_house' || profit.seller_group_status !== 'active' ||
-        ['cancelled','pending_cancellation','deletion_pending'].includes(clean(profit.account_status).toLowerCase()))
+      WHERE p.id=? AND p.lot_project_id=? LIMIT 1 FOR UPDATE`, [profitId, project.lot_project_id])
+      : await connection.query(`SELECT a.lot_project_account_id, a.account_status, l.lot_project_listing_unit_id AS unit,
+          sg.seller_group_id, sg.seller_group_type, sg.seller_group_status
+        FROM lot_project_accounts a
+        JOIN lot_project_listings l ON l.lot_project_listing_id=a.lot_project_listing_id
+          AND l.lot_project_id=a.lot_project_id AND l.current_account_id=a.lot_project_account_id
+        JOIN seller_groups sg ON sg.seller_group_id=?
+        WHERE a.lot_project_account_id=? AND a.lot_project_id=? LIMIT 1 FOR UPDATE`,
+      [networkId, accountId, project.lot_project_id]);
+    if (!batch) throw problem(profitId ? 'Company Profit record not found.' : 'Active buyer account or Network not found.', 404);
+    if (batch.seller_group_type !== 'in_house' || batch.seller_group_status !== 'active' ||
+        ['cancelled','pending_cancellation','deletion_pending'].includes(clean(batch.account_status).toLowerCase()))
       throw problem('This buyer account or Network is not eligible for a live batch release.');
-    const [[company]] = await connection.query(`SELECT * FROM lot_project_network_profit_releases
-      WHERE profit_account_id=? AND release_stage=? LIMIT 1 FOR UPDATE`, [profitId,stage]);
-    if (!company) throw problem('Company Profit milestone not found.');
-    if (!['Pending','Released'].includes(company.release_status))
+    const [[companyStage]] = profitId ? await connection.query(`SELECT * FROM lot_project_network_profit_releases
+      WHERE profit_account_id=? AND release_stage=? LIMIT 1 FOR UPDATE`, [profitId,stage]) : [[]];
+    if (profitId && !companyStage) throw problem('Company Profit milestone not found.');
+    const company = companyStage?.release_status === 'Released' || Number(companyStage?.release_amount) > 0
+      ? companyStage : null;
+    if (company && !['Pending','Released'].includes(company.release_status))
       throw problem(`Company Profit ${stage} is on hold or unavailable.`);
-    if (company.release_status === 'Pending' && Number(company.release_amount) <= 0)
-      throw problem('This Company Profit milestone has no amount to release. Use the seller release actions for this milestone.');
 
     // Discover the entire authoritative set of recipients from the saved account,
     // not the user-submitted dropdown. No other Network/account can be included.
@@ -82,12 +94,18 @@ export const releaseAllInHouseMilestone = async (req, res) => {
       JOIN accredited_sellers s ON s.accredited_seller_id=c.accredited_seller_id
       LEFT JOIN users u ON u.id=s.user_id
       WHERE c.lot_project_id=? AND c.lot_project_account_id=? AND (s.seller_group_id=? OR c.lot_project_commission_id=?)
-      ORDER BY c.lot_project_commission_id`, [project.lot_project_id,profit.lot_project_account_id,profit.seller_group_id,profit.source_commission_id]);
+      ORDER BY c.lot_project_commission_id`, [project.lot_project_id,batch.lot_project_account_id,batch.seller_group_id,batch.source_commission_id ?? null]);
     if (!sellers.length) throw problem('No saved seller commissions found for this Network/account.');
     if (sellers.some(s=>!['division_manager','sales_director','unit_manager','sales_agent'].includes(s.role)))
       throw problem('A recipient has an unexpected In-House role. Review the account before releasing.');
-    if (sellers.length > 100) throw problem('Too many commission recipients for one batch.');
-    const { incoming, expected } = validateExactBulkRecipients({profitId,sellers,entries:req.body.recipients});
+    if (sellers.length + Number(Boolean(company)) > 100) throw problem('Too many commission recipients for one batch.');
+    if (!profitId && await tableExists(connection, 'lot_project_network_profit_accounts')) {
+      const [[savedProfit]] = await connection.query(`SELECT id FROM lot_project_network_profit_accounts
+        WHERE lot_project_id=? AND lot_project_account_id=? AND (seller_group_id=? OR source_commission_id IN (?)) LIMIT 1`,
+      [project.lot_project_id, batch.lot_project_account_id, batch.seller_group_id, sellers.map(seller => seller.commissionId)]);
+      if (savedProfit) throw problem('Company Profit is now set for this batch. Refresh and review the milestone.');
+    }
+    const { incoming, expected } = validateExactBulkRecipients({profitId: company ? profitId : null,sellers,entries:req.body.recipients});
 
     // Lock all seller parent records in deterministic order to serialize with the
     // existing per-seller stage handler and protect against concurrent batches.
@@ -96,7 +114,7 @@ export const releaseAllInHouseMilestone = async (req, res) => {
       const [[parent]] = await connection.query('SELECT lot_project_commission_id FROM lot_project_commissions WHERE lot_project_commission_id=? AND lot_project_id=? LIMIT 1 FOR UPDATE',[seller.commissionId, project.lot_project_id]);
       if (!parent) throw problem('Seller commission was changed. Refresh the batch.');
       const loaded = await loadLiveSellerReleaseForBatch(connection, {
-        stage, commissionId: seller.commissionId, accountId: profit.lot_project_account_id,
+        stage, commissionId: seller.commissionId, accountId: batch.lot_project_account_id,
         projectId: project.lot_project_id,
       });
       if (!loaded) throw problem(`Missing ${stage} milestone for ${seller.sellerName}.`);
@@ -110,11 +128,11 @@ export const releaseAllInHouseMilestone = async (req, res) => {
 
     const companyEntry = incoming.get(`company:${profitId}`);
     const pending = [
-      ...(company.release_status === 'Pending' ? [{type:'company', row: companyEntry}] : []),
+      ...(company?.release_status === 'Pending' ? [{type:'company', row: companyEntry}] : []),
       ...locked.filter(({release})=>release.release_status!=='Released').map(({seller})=>({type:'seller', row:incoming.get(`seller:${seller.commissionId}`)})),
     ];
     if (!pending.length) { await connection.commit(); transaction=false; return res.json({success:true,alreadyApplied:true,message:`${stage} has already been released for every recipient.`,data:{released:[],skipped:expected.length}}); }
-    if (pending.length !== countPendingBulkRecipients(company.release_status, locked.map(({release})=>release.release_status)))
+    if (pending.length !== countPendingBulkRecipients(company?.release_status, locked.map(({release})=>release.release_status)))
       throw problem('Concurrent commission update detected. Refresh and review the batch.');
     const details = new Map(pending.map(({type,row})=>[type==='company'?'company':`seller:${id(row?.commissionId)}`,validReceipt(row,today)]));
     const batchId = randomUUID();
@@ -125,7 +143,7 @@ export const releaseAllInHouseMilestone = async (req, res) => {
       if (release.release_status === 'Released') continue;
       const {receipt,paymentMethod} = details.get(`seller:${seller.commissionId}`);
       const releaseId = id(release.lot_project_commission_release_id);
-      if (paymentMethod === 'cash') receipt.referenceNumber = makeCommissionCashReference({ date: today, unitCode: profit.unit, id: releaseId, kind: 'seller' });
+      if (paymentMethod === 'cash') receipt.referenceNumber = makeCommissionCashReference({ date: today, unitCode: batch.unit, id: releaseId, kind: 'seller' });
       const [changed] = await connection.query(`UPDATE lot_project_commission_releases
         SET release_status='Released',actual_release_date=?,released_by_user_id=?,release_entry_mode='live',
             release_recorded_at=COALESCE(release_recorded_at,NOW()),historical_release_note=NULL
@@ -141,7 +159,7 @@ export const releaseAllInHouseMilestone = async (req, res) => {
          reference_number,witness_name,total_amount,receipt_status,created_by_user_id)
          VALUES(?,?,?,?,?,?,?,?,?,?,?,?, 'active',?)`,[
         project.lot_project_id,seller.lot_project_listing_id,seller.lot_project_client_profile_id,
-        profit.lot_project_account_id,seller.commissionId,receiptSellerId,
+        batch.lot_project_account_id,seller.commissionId,receiptSellerId,
         receipt.bankName,receipt.accountNumber,receipt.receiptDate,receipt.referenceNumber,
         receipt.witnessName,netAmount,actor.id]);
       await connection.query(`INSERT INTO lot_project_commission_receipt_items
@@ -150,11 +168,11 @@ export const releaseAllInHouseMilestone = async (req, res) => {
       await writeAuditLog(connection,req,{action:'release',module:'Commissions',entityType:'lot_project_commission',
         entityId:String(seller.commissionId),entityLabel:`${seller.sellerName} · ${stage}`,
         title:'Released seller commission (batch)',description:`Released ${stage} for ${seller.sellerName}.`,
-        metadata:{batchId,projectId:project.lot_project_id,accountId:profit.lot_project_account_id,
+        metadata:{batchId,projectId:project.lot_project_id,accountId:batch.lot_project_account_id,
           releaseId,receiptId:insert.insertId,paymentMethod,reference:receipt.referenceNumber,amount:netAmount}});
       await createOperationalReview(connection,{actor:req.authUser,actionKey:'commission.release',department:'accounting',
         projectId:project.lot_project_id,entityType:'lot_project_commission',entityId:seller.commissionId,
-        entityLabel:`${profit.unit} — ${seller.sellerName} — ${stage}`,
+        entityLabel:`${batch.unit} — ${seller.sellerName} — ${stage}`,
         ...buildSellerCommissionReleaseSnapshots({
           release, projectSlug: project.lot_project_slug || clean(req.params.projectSlug),
           sellerName: seller.sellerName, actualReleaseDate: today, releasedByUserId: actor.id,
@@ -162,7 +180,11 @@ export const releaseAllInHouseMilestone = async (req, res) => {
         })});
       released.push({type:'seller',commissionId:seller.commissionId,releaseId,receiptId:insert.insertId,amount:netAmount});
     }
-    if (company.release_status === 'Pending') {
+    if (company?.release_status === 'Pending') {
+      const profit = batch;
+      await assertEntityNotReviewLocked(connection, {
+        actor: req.authUser, entityType: 'lot_project_network_profit_release', entityId: company.id,
+      });
       // Same source-stage validation as the individual Company Profit endpoint.
       // Saved seller stages have already been released above inside this transaction.
       const [[source]] = await connection.query(`SELECT cr.release_status FROM lot_project_commission_releases cr
@@ -202,16 +224,16 @@ export const releaseAllInHouseMilestone = async (req, res) => {
     for (const { seller, release } of locked) {
       await finishBatchSellerRelease(connection, release, seller.commissionId, project.lot_project_id);
     }
-    await writeAuditLog(connection,req,{action:'release',module:'Commissions',entityType:'lot_project_network_profit_account',
-      entityId:String(profitId),entityLabel:`${profit.unit} · ${stage}`,title:'Release All — In-House commissions',
+    await writeAuditLog(connection,req,{action:'release',module:'Commissions',entityType:profitId ? 'lot_project_network_profit_account' : 'lot_project_commission_account',
+      entityId:String(profitId || batch.lot_project_account_id),entityLabel:`${batch.unit} · ${stage}`,title:'Release All — In-House commissions',
       description:`Released ${released.length} recipient milestones in one transaction.`,
-      metadata:{batchId,accountId:profit.lot_project_account_id,stage,recipients:released}});
+      metadata:{batchId,accountId:batch.lot_project_account_id,stage,recipients:released}});
     await connection.commit(); transaction=false;
     return res.json({success:true,message:`${stage}: released ${released.length} recipient(s).`,
       data:{batchId,stage,released,skipped:expected.length-released.length}});
   } catch (error) {
     if (transaction) try{await connection.rollback()}catch{}
     return res.status(error.statusCode||500).json({success:false,message:getErrorMessage(error)});
-  } finally {connection.release();}
+  } finally {connection?.release();}
 };
 

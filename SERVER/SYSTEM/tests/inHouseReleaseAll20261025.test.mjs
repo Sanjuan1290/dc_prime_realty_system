@@ -8,6 +8,7 @@ const read = (p)=>readFileSync(new URL(`../../../${p}`,import.meta.url),'utf8')
 const controller=read('SERVER/SYSTEM/controllers/Lot_Projects/Commissions/InHouseBulkRelease.controller.js')
 const releaseController=read('SERVER/SYSTEM/controllers/Lot_Projects/Commissions/Commissions.controller.js')
 const panel=read('CLIENT/SYSTEM/src/components/Lot_Projects/CommissionComponents/NetworkCompanyProfitPanel.jsx')
+const batchPanel=read('CLIENT/SYSTEM/src/components/Lot_Projects/CommissionComponents/CommissionBatchActionsPanel.jsx')
 const form=read('CLIENT/SYSTEM/src/components/Lot_Projects/CommissionComponents/ReleaseAllCommissionsModal.jsx')
 const print=read('CLIENT/SYSTEM/src/components/Lot_Projects/CommissionComponents/BulkAcknowledgmentPreview.jsx')
 const routes=read('SERVER/SYSTEM/routers/System/projects.routers.js')
@@ -18,6 +19,9 @@ test('only the exact saved account + network recipients are allowed',()=>{
   assert.throws(()=>validateExactBulkRecipients({...recipients,entries:recipients.entries.slice(1)}),/Recipients changed/)
   assert.throws(()=>validateExactBulkRecipients({...recipients,entries:[...recipients.entries,recipients.entries[1]]}),/duplicate/)
   assert.throws(()=>validateExactBulkRecipients({...recipients,entries:[{type:'company'},{type:'seller',commissionId:4},{type:'seller',commissionId:888}]}),/Recipients changed/)
+  const sellerOnly = { sellers: recipients.sellers, entries: recipients.entries.slice(1) }
+  assert.equal(validateExactBulkRecipients(sellerOnly).incoming.size, 2)
+  assert.throws(() => validateExactBulkRecipients({ ...sellerOnly, entries: recipients.entries }), /invalid entry/)
 })
 test('released stages are skipped, on-hold stages are not eligible',()=>{
   assert.equal(isLiveBulkStageEligible('Eligible'),true)
@@ -25,6 +29,7 @@ test('released stages are skipped, on-hold stages are not eligible',()=>{
   for(const value of ['Pending','On Hold','Cancelled','Earned on Cancellation']) assert.equal(isLiveBulkStageEligible(value),false)
   assert.equal(countPendingBulkRecipients('Pending',['Released','Eligible','Released','Eligible']),3)
   assert.equal(countPendingBulkRecipients('Released',['Released','Released']),0)
+  assert.equal(countPendingBulkRecipients(undefined, ['Released', 'Eligible']), 1)
 })
 test('calendar uses configured Philippine release days for entire batch',()=>{
   assert.equal(getNetworkProfitReleaseCalendar('2026-10-25',{release_day_one:7,release_day_two:22}).isReleaseDate,false)
@@ -40,6 +45,7 @@ test('each pending payee needs valid receipt details before writing',()=>{
 })
 test('batch endpoint locks, rolls back on errors and creates separate review/audit records',()=>{
   assert.match(routes,/release-all', requirePermission\(PERMISSIONS.LOT_COMMISSIONS_RELEASE\), releaseAllInHouseMilestone/)
+  assert.match(routes,/commission-accounts\/:accountId\/networks\/:networkId\/release-all', requirePermission\(PERMISSIONS.LOT_COMMISSIONS_RELEASE\)/)
   for(const match of [/beginTransaction\(\)/,/FOR UPDATE/,/connection\.rollback\(\)/,/connection\.commit\(\)/,/randomUUID\(\)/,/writeAuditLog/,/createOperationalReview/,/finishBatchSellerRelease/]) assert.match(controller,match)
   assert.match(releaseController,/loadLiveSellerReleaseForBatch/)
   assert.match(controller,/alreadyApplied:true/)
@@ -48,8 +54,9 @@ test('batch endpoint locks, rolls back on errors and creates separate review/aud
 test('existing seller and Company Profit single releases remain in place',()=>{
   assert.match(routes,/releaseNetworkCompanyProfit\)/)
   assert.match(routes,/updateLotProjectCommission\)/)
-  assert.match(panel,/Release All/)
-  assert.match(panel,/Print All Acknowledgments/)
+  assert.doesNotMatch(panel,/Release All|Print All Acknowledgments/)
+  assert.match(batchPanel,/Release All/)
+  assert.match(batchPanel,/Print All Acknowledgments/)
   assert.match(form,/ReleaseReceiptFields/)
   assert.match(form,/confirmationHandled:'compact'/)
   assert.match(print,/CommissionReceiptPrint/)

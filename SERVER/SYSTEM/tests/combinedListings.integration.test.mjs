@@ -863,7 +863,7 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
         assert.deepEqual(results.map(result => result.refreshed).sort(), [0, 1]);
         assert.ok((await readCache()).every(row => row.penalty_calculated_through === reportDate));
       });
-      await sellerQa.test('a paid reservation uses the external project rate when changing commission structures before payout', async () => {
+      await sellerQa.test('a paid reservation uses the external project rate when changing commission structures before payout', async inHouseQa => {
         const divisionManager = await actorFor('division_manager', 'network-reassignment-dm');
         const [inHouse] = await admin.query(
           "INSERT INTO seller_groups(seller_group_name,seller_group_type,seller_group_head_user_id) VALUES ('QA In-House','in_house',?)",
@@ -884,6 +884,53 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
         const manager = await actorFor('unit_manager', 'network-reassignment-um');
         await addInHouseSeller(manager, director.id);
         const agent = await addInHouseSeller(await actorFor('sales_agent', 'network-reassignment-sa'), manager.id);
+        await inHouseQa.test('Release All creates one receipt per seller without a Company Profit record', async () => {
+          const { releaseAllInHouseMilestone } = await import('../controllers/Lot_Projects/Commissions/InHouseBulkRelease.controller.js');
+          await admin.query(`UPDATE seller_group_lot_project_rates SET company_profit_rate=0
+            WHERE seller_group_id=? AND lot_project_id=?`, [inHouse.insertId, correctionProject.insertId]);
+          const sellerOnly = await makeBuyerAccount('QC-6', agent, 1900);
+          await admin.query(`UPDATE seller_group_lot_project_rates SET company_profit_rate=1
+            WHERE seller_group_id=? AND lot_project_id=?`, [inHouse.insertId, correctionProject.insertId]);
+          await admin.query(`INSERT INTO lot_project_settings(lot_project_id,release_day_one) VALUES (?,?)
+            ON DUPLICATE KEY UPDATE release_day_one=VALUES(release_day_one)`, [correctionProject.insertId, Number(reportDate.slice(-2))]);
+          const [[fee]] = await admin.query(`SELECT lot_project_payment_schedule_id AS id FROM lot_project_payment_schedules
+            WHERE lot_project_account_id=? AND description LIKE '%Reservation%'`, [sellerOnly.accountId]);
+          ok(await call(createLotProjectListingPayment, { actor: head, params: sellerOnly.params, body: {
+            amount: 50000, paymentType: 'reservation', method: 'Cash', soaRowId: fee.id, requestKey: 'release-all-seller-only-qa',
+          } }), 201);
+          const [sellers] = await admin.query(`SELECT lot_project_commission_id AS commissionId
+            FROM lot_project_commissions WHERE lot_project_account_id=? ORDER BY lot_project_commission_id`, [sellerOnly.accountId]);
+          assert.equal(sellers.length, 4);
+          const [savedProfit] = await admin.query(
+            'SELECT id FROM lot_project_network_profit_accounts WHERE lot_project_account_id=?', [sellerOnly.accountId]
+          );
+          assert.deepEqual(savedProfit, []);
+          const recipients = sellers.map(({ commissionId }) => ({
+            commissionId, type: 'seller', paymentMethod: 'cash', receiptDetails: { receiptDate: reportDate, witnessName: 'QA Witness' },
+          }));
+          const releaseBatch = (entries) => call(releaseAllInHouseMilestone, {
+            actor: head,
+            params: { ...sellerOnly.params, accountId: sellerOnly.accountId, networkId: inHouse.insertId },
+            body: { stage: '1st Release', confirmReleaseAll: true, recipients: entries },
+          });
+          assert.equal((await releaseBatch(recipients.slice(1))).status, 400);
+          const response = await releaseBatch(recipients);
+          const batch = ok(response);
+          assert.equal(batch.released.length, 4);
+          assert.ok(batch.released.every(row => row.type === 'seller' && row.receiptId > 0));
+          assert.equal((await releaseBatch(recipients)).alreadyApplied, true);
+          const [[receiptCount]] = await admin.query(
+            'SELECT COUNT(*) AS count FROM lot_project_commission_receipts WHERE lot_project_account_id=?',
+            [sellerOnly.accountId]
+          );
+          assert.equal(receiptCount.count, 4);
+          for (const released of batch.released) {
+            const receipt = ok(await call(getCommissionReleaseReceipt, { params: {
+              ...sellerOnly.params, commissionId: released.commissionId, releaseId: released.releaseId,
+            } }));
+            assert.equal(receipt.receipt.receiptId, released.receiptId);
+          }
+        });
         const external = await createPartner('network-reassignment-external', 7);
         const account = await makeBuyerAccount('QC-4', agent, 1900);
         const schedules = async () => (await admin.query(

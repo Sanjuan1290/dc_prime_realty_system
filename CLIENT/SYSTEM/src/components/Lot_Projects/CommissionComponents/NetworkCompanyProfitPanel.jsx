@@ -6,8 +6,7 @@ import SignedCopyUploadModal from '../../Shared/SignedCopyUploadModal'
 import ReleaseReceiptFields, { emptyReleaseReceipt, validateReleaseReceipt } from './ReleaseReceiptFields'
 import StatusAlert from '../../Shared/StatusAlert'
 import CommissionReceiptPreview from './CommissionReceiptPreview'
-import ReleaseAllCommissionsModal, { getReleaseAllRecipients, releaseAllBlockedReason } from './ReleaseAllCommissionsModal'
-import BulkAcknowledgmentPreview from './BulkAcknowledgmentPreview'
+import { getReleaseAllRecipients } from './ReleaseAllCommissionsModal'
 import UnholdAllCommissionsModal from './UnholdAllCommissionsModal'
 import { unholdAllBlockedReason } from './unholdAllEligibility'
 
@@ -15,12 +14,10 @@ const money = (amount) => new Intl.NumberFormat('en-PH', { style: 'currency', cu
 
 // Seller Proof of Income and Network Profit Acknowledgment share the protected
 // signed-file workflow, but NOT the personal seller commission ledger.
-export const NetworkProfitAcknowledgement = ({ profit, stage, onClose }) => {
-  if (!profit || !stage || stage.status !== 'Released') return null
-  return <CommissionReceiptPreview onClose={onClose}
-    seller={{ full_name: stage.payeeName || profit.payee, payee_name: stage.payeeName || profit.payee,
-      role: 'network_company_profit' }}
-    receipt={{ receiptDate: stage.receiptDate || stage.actualReleaseDate,
+export const buildNetworkProfitAcknowledgment = (profit, stage) => ({
+  seller: { full_name: stage.payeeName || profit.payee, payee_name: stage.payeeName || profit.payee,
+    role: 'network_company_profit' },
+  receipt: { receiptDate: stage.receiptDate || stage.actualReleaseDate,
       bankName: stage.bankName, accountNumber: stage.accountNumber,
       referenceNumber: stage.paymentReference, witnessName: stage.witnessName,
       unitId: profit.unit, buyerName: profit.buyer, grossCommission: stage.totalProfit ?? profit.totalProfit,
@@ -28,7 +25,12 @@ export const NetworkProfitAcknowledgement = ({ profit, stage, onClose }) => {
       totalAmount: stage.amount, releasePercent: Number(stage.releasePercent),
       cumulativeTargetPercent: Number(stage.triggerPercent),
       releases: [{ stage: stage.stage, releasePercent: stage.releasePercent,
-        triggerPercent: stage.triggerPercent }] }} />
+        triggerPercent: stage.triggerPercent }] },
+})
+
+export const NetworkProfitAcknowledgement = ({ profit, stage, onClose }) => {
+  if (!profit || !stage || stage.status !== 'Released') return null
+  return <CommissionReceiptPreview onClose={onClose} {...buildNetworkProfitAcknowledgment(profit, stage)} />
 }
 
 export default function NetworkCompanyProfitPanel({ projectSlug, canRelease = false, canUnhold = false, embedded = false, profitRecord = null, sellers = [], paymentPercent = 0 }) {
@@ -39,10 +41,7 @@ export default function NetworkCompanyProfitPanel({ projectSlug, canRelease = fa
   const [receiptError, setReceiptError] = useState('')
   const [signedChoice, setSignedChoice] = useState(null)
   const [printChoice, setPrintChoice] = useState(null)
-  const [releaseAllChoice, setReleaseAllChoice] = useState(null)
   const [unholdAllChoice, setUnholdAllChoice] = useState(null)
-  const [batchPrint, setBatchPrint] = useState(null)
-  const [batchPrinting, setBatchPrinting] = useState(false)
   const [notice, setNotice] = useState(null)
   const queryKey = useMemo(() => ['network-company-profit', projectSlug], [projectSlug])
   const { data, isLoading, isError, error } = useQuery({
@@ -79,38 +78,6 @@ export default function NetworkCompanyProfitPanel({ projectSlug, canRelease = fa
     },
     onError: (err) => setNotice({ type: 'error', message: err.message || 'Company Profit release failed. Nothing was released.' }),
   })
-  const printAll = async (profit, stage) => {
-    if (batchPrinting) return
-    setBatchPrinting(true)
-    setNotice(null)
-    try {
-      const receipts=[]
-      if (stage.status === 'Released') {
-        receipts.push({key:`company:${stage.id}`,
-          seller:{full_name:stage.payeeName || profit.payee,payee_name:stage.payeeName || profit.payee,role:'network_company_profit'},
-          receipt:{receiptDate:stage.receiptDate || stage.actualReleaseDate,bankName:stage.bankName,
-            accountNumber:stage.accountNumber,referenceNumber:stage.paymentReference,witnessName:stage.witnessName,
-            unitId:profit.unit,buyerName:profit.buyer,grossCommission:stage.totalProfit ?? profit.totalProfit,
-            commissionRate:stage.companyProfitRate ?? profit.companyProfitRate,commissionRole:'network_company_profit',totalAmount:stage.amount,
-            releasePercent:stage.releasePercent,cumulativeTargetPercent:stage.triggerPercent,
-            releases:[{stage:stage.stage,releasePercent:stage.releasePercent,triggerPercent:stage.triggerPercent}]}})
-      }
-      for (const seller of sellers) {
-        const saved=(seller.releaseMilestones || []).find(item=>item.stage===stage.stage)
-        if (saved?.status!=='Released') continue
-        const response=await fetchJson(`/projects/lot-projects/${projectSlug}/commissions/${seller.commissionId||seller.id}/releases/${saved.releaseId}/receipt`)
-        const receipt=response?.data?.receipt
-        if (!receipt?.receiptId) throw new Error(`${seller.seller}: receipt not found. Print individually after linking the missing receipt.`)
-        receipts.push({key:`seller:${seller.commissionId||seller.id}`,
-          seller:response.data.payee || {full_name:seller.seller,role:seller.rawRole,seller_group_name:seller.sellerGroup,
-            seller_group_type:seller.sellerGroupType},receipt})
-      }
-      if (!receipts.length) throw new Error('No released acknowledgments are available for this milestone.')
-      setBatchPrint({receipts,stage:stage.stage,unit:profit.unit})
-    } catch (error) {
-      setNotice({type:'error',message:error?.message || 'Could not prepare all receipts.'})
-    } finally {setBatchPrinting(false)}
-  }
   return <section className={embedded ? "bg-white" : "overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"}>
     <div className={embedded ? 'pb-3' : 'border-b border-slate-200 p-5'}>
       <h2 className={embedded ? 'text-sm font-black text-slate-950' : 'text-lg font-black text-slate-950'}>Network Company Profit Information</h2>
@@ -174,19 +141,6 @@ export default function NetworkCompanyProfitPanel({ projectSlug, canRelease = fa
                           Unhold All
                         </button>
                       ) : null}
-                      {embedded && sellers.length && canRelease &&
-                        getReleaseAllRecipients(profitRecord,sellers,stage.stage).some(r=>r.stage?.status!=='Released') ?
-                        <button type="button" disabled={Boolean(releaseAllBlockedReason(getReleaseAllRecipients(profitRecord,sellers,stage.stage),profitRecord.releaseDateInfo?.isReleaseDate))}
-                          title={releaseAllBlockedReason(getReleaseAllRecipients(profitRecord,sellers,stage.stage),profitRecord.releaseDateInfo?.isReleaseDate) || undefined}
-                          onClick={()=>setReleaseAllChoice(stage)}
-                          className="rounded-lg bg-emerald-700 px-3 py-1.5 font-black text-white disabled:cursor-not-allowed disabled:bg-slate-300">
-                          Release All
-                        </button> : null}
-                      {embedded && sellers.length && (stage.status==='Released' || sellers.some(s=>(s.releaseMilestones||[]).some(m=>m.stage===stage.stage && m.status==='Released'))) ?
-                        <button type="button" disabled={batchPrinting} onClick={()=>printAll(profitRecord,stage)}
-                          className="rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 font-black text-blue-800 disabled:opacity-40">
-                          <FiPrinter className="mr-1 inline"/>Print All Acknowledgments
-                        </button> : null}
                       {stage.status === 'Released' ? <>
                         <button type="button" onClick={() => setPrintChoice({ profit: profitRecord, stage })} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-black"><FiPrinter className="mr-1 inline"/>Print Acknowledgment</button>
                         <button type="button" onClick={() => setSignedChoice({ profit: profitRecord, stage })} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-black"><FiFileText className="mr-1 inline"/>Signed Company Receipt</button>
@@ -241,15 +195,10 @@ export default function NetworkCompanyProfitPanel({ projectSlug, canRelease = fa
           }} className="rounded-lg bg-blue-700 px-4 py-2 font-bold text-white disabled:opacity-40">{mutation.isPending ? 'Saving...' : 'Review & Release'}</button></div>
       </div>
     </div> : null}
-    {releaseAllChoice && profitRecord ? <ReleaseAllCommissionsModal
-      key={`${profitRecord.id}:${releaseAllChoice.stage}`} profit={profitRecord} sellers={sellers}
-      stage={releaseAllChoice} projectSlug={projectSlug} onClose={()=>setReleaseAllChoice(null)}
-      onSuccess={result=>setNotice({type:'success',message:result.message||'Commission batch recorded.'})}/> : null}
     {unholdAllChoice && profitRecord ? <UnholdAllCommissionsModal
       key={`${profitRecord.id}:${unholdAllChoice.stage}`} profit={profitRecord} sellers={sellers}
       stage={unholdAllChoice} projectSlug={projectSlug} onClose={() => setUnholdAllChoice(null)}
       onSuccess={result => setNotice({ type: 'success', message: result.message || 'Commission holds removed.' })} /> : null}
-    {batchPrint ? <BulkAcknowledgmentPreview {...batchPrint} onClose={()=>setBatchPrint(null)}/> : null}
     {printChoice ? <NetworkProfitAcknowledgement {...printChoice} onClose={() => setPrintChoice(null)}/> : null}
     {signedChoice ? <SignedCopyUploadModal title="Signed Company Receipt"
       description="Upload only the signed company receipt for this Company Profit milestone. You do not need to upload every seller's receipt here. Only security-approved files can be opened."

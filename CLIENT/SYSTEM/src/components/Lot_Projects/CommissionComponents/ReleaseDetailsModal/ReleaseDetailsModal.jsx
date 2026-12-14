@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useFetch as fetchJson, useFetchPost as postJson } from '../../../../utils/useFetch'
 import NetworkCompanyProfitPanel from '../NetworkCompanyProfitPanel'
+import CommissionBatchActionsPanel from '../CommissionBatchActionsPanel'
 import CommissionReceiptPreview from '../CommissionReceiptPreview'
 import SignedCopyUploadModal from '../../../Shared/SignedCopyUploadModal'
 import { FiFileText, FiPrinter } from 'react-icons/fi'
@@ -317,6 +318,9 @@ const ReleaseDetailsModal = ({ commissionGroup, projectSlug, onClose, onAction, 
     enabled: Boolean(projectSlug && commissionGroup?.accountId),
   })
   const companyProfits = selectCompanyProfitsForAccount(profitResponse?.data, commissionGroup?.accountId)
+  const hasBatchActions = Boolean(commissionGroup?.accountId && (
+    companyProfits.length || sellers.some(seller => seller.sellerGroupType === 'in_house' && seller.sellerGroupId)
+  ))
   const [manualBeneficiary, setManualBeneficiary] = useState(null)
   // Resolve the default from the loaded account's Company Profit data in the same render.
   // A deliberate user selection always wins; seller is the fallback when no profit exists.
@@ -563,11 +567,12 @@ const ReleaseDetailsModal = ({ commissionGroup, projectSlug, onClose, onAction, 
               <select
                 value={selectedBeneficiary}
                 onChange={changeBeneficiary}
-                disabled={isSaving || isProfitLoading || sellers.length + companyProfits.length <= 1}
+                disabled={isSaving || isProfitLoading || (!hasBatchActions && sellers.length + companyProfits.length <= 1)}
                 className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-black text-slate-800 outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-50 disabled:bg-slate-100 disabled:text-slate-500"
                 aria-label="Select company or seller commission"
               >
                 {isProfitLoading ? <option value="__loading__">Loading Company Profit...</option> : null}
+                {hasBatchActions && <option value="batch">Release All / Print All</option>}
                 {companyProfits.map((profit) => (
                   <option key={`company:${profit.id}`} value={`company:${profit.id}`}>
                     Company Profit · {profit.network} · {profit.payee}
@@ -590,7 +595,10 @@ const ReleaseDetailsModal = ({ commissionGroup, projectSlug, onClose, onAction, 
         <div className="p-3">
           {isProfitLoading ? <p className="mb-3 text-xs font-semibold text-slate-500">Loading Company Profit options for this buyer account...</p> : null}
           {isProfitError ? <p role="alert" className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900">Company Profit could not load: {profitError?.message || 'Refresh and try again.'} Seller commissions remain available.</p> : null}
-          {isProfitLoading ? <p role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm font-semibold text-slate-600">Loading Company Profit and seller records...</p> : selectedProfit ? (
+          {isProfitLoading ? <p role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm font-semibold text-slate-600">Loading Company Profit and seller records...</p> : selectedBeneficiary === 'batch' && hasBatchActions ? (
+            <CommissionBatchActionsPanel commissionGroup={commissionGroup} sellers={sellers} profits={companyProfits}
+              projectSlug={projectSlug} canRelease={canRelease} profitUnavailable={isProfitError} />
+          ) : selectedProfit ? (
             <NetworkCompanyProfitPanel
               key={selectedProfit.id}
               embedded

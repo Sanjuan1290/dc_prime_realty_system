@@ -2,15 +2,17 @@
 // Callers must first discover the full recipient list from the database.
 export const validateExactBulkRecipients = ({ profitId, sellers = [], entries = [] }) => {
   const error = (message) => Object.assign(new Error(message), { statusCode: 400 });
-  if (!Number.isSafeInteger(Number(profitId)) || Number(profitId) <= 0 || !Array.isArray(entries) || entries.length > 100)
+  if ((profitId != null && (!Number.isSafeInteger(Number(profitId)) || Number(profitId) <= 0))
+    || !Array.isArray(entries) || entries.length > 100)
     throw error('Invalid batch recipients.');
-  const expected = new Set([`company:${Number(profitId)}`,
+  const companyKey = profitId == null ? '' : `company:${Number(profitId)}`;
+  const expected = new Set([...(companyKey ? [companyKey] : []),
     ...sellers.map(s=>`seller:${Number(s.commissionId)}`)]);
-  if (expected.size !== sellers.length+1) throw error('Saved recipient IDs are duplicated.');
+  if (expected.size !== sellers.length + Number(Boolean(companyKey))) throw error('Saved recipient IDs are duplicated.');
   const incoming = new Map();
   for (const entry of entries) {
     const id = Number(entry?.commissionId);
-    const key = entry?.type === 'company' ? `company:${Number(profitId)}` :
+    const key = entry?.type === 'company' ? companyKey :
       entry?.type === 'seller' && Number.isSafeInteger(id) && id > 0 ? `seller:${id}` : '';
     if (!key || incoming.has(key)) throw error('Recipient list has a duplicate or invalid entry.');
     incoming.set(key,entry);
@@ -22,5 +24,5 @@ export const validateExactBulkRecipients = ({ profitId, sellers = [], entries = 
 
 export const isLiveBulkStageEligible = (computedStatus) => ['Eligible','Released'].includes(computedStatus);
 export const countPendingBulkRecipients = (companyStatus, sellerStatuses = []) =>
-  Number(companyStatus !== 'Released') + sellerStatuses.filter(status=>status!=='Released').length;
+  Number(companyStatus === 'Pending') + sellerStatuses.filter(status=>status!=='Released').length;
 
