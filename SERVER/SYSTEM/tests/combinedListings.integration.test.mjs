@@ -114,7 +114,7 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   const { validateBulkListingEdit, applyBulkListingEdit } = await import('../controllers/Lot_Projects/Listings/ListingBulk.controller.js');
   const { normalizedListing } = await import('../controllers/Lot_Projects/Listings/listingBulkFields.js');
   const { getLotProjectListingAccountHistory } = await import('../controllers/Lot_Projects/Accounts/Accounts.controller.js');
-  const { createLotProjectListingPayment, getLotProjectListingPaymentPreflight } = await import('../controllers/Lot_Projects/ListingProfile/PaymentsSOA.controller.js');
+  const { createLotProjectListingPayment, getLotProjectListingPaymentPreflight, previewLotProjectListingPayment } = await import('../controllers/Lot_Projects/ListingProfile/PaymentsSOA.controller.js');
   const { getLotProjectCommissions } = await import('../controllers/Lot_Projects/Commissions/Commissions.controller.js');
   const { getLotProjectPaymentLogs } = await import('../controllers/Lot_Projects/PaymentLogs/PaymentLogs.controller.js');
   const { loadSalesAnalytics } = await import('../controllers/Lot_Projects/Dashboard/salesAnalytics.service.js');
@@ -307,12 +307,25 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   assert.equal(schedule.reduce((total, row) => total + Math.round(Number(row.due_amount) * 100), 0), 136500000);
   const feeRow = schedule.find(row => row.description.includes('Reservation'));
   assert.equal(Number(feeRow.due_amount), 50000);
+  const monthlyRow = schedule.find(row => row.description.includes('Monthly'));
+  const monthlyRequest = { params: { listingId: ids[0] }, body: {
+    amount: Number(monthlyRow.due_amount), paymentType: 'monthly_amortization', method: 'Cash',
+    soaRowId: monthlyRow.lot_project_payment_schedule_id,
+  } };
+  for (const handler of [previewLotProjectListingPayment, createLotProjectListingPayment]) {
+    const blockedMonthly = await call(handler, monthlyRequest);
+    assert.equal(blockedMonthly.status, 409);
+    assert.match(blockedMonthly.message, /reservation fee in full/);
+  }
   const paymentRequest = { params: { listingId: ids[0] }, body: {
     amount: 50000, paymentType: 'reservation', method: 'Cash', soaRowId: feeRow.lot_project_payment_schedule_id,
     requestKey: 'combined-listings-qa-one-fee',
   } };
   const payment = await call(createLotProjectListingPayment, paymentRequest);
   ok(payment, 201);
+  const blockedAfterReservation = await call(createLotProjectListingPayment, monthlyRequest);
+  assert.equal(blockedAfterReservation.status, 409);
+  assert.match(blockedAfterReservation.message, /downpayment in full/);
   const dateKey = todayDateOnly().replaceAll('-', '');
   const paymentSequence = String(payment.payment_id).padStart(4, '0');
   assert.equal(payment.reference_id, `CASH-${dateKey}-${combination.reference}-P${paymentSequence}`);

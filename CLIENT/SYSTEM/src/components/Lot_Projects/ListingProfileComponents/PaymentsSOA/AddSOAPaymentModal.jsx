@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { FiCreditCard, FiX } from 'react-icons/fi'
 import StatusAlert from '../../../Shared/StatusAlert'
 import { cleanAcknowledgementName, getAcknowledgementBuyers, getAcknowledgementPayerName } from '../../../../../../shared/paymentAcknowledgement.js'
+import { canPaySoaSchedule, getPendingSoaPaymentStage, soaPaymentPrerequisiteMessage } from '../../../../../../shared/soaPaymentSequence.js'
 import {
   cleanPaymentNumber,
   formatPaymentAmountInput,
@@ -32,7 +33,7 @@ const createPaymentRequestKey = () => {
   return `payment_${Date.now()}_${Math.random().toString(36).slice(2, 14)}`
 }
 
-const paymentTypes = [
+const correctionPaymentTypes = [
   'Reservation',
   'Downpayment',
   'Monthly',
@@ -106,8 +107,15 @@ const getSuggestedRowForPaymentType = (rows = [], paymentType = '') => {
 
 const normalizePaymentType = (value = '') => {
   const clean = String(value || '').trim()
-  return paymentTypes.includes(clean) ? clean : 'Other'
+  return correctionPaymentTypes.includes(clean) ? clean : 'Other'
 }
+
+const getScheduleType = row => row.scheduleType || ({
+  Reservation: 'reservation',
+  Downpayment: 'downpayment',
+  Monthly: 'monthly',
+  Other: 'legal_misc',
+}[getPaymentTypeFromDescription(row.description)])
 
 const formatDate = (value) => {
   if (!value || value === '-') return todayISO()
@@ -184,9 +192,14 @@ const AddSOAPaymentModal = ({
   const submitLockRef = useRef(false)
   const previewRequestRef = useRef(0)
   const requestKeyRef = useRef(isEdit ? null : createPaymentRequestKey())
+  const outstandingSchedules = rows
+    .filter(row => !['cancelled', 'waived'].includes(String(row.status || '').toLowerCase()))
+    .map(row => ({ row, type: getScheduleType(row), unpaid: row.remainingDue ?? getRowUnpaidAmount(row) }))
+  const pendingStage = getPendingSoaPaymentStage(outstandingSchedules)
+  const payableSchedules = outstandingSchedules.filter(({ type, unpaid }) => unpaid >= 0.01 && canPaySoaSchedule(type, pendingStage))
   const suggestedRow = isEdit
     ? rows.find((row) => String(row.id) === String(initialPayment.soaRowId)) || getSuggestedRow(rows)
-    : getSuggestedRow(rows)
+    : payableSchedules.find(({ type }) => type !== 'legal_misc')?.row || payableSchedules[0]?.row
 
   const unitCode = getListingValue(listing, ['unitLabel', 'unit_id', 'unitCode', 'unitNo'], 'Unit')
   const isPackage = listing.combinationMembers?.length > 1
@@ -200,12 +213,12 @@ const AddSOAPaymentModal = ({
   const [settlementReview, setSettlementReview] = useState(initialPayment?.settlement?.review || { interest: 'review', penalties: 'review', reason: '' })
   const [form, setForm] = useState({
     soaRowId: String(initialPayment?.soaRowId || suggestedRow?.id || ''),
-    paymentType: normalizePaymentType(
-      initialPayment?.paymentType || initialPayment?.type || getPaymentTypeFromDescription(suggestedRow?.description)
-    ),
+    paymentType: normalizePaymentType(initialPayment?.paymentType || initialPayment?.type || (
+      suggestedRow ? getPaymentTypeFromDescription(suggestedRow.description) : 'Full Payment'
+    )),
     amount: String(
       initialPayment?.amount ||
-        getRowTotalDue(suggestedRow)
+        (isEdit ? getRowTotalDue(suggestedRow) : getRowUnpaidAmount(suggestedRow))
     ),
     paymentDate: formatDate(initialPayment?.paymentDate),
     method: initialPayment?.method || 'Cash',
@@ -246,6 +259,8 @@ const AddSOAPaymentModal = ({
     () => rows.find((row) => String(row.id) === String(form.soaRowId)),
     [rows, form.soaRowId]
   )
+  const paymentTypeForRequest = form.paymentType === 'Other' && selectedRow && getScheduleType(selectedRow) === 'legal_misc'
+    ? 'legal_misc' : form.paymentType
 
   const selectedRowDueDate = String(selectedRow?.dueDate || selectedRow?.due_date || '').slice(0, 10)
   const validPaymentDate = /^\d{4}-\d{2}-\d{2}$/.test(form.paymentDate)
@@ -299,7 +314,7 @@ const AddSOAPaymentModal = ({
       try {
         const result = await onPreview({
           soaRowId: requiresSoaRow ? form.soaRowId : null,
-          paymentType: form.paymentType,
+          paymentType: paymentTypeForRequest,
           paymentDate: form.paymentDate,
           excludePaymentId: isEdit ? Number(initialPayment?.paymentId || initialPayment?.id || 0) : 0,
           settlementReview: form.paymentType === 'Full Payment' ? settlementReview : undefined,
@@ -342,6 +357,7 @@ const AddSOAPaymentModal = ({
     initialPayment,
     isEdit,
     onPreview,
+    paymentTypeForRequest,
     penaltyHandling,
     penaltyHandlingChanged,
     canWaivePenalty,
@@ -473,7 +489,7 @@ const AddSOAPaymentModal = ({
           next.soaRowId = ''
           next.amount = formatPaymentAmountInput(fullPaymentAmount)
         } else {
-          const nextRow = getSuggestedRowForPaymentType(rows, nextType)
+          const nextRow = isEdit ? getSuggestedRowForPaymentType(rows, nextType) : suggestedRow
 
           if (nextRow) {
             next.soaRowId = String(nextRow.id || '')
@@ -622,10 +638,7 @@ const AddSOAPaymentModal = ({
       await onSave({
         paymentId: initialPayment?.paymentId || initialPayment?.id,
         soaRowId: isBalloonPayment || isFullPayment ? null : form.soaRowId,
-        paymentType:
-          form.paymentType === 'Other' && selectedRow && /legal|misc|lmf/i.test(String(selectedRow.description || ''))
-            ? 'legal_misc'
-            : form.paymentType,
+        paymentType: paymentTypeForRequest,
         amount: paymentAmount,
         paymentDate: form.paymentDate,
         method: form.method,
@@ -831,9 +844,10 @@ const AddSOAPaymentModal = ({
                 label="Apply To SOA Row"
                 value={form.soaRowId}
                 onChange={(value) => updateField('soaRowId', value)}
+                helper={!isEdit && pendingStage ? soaPaymentPrerequisiteMessage(pendingStage) : undefined}
                 required
               >
-                {rows.map((row) => (
+                {(isEdit ? rows : payableSchedules.map(({ row }) => row)).map((row) => (
                   <option key={row.id} value={row.id}>
                     {row.description} · Due {row.dueDate} · {money(getRowTotalDue(row))}
                   </option>
@@ -841,19 +855,23 @@ const AddSOAPaymentModal = ({
               </SelectField>
             )}
 
-            <SelectField
-              label="Payment Type"
-              value={form.paymentType}
-              onChange={(value) => updateField('paymentType', value)}
-              helper="Choose what the payment is for. The SOA decides if it is Paid, Paid Early, or Advance Payment using the payment date and full installment schedule."
-              required
-            >
-              {paymentTypes.map((type) => (
-                <option key={type} value={type}>
-                  {type}
-                </option>
-              ))}
-            </SelectField>
+            {isEdit ? (
+              <SelectField label="Payment Type" value={form.paymentType} onChange={(value) => updateField('paymentType', value)} required>
+                {correctionPaymentTypes.map(type => <option key={type} value={type}>{type}</option>)}
+              </SelectField>
+            ) : (
+              <SelectField
+                label="Payment Option"
+                value={requiresSoaRow ? 'scheduled' : form.paymentType}
+                onChange={(value) => updateField('paymentType', value === 'scheduled' ? getPaymentTypeFromDescription(suggestedRow?.description) : value)}
+                helper={requiresSoaRow ? 'The selected SOA row sets the payment type. The payment date determines whether it counts as early, on time, late, or in advance.' : undefined}
+                required
+              >
+                {payableSchedules.length > 0 && <option value="scheduled">Scheduled Payment</option>}
+                {!pendingStage && balloonPrincipalCapacity > 0 && <option value="Balloon">Balloon</option>}
+                <option value="Full Payment">Full Payment</option>
+              </SelectField>
+            )}
 
             <Field
               label="Amount"

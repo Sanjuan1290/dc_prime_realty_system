@@ -4499,7 +4499,7 @@ export const hasCrossTypePaymentAllocations = async (connection, listing) => {
 export const rebuildListingPaymentAllocationsChronologically = async (
   connection,
   listing,
-  { finalAsOfDate = todayDateOnly(), allowCrossTypeOverflow = false, relinkPrimarySchedule = false } = {}
+  { finalAsOfDate = todayDateOnly(), allowCrossTypeOverflow = false, relinkPrimarySchedule = false, strictPaymentId = null } = {}
 ) => {
   if (!(await tableExists(connection, 'lot_project_payment_allocations'))) return;
   if (!(await tableExists(connection, 'lot_project_payments'))) return;
@@ -4594,7 +4594,7 @@ export const rebuildListingPaymentAllocationsChronologically = async (
         paymentDate,
         payment.lot_project_payment_reference_id,
         paymentType,
-        { allowCrossTypeOverflow }
+        { allowCrossTypeOverflow: allowCrossTypeOverflow && Number(payment.lot_project_payment_id) !== strictPaymentId }
       );
       if (relinkPrimarySchedule && allocationResult?.firstAppliedScheduleId) {
         await connection.query(

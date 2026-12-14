@@ -1,6 +1,7 @@
 import {capturePaymentAllocationEvidence} from '../../../services/paymentCorrectionEvidence.service.js';
 import { capturePaymentSchedule } from '../../../services/paymentReviewSchedule.service.js';
 import { normalizeFullPaymentReview, readFullPaymentSettlement } from '../../../services/fullPaymentSettlement.service.js';
+import { resolveNewSoaPaymentType } from '../../../services/soaPaymentSequence.service.js';
 import {locksSoaFirstDueDate,planSoaDueDateUpdates} from '../../../services/soaFirstDueDate.service.js';
 import { isOwnerAdministrator } from '../../../config/permissions.js';
 import { cleanAcknowledgementName, getAcknowledgementBuyers } from '../../../../../CLIENT/shared/paymentAcknowledgement.js';
@@ -1298,6 +1299,34 @@ export const requestLotProjectPaymentCorrectionCode = async (req, res) => {
   }
 };
 
+const getPaymentScheduleState = async (connection, listing, paymentDate, snapshotOptions) => {
+  const [profileRows] = await connection.query(
+    'SELECT * FROM lot_project_client_profiles WHERE lot_project_client_profile_id = ? LIMIT 1',
+    [listing.lot_project_client_profile_id]
+  );
+  const scheduleRows = await getExistingSoaScheduleRows(
+    connection, listing.lot_project_id, listing.lot_project_listing_id,
+    listing.lot_project_client_profile_id, listing.lot_project_account_id
+  );
+  const snapshots = await getListingPenaltySnapshots(
+    connection, listing.lot_project_id, listing.lot_project_listing_id,
+    { ...listing, ...profileRows[0] }, scheduleRows, paymentDate, snapshotOptions
+  );
+  return { scheduleRows, snapshots };
+};
+
+const validateNewPaymentSchedule = ({ scheduleRows, snapshots }, scheduleId, requestedType) => {
+  const rows = scheduleRows.map(row => {
+    const id = Number(row.lot_project_payment_schedule_id);
+    const snapshot = snapshots.get(id);
+    return {
+      id, type: getStoredScheduleType(row),
+      unpaid: roundMoneyValue(Number(snapshot?.unpaidBaseAmount || 0) + Number(snapshot?.outstandingPenaltyAmount || 0)),
+    };
+  });
+  return resolveNewSoaPaymentType(rows, scheduleId, requestedType);
+};
+
 export const previewLotProjectListingPayment = async (req, res) => {
   const connection = await db.getConnection();
 
@@ -1313,7 +1342,7 @@ export const previewLotProjectListingPayment = async (req, res) => {
       return res.status(400).json({ message: 'Future payment dates are blocked.' });
     }
 
-    const paymentType = normalizePaymentType(req.body.paymentType || req.body.payment_type);
+    let paymentType = normalizePaymentType(req.body.paymentType || req.body.payment_type);
     const requestedScheduleId = req.body.soaRowId ?? req.body.paymentScheduleId ?? req.body.lot_project_payment_schedule_id;
     const scheduleId = paymentType === 'full_payment' || paymentType === 'balloon'
       ? null
@@ -1351,28 +1380,12 @@ export const previewLotProjectListingPayment = async (req, res) => {
       await recomputeListingScheduleBalances(connection, listing, { asOfDate: paymentDate });
     }
 
-    const [profileRows] = await connection.query(
-      `SELECT * FROM lot_project_client_profiles WHERE lot_project_client_profile_id = ? LIMIT 1`,
-      [listing.lot_project_client_profile_id]
-    );
-    const clientProfile = { ...(listing || {}), ...(profileRows[0] || {}) };
-    const scheduleRows = await getExistingSoaScheduleRows(
-      connection,
-      project.lot_project_id,
-      listing.lot_project_listing_id,
-      listing.lot_project_client_profile_id,
-      listing.lot_project_account_id
-    );
-
-    const snapshots = await getListingPenaltySnapshots(
-      connection,
-      project.lot_project_id,
-      listing.lot_project_listing_id,
-      clientProfile,
-      scheduleRows,
-      paymentDate,
+    const scheduleState = await getPaymentScheduleState(
+      connection, listing, paymentDate,
       { excludePaymentId, excludePenaltyReliefId: Number(linkedPenaltyWaiver?.penalty_relief_id || 0) }
     );
+    const { scheduleRows, snapshots } = scheduleState;
+    if (!excludePaymentId) paymentType = validateNewPaymentSchedule(scheduleState, scheduleId, paymentType);
 
     const summarizeRow = (row) => {
       const rowId = Number(row.lot_project_payment_schedule_id || 0);
@@ -1465,7 +1478,7 @@ export const createLotProjectListingPayment = async (req, res) => {
 
     const amount = parseMoneyValue(req.body.amount);
     const paymentDate = dateOrNull(req.body.paymentDate || req.body.payment_date) || todayDateOnly();
-    const paymentType = normalizePaymentType(req.body.paymentType || req.body.payment_type);
+    const requestedPaymentType = normalizePaymentType(req.body.paymentType || req.body.payment_type);
     const paymentMethod = normalizePaymentMethod(req.body.method || req.body.paymentMethod || req.body.payment_method);
     const bankName = paymentMethod === 'Cash'
       ? null
@@ -1474,7 +1487,7 @@ export const createLotProjectListingPayment = async (req, res) => {
       ? null
       : toNullable(req.body.accountNumber || req.body.account_number || req.body.accountNo || req.body.account_no);
     const requestedScheduleId = req.body.soaRowId ?? req.body.paymentScheduleId ?? req.body.lot_project_payment_schedule_id;
-    const scheduleId = paymentType === 'full_payment' || paymentType === 'balloon'
+    const scheduleId = requestedPaymentType === 'full_payment' || requestedPaymentType === 'balloon'
       ? null
       : toNullableNumber(requestedScheduleId);
     const requestKey = normalizePaymentRequestKey(
@@ -1542,6 +1555,10 @@ export const createLotProjectListingPayment = async (req, res) => {
 
       const existingRequest = await getPaymentByRequestKey(connection, requestKey);
       if (existingRequest) {
+        const paymentType = String(existingRequest.lot_project_payment_type || '');
+        const compatibleType = paymentType === requestedPaymentType
+          || (requestedPaymentType === 'other' && Boolean(scheduleId))
+          || (requestedPaymentType === 'advance_payment' && paymentType === 'monthly_amortization');
         const existingRequestPenaltyWaiver = await getPaymentLinkedPenaltyWaiver(connection, existingRequest.lot_project_payment_id);
         const existingPenaltyHandling = existingRequestPenaltyWaiver &&
           !['cancelled', 'restored'].includes(String(existingRequestPenaltyWaiver.status || '').toLowerCase())
@@ -1556,7 +1573,7 @@ export const createLotProjectListingPayment = async (req, res) => {
           existingRequest.lot_project_payment_status === 'Verified' &&
           Math.abs(Number(existingRequest.lot_project_payment_amount || 0) - Number(amount || 0)) <= 0.009 &&
           plainDate(existingRequest.lot_project_payment_date) === paymentDate &&
-          String(existingRequest.lot_project_payment_type || '') === paymentType &&
+          compatibleType &&
           String(existingRequest.lot_project_payment_method || '') === paymentMethod &&
           (['full_payment', 'balloon'].includes(paymentType) || Number(existingRequest.lot_project_payment_schedule_id || 0) === Number(scheduleId || 0)) &&
           (paymentType !== 'full_payment' || JSON.stringify(normalizeFullPaymentReview(readFullPaymentSettlement(existingRequest.lot_project_payment_settlement_json)?.review)) === JSON.stringify(normalizeFullPaymentReview(req.body.settlementReview))) &&
@@ -1591,6 +1608,9 @@ export const createLotProjectListingPayment = async (req, res) => {
           receivedFrom: savedPayerName,
         };
       }
+
+      const scheduleState = await getPaymentScheduleState(connection, listing, paymentDate);
+      const paymentType = validateNewPaymentSchedule(scheduleState, scheduleId, requestedPaymentType);
 
       const hasReceivedFromColumn = await columnExists(connection, 'lot_project_payments', 'lot_project_payment_received_from');
       if (hasPayerInput && !hasReceivedFromColumn) {
@@ -1766,7 +1786,9 @@ export const createLotProjectListingPayment = async (req, res) => {
       );
 
       if (hasSchedules) {
-        await rebuildListingPaymentAllocationsChronologically(connection, listing, { finalAsOfDate: todayDateOnly(), allowCrossTypeOverflow, relinkPrimarySchedule: true });
+        await rebuildListingPaymentAllocationsChronologically(connection, listing, {
+          finalAsOfDate: todayDateOnly(), allowCrossTypeOverflow, relinkPrimarySchedule: true, strictPaymentId: paymentId,
+        });
       }
 
       await syncCommissionProgressForListing(connection, listing);
@@ -1859,7 +1881,7 @@ export const createLotProjectListingPayment = async (req, res) => {
       success: true,
       message: result.idempotentReplay
         ? 'This payment was already saved. The existing verified payment was returned.'
-        : `${getPaymentTypeLabel(paymentType)} payment saved and verified successfully.${notificationWarning ? ` ${notificationWarning}` : ''}`,
+        : `${getPaymentTypeLabel(result.paymentType)} payment saved and verified successfully.${notificationWarning ? ` ${notificationWarning}` : ''}`,
       payment_id: result.paymentId,
       reference_id: result.referenceId,
       storage_code: result.storageCode,
