@@ -62,6 +62,7 @@ export function reviewQueueFilters(query, { approval = false, statusColumn, sear
       "COALESCE(JSON_UNQUOTE(JSON_EXTRACT(r.after_snapshot_json,'$.buyerFullName')),'') LIKE ?",
       "COALESCE(JSON_UNQUOTE(JSON_EXTRACT(r.after_snapshot_json,'$.unitCode')),'') LIKE ?",
       "COALESCE(JSON_UNQUOTE(JSON_EXTRACT(r.after_snapshot_json,'$.unitId')),'') LIKE ?",
+      "(r.entity_type='lot_project_listing_combination' AND JSON_UNQUOTE(JSON_EXTRACT(r.after_snapshot_json,'$.unitIds')) LIKE ?)",
       "COALESCE(JSON_UNQUOTE(JSON_EXTRACT(r.after_snapshot_json,'$.referenceId')),'') LIKE ?",
       "COALESCE(JSON_UNQUOTE(JSON_EXTRACT(r.after_snapshot_json,'$.receiptReference')),'') LIKE ?",
       "EXISTS(SELECT 1 FROM lot_project_listing_bulk_batches b INNER JOIN lot_project_listing_bulk_rows br ON br.batch_id=b.batch_id WHERE b.operational_review_id=r.operational_review_id AND JSON_UNQUOTE(JSON_EXTRACT(br.after_snapshot_json,'$.unitCode')) LIKE ?)",
@@ -81,3 +82,9 @@ export const priorityCountsFrom = (row = {}) =>
 export const priorityRank = alias => `CASE ${alias}.priority WHEN 'high' THEN 3 WHEN 'normal' THEN 2 ELSE 1 END`;
 
 export const priorityOrder = alias => `${priorityRank(alias)} DESC,${alias}.created_at ASC`;
+
+export const reviewSubmissionOrder = (sort, alias, idColumn) => {
+  if (sort === 'newest') return `${alias}.created_at DESC,${alias}.${idColumn} DESC`;
+  if (sort === 'oldest') return `${alias}.created_at ASC,${alias}.${idColumn} ASC`;
+  return `${priorityOrder(alias)},${alias}.${idColumn} ASC`;
+};

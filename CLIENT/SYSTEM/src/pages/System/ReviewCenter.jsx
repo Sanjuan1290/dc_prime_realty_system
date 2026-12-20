@@ -80,6 +80,9 @@ const approvalTypeLabel = (review = {}) => (review?.approval_type === 'emergency
 // Review Center vocabulary: what reviewers see instead of saved field names.
 const SNAPSHOT_LABELS = Object.freeze({
   name: 'Name',
+  arrangement: 'Listing arrangement',
+  combinationReference: 'Combination reference',
+  unitIds: 'Unit IDs',
   description: 'Description',
   status: 'Status',
   groupType: 'Network Type',
@@ -234,6 +237,9 @@ export const reviewTaskGuidance = (review, role, canAct) => {
   if (!canAct) return { title: 'For your reference', detail: 'This review is not waiting for a decision from your account. You can inspect the saved record and review history.' }
   switch (review?.status) {
     case 'pending_auditor_review':
+      if (review.entity_type === 'lot_project_listing_combination') {
+        return { title: 'Review the listing change', detail: 'Check the affected units and compare Before and After. Select Mark as Reviewed if the change is correct, or Report Issue to open an Audit Case.' }
+      }
       return { title: 'What you need to check', detail: 'Compare the saved Before and After values. If the change is correct, select Complete Review - No Issue Found. If something is wrong, select Report an Issue to open an Audit Case.' }
     case 'pending_auditor_recheck':
       return { title: 'Recheck the correction', detail: 'Compare the correction with the original finding. Verify the correction if it resolves the issue, or explain what still needs fixing.' }
@@ -265,6 +271,7 @@ const TextActionModal = ({ title, label, placeholder, confirmLabel, helper = '',
 
 const APPROVAL_TYPE_LABELS = {
   staff_entry: 'Staff entry',
+  direct_audit: 'Direct Auditor review',
   head_self: 'Entered by Head',
   head_preapproved: 'Head pre-approved',
   head_confirmed: 'Head confirmed',
@@ -380,6 +387,8 @@ export const ReviewDetails = ({ reviewId, onClose, onChanged }) => {
                                       : ''
   const isExtraPreview = ['lot_project_payment','lot_project_buyer_form','lot_project_listing_import','lot_project_network_profit_release'].includes(review?.entity_type) || ['network.members.import','network.members.import.undo'].includes(reviewActionKey)
   const isNetworkImportReview = reviewActionKey === 'network.members.import'
+  const isCombinationReview = review?.entity_type === 'lot_project_listing_combination'
+  const noIssueLabel = isCombinationReview ? 'Mark as Reviewed' : 'No Issue'
   const recordLink = getReviewRecordLink({
     review, actorRole: actor.role, reviewId, auditCaseId: auditCase?.audit_case_id,
     workflowAction, mode: 'view',
@@ -479,6 +488,16 @@ export const ReviewDetails = ({ reviewId, onClose, onChanged }) => {
       <header className="flex items-start justify-between gap-4 border-b border-slate-200 p-5 sm:p-6"><div><div className="flex flex-wrap items-center gap-2"><span className="font-mono text-sm font-black text-blue-700">{review.review_number}</span><span className={`rounded-full border px-2.5 py-1 text-[11px] font-black ${statusClass(review.status)}`}>{reviewStatusLabel(review.status)}</span></div><h2 className="mt-2 text-2xl font-black">{review.entity_label || titleCase(review.entity_type)}</h2><p className="mt-1 text-sm font-semibold text-slate-500">{titleCase(review.department)} department, {review.action_label || titleCase(review.action_key)}{review.lot_project_name ? `, ${review.lot_project_name}` : ''}</p></div><button type="button" aria-label="Review information" title="Review information" onClick={()=>setShowInformation(true)} className="shrink-0 rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-blue-700"><FiInfo className="h-5 w-5"/></button></header>
       <div className="grid gap-5 p-5 sm:p-6">
         {priorityControls}
+        {isCombinationReview && (
+          <dl className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <dt className="font-semibold text-slate-600">Affected Unit IDs</dt>
+              <dd className="mt-1 break-words font-bold">{(after?.unitIds || before?.unitIds || []).join(', ')}</dd>
+            </div>
+            <div><dt className="font-semibold text-slate-600">Submitted By</dt><dd>{reviewUser(review.initiated_by_name, review.initiated_by_user_id)}</dd></div>
+            <div><dt className="font-semibold text-slate-600">Submitted At</dt><dd>{fmtDate(review.created_at)}</dd></div>
+          </dl>
+        )}
         {notice ? <StatusAlert type={notice.type} message={notice.message} onClose={() => setNotice(null)} /> : null}
         {!canAct ? <StatusAlert type="info" title="View only" message={review.status==='pending_auditor_recheck' ? 'This case is awaiting Auditor verification. The Auditor can close it or return it if more work is needed.' : review.status === 'closed' || review.status === 'auditor_verified' ? 'This review is complete. Nothing else is needed from anyone.' : `This review is now at "${reviewStatusLabel(review.status)}". Nothing is waiting on your account, so it is shown for reference only.`} /> : null}
         {review.entityExists === false ? <StatusAlert type="info" title="Current record unavailable" message="We could not open the current record. The saved review details below are still available. This does not necessarily mean the record was deleted." /> : null}
@@ -527,12 +546,12 @@ export const ReviewDetails = ({ reviewId, onClose, onChanged }) => {
           {isOriginalStaffCorrection && supportsRecordCorrection && correctionLink ? <button type="button" onClick={() => navigate(correctionLink)} className="h-10 rounded-xl bg-amber-600 px-4 font-black text-white"><FiExternalLink className="mr-2 inline" />Correct &amp; Resubmit</button> : null}
           {isOriginalStaffCorrection && !supportsRecordCorrection ? <button type="button" onClick={() => setAction('manual-resubmit')} disabled={mutation.isPending} className="h-10 rounded-xl bg-amber-600 px-4 font-black text-white">Submit Correction Details for Recheck</button> : null}
           {isHead && review.status === 'pending_head_review' ? <><button type="button" onClick={() => setAction('head-confirm')} disabled={mutation.isPending} className="h-10 rounded-xl bg-emerald-600 px-4 font-black text-white"><FiCheckCircle className="mr-2 inline" />Confirm &amp; Submit to Auditor</button><button type="button" onClick={() => setAction('return')} disabled={mutation.isPending} className="h-10 rounded-xl bg-amber-600 px-4 font-black text-white">Return for Correction</button></> : null}
-          {isActingAuditor && review.status === 'pending_auditor_review' ? <><button type="button" onClick={() => setAction('no-issue')} disabled={mutation.isPending} className="h-10 rounded-xl bg-emerald-600 px-4 font-black text-white"><FiCheckCircle className="mr-2 inline" />No Issue</button><button type="button" onClick={() => {setAssigneeId(String(review.correctionAssignees?.[0]?.id||''));setSeverity('');setAction('open-case')}} disabled={mutation.isPending} className="h-10 rounded-xl bg-red-600 px-4 font-black text-white"><FiAlertTriangle className="mr-2 inline" />Report Issue</button></> : null}
+          {isActingAuditor && review.status === 'pending_auditor_review' ? <><button type="button" onClick={() => setAction('no-issue')} disabled={mutation.isPending} className="h-10 rounded-xl bg-emerald-600 px-4 font-black text-white"><FiCheckCircle className="mr-2 inline" />{noIssueLabel}</button><button type="button" onClick={() => {setAssigneeId(String(review.correctionAssignees?.[0]?.id||''));setSeverity('');setAction('open-case')}} disabled={mutation.isPending} className="h-10 rounded-xl bg-red-600 px-4 font-black text-white"><FiAlertTriangle className="mr-2 inline" />Report Issue</button></> : null}
           {isActingAuditor && review.status==='pending_auditor_recheck' ? <><button type="button" onClick={()=>setAction('verify-correction')} disabled={mutation.isPending} className="h-10 rounded-xl bg-emerald-700 px-4 font-bold text-white">Verified &amp; Closed</button><button type="button" onClick={()=>setAction('correction-return')} disabled={mutation.isPending} className="h-10 rounded-xl border border-red-300 px-4 font-bold text-red-700">Return for Correction</button></> : null}
           {canApplyAuditCorrection && supportsRecordCorrection && correctionLink ? <button type="button" onClick={() => navigate(correctionLink)} className="h-10 rounded-xl bg-violet-700 px-4 font-black text-white"><FiExternalLink className="mr-2 inline" />{recordActionLabel}</button> : null}
           {canApplyAuditCorrection && auditCase?.status==='pending_system_admin_correction' ? <button type="button" onClick={()=>setAction('resolve-without-edit')} disabled={mutation.isPending} className="h-10 rounded-xl border border-emerald-300 px-4 font-bold text-emerald-800">Resolve Without Editing</button> : null}
           {review?.recordUnavailableReason && !recordLink ? <p role="status" className="w-full rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900">{review.recordUnavailableReason}</p> : null}
-          {!recordLink && !isExtraPreview && !review?.recordUnavailableReason ? <p role="status" className="w-full text-xs font-semibold text-slate-500">The current record is unavailable. Saved Before &amp; After details remain above.</p> : null}
+          {!recordLink && !isExtraPreview && !isCombinationReview && !review?.recordUnavailableReason ? <p role="status" className="w-full text-xs font-semibold text-slate-500">The current record is unavailable. Saved Before &amp; After details remain above.</p> : null}
           <button type="button" onClick={() => setShowHistory(true)} className="h-10 rounded-xl border border-slate-300 px-4 font-bold text-slate-700"><FiClock className="mr-2 inline" />View Review History</button>
           {!recordLink && !headRecordLink && isExtraPreview ? <button type="button" onClick={() => setShowExtraPreview(true)} className="h-10 rounded-xl border border-blue-300 px-4 font-black text-blue-700"><FiExternalLink className="mr-2 inline" />View Record</button> : recordLink || headRecordLink ? <button type="button" onClick={() => navigate(headRecordLink || recordLink)} className="h-10 rounded-xl border border-slate-300 px-4 font-black text-slate-700"><FiExternalLink className="mr-2 inline" />View Record</button> : null}
           </div>
@@ -552,7 +571,7 @@ export const ReviewDetails = ({ reviewId, onClose, onChanged }) => {
     {showHistory&&<ReviewHistoryDialog events={review.events||[]} onClose={()=>setShowHistory(false)}/>}
     {priorityDialog}
     {action==='resolve-without-edit'?<TextActionModal title="Resolve Without Editing" label="Resolution Explanation" helper="Explain why the issue is already resolved or why no record change is needed. This sends your explanation to the Auditor for verification; it does not edit the record or close the case." placeholder="Example: Verified the original receipt against the bank record; the saved payment is correct." confirmLabel="Submit for Auditor Verification" busy={mutation.isPending} onClose={()=>setAction(null)} onConfirm={text=>mutation.mutate({type:'resolve-without-edit',text})}/>:null}
-    <ConfirmActionModal open={action==='no-issue'||action==='head-confirm'} title={action==='head-confirm'?'Confirm Review?':'Mark No Issue?'} message={action==='head-confirm'?'Confirm this saved change and forward it to the Auditor?':'Are you sure this change has no issues? Confirming completes the review and records your decision.'} confirmLabel={action==='head-confirm'?'Confirm & Submit to Auditor':'No Issue'} tone="primary" isPending={mutation.isPending} onClose={()=>setAction(null)} onConfirm={()=>mutation.mutate({type:action==='head-confirm'?'head-confirm':'audit-verify'})}/>
+    <ConfirmActionModal open={action==='no-issue'||action==='head-confirm'} title={action==='head-confirm'?'Confirm Review?':isCombinationReview?'Mark as Reviewed?':'Mark No Issue?'} message={action==='head-confirm'?'Confirm this saved change and forward it to the Auditor?':'Are you sure this change has no issues? Confirming completes the review and records your decision.'} confirmLabel={action==='head-confirm'?'Confirm & Submit to Auditor':noIssueLabel} tone="primary" isPending={mutation.isPending} onClose={()=>setAction(null)} onConfirm={()=>mutation.mutate({type:action==='head-confirm'?'head-confirm':'audit-verify'})}/>
     {showExtraPreview ? <ReviewExtraRecordModal reviewId={reviewId} onClose={() => setShowExtraPreview(false)}/> : null}
     {action === 'return' ? <TextActionModal title="Return for Correction" label="What needs to be corrected?" helper="The original staff member will receive an action-required alert. Authorized users may still edit the record while this Review waits for the original Staff member to correct and resubmit it." placeholder="Example: Reference ID does not match the deposit slip." confirmLabel="Return & Notify Staff" tone="red" busy={mutation.isPending} onClose={() => setAction(null)} onConfirm={(text) => mutation.mutate({ type: 'return', text })} /> : null}
     {action === 'manual-resubmit' ? <TextActionModal title="Submit Correction for Head Recheck" label="Describe the follow-up correction you completed" helper="Use only after correcting the record through an authorized action (for example, editing affected imported units or reversing/re-importing a batch). State what changed and any reference numbers. The original completed action and its snapshots remain in the audit trail. This does not itself modify the original record." placeholder="Example: Corrected units #2 and #4 in Listings; see audit logs for edits made today. Import reference IMP-2026-000001." confirmLabel="Resubmit to Department Head" tone="blue" busy={mutation.isPending} onClose={() => setAction(null)} onConfirm={(text) => mutation.mutate({ type: 'manual-resubmit', text })} /> : null}
@@ -568,13 +587,10 @@ const ReviewCenter = () => {
  const owner=['system_admin','super_admin'].includes(actor.role),auditor=actor.role==='auditor',head=Object.values(DEPARTMENT_HEAD_ROLE).includes(actor.role)
  const [tab,setTab]=useState('queue'),[page,setPage]=useState(1),[limit,setLimit]=useState(20),[search,setSearch]=useState(''),[category,setCategory]=useState(''),[approvalPage,setApprovalPage]=useState(1),[opened,setOpened]=useState(null),[notice,setNotice]=useState(null)
  const [approvalStatus,setApprovalStatus]=useState('')
- const [combinationPage,setCombinationPage]=useState(1)
- const [showCombinations,setShowCombinations]=useState(false)
  const [filters,setFilters]=useState({})
  const [approvalPriority,setApprovalPriority]=useState(null)
  const enabled=REVIEW_CENTER_ROLES.has(actor.role),root='/portal/'+actor.role
  const staff=DEPARTMENT_STAFF_ROLES.includes(actor.role)
- const combinationActivity=useQuery({queryKey:['listing-combination-activity',actor.id,combinationPage],queryFn:()=>useFetch(`/workflow/listing-combination-activity?page=${combinationPage}`),enabled:enabled&&showCombinations})
  const approvalsTab=tab==='apr'
  const showCaseSeverity=tab==='cases'||owner
  const managesApprovalPriority=actor.role==='super_admin'||(auditor&&roleHasPermission(actor,PERMISSIONS.WORKFLOW_AUDIT_REVIEW))
@@ -605,20 +621,6 @@ const ReviewCenter = () => {
   <h1 className="text-xl font-black text-slate-950">{owner?'Correction Center':auditor?'Auditor Review Center':head?'Head Review Center':'Review Center'}</h1>
   {notice&&<StatusAlert type={notice.type} message={notice.message} onClose={()=>setNotice(null)}/>}
   {summary.isError&&<StatusAlert type="error" message="Could not load review totals."/>}
-  <section className="rounded-xl border border-slate-200 bg-white p-3">
-    <button type="button" aria-expanded={showCombinations} className="px-2 py-1 text-sm font-bold text-blue-700" onClick={()=>setShowCombinations(value=>!value)}>Combined listing activity</button>
-    {showCombinations ? <div className="mt-2 space-y-2 px-2 text-sm">
-      {combinationActivity.isLoading ? <p>Loading activity…</p> : null}
-      {combinationActivity.isError ? <StatusAlert type="error" message={combinationActivity.error.message} /> : null}
-      {combinationActivity.isSuccess && !combinationActivity.data.data.length ? <p>No combination activity found.</p> : null}
-      {combinationActivity.data?.data.map((entry,index)=><div key={`${entry.reference}-${index}`} className="border-t border-slate-100 py-2">
-        <p className="font-bold">{entry.action} · {entry.reference} · {entry.project}</p>
-        <p>{entry.unitIds.join(', ')}</p>
-        <p className="text-slate-500">{entry.actor || 'Unknown user'} · {fmtDate(entry.occurredAt)} · {titleCase(entry.before)} → {titleCase(entry.after)}</p>
-      </div>)}
-      {combinationPage>1 || combinationActivity.data?.hasMore ? <div className="flex gap-3"><button type="button" disabled={combinationPage===1} onClick={()=>setCombinationPage(value=>value-1)}>Previous</button><span>Page {combinationPage}</span><button type="button" disabled={!combinationActivity.data?.hasMore} onClick={()=>setCombinationPage(value=>value+1)}>Next</button></div> : null}
-    </div> : null}
-  </section>
   {cards.length>0&&<section className="grid grid-cols-2 gap-3 lg:grid-cols-4">{cards.map(([label,value])=><div key={label} className="rounded-xl border border-slate-200 bg-white p-3"><p className="text-xs text-slate-500">{label}</p><p className="mt-1 text-2xl font-black">{summary.isError?'—':Number(value||0)}</p></div>)}</section>}
   <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
     <nav aria-label="Review workspace" className="flex flex-wrap gap-2 border-b p-3">{tabs.map(([key,label])=><button type="button" key={key} aria-pressed={tab===key} onClick={()=>{setTab(key);clearFilters();if(key==='apr'&&tab!=='apr')setApprovalStatus(head?'pending':'')}} className={`min-h-10 rounded-lg px-3 text-sm font-semibold ${tab===key?'bg-blue-700 text-white':'bg-slate-100 text-slate-600'}`}>{label}</button>)}</nav>
@@ -634,7 +636,7 @@ const ReviewCenter = () => {
      </div>
      {approvals.isError ? <StatusAlert type="error" message={approvals.error.message}/> : requests.length ?
        <div className="overflow-x-auto"><table className="w-full min-w-[650px] text-left text-sm">
-         <thead className="bg-slate-50 text-xs text-slate-500"><tr>{["Request","Project / Record",staff?"Decision":"Submitted By","Status","Priority","Submitted"].map(label=><th key={label} className="p-3">{label}</th>)}<th className="p-3">Actions</th></tr></thead>
+         <thead className="bg-slate-50 text-xs text-slate-500"><tr>{["Request","Project / Record",staff?"Decision":"Submitted By","Status","Priority","Submitted At"].map(label=><th key={label} className="p-3">{label}</th>)}<th className="p-3">Actions</th></tr></thead>
          <tbody>{requests.map(request=><tr className="border-b" key={request.protected_change_request_id}>
            <td className="p-3 font-mono text-xs text-blue-700">{request.request_number}</td>
            <td className="p-3"><p className="font-semibold">{request.entity_label||request.action_label}</p><p className="text-xs text-slate-500">{request.lot_project_name||request.action_label}</p>{request.affected_records>0&&<p className="text-xs text-slate-500">{request.affected_records} records</p>}{staff&&request.reason&&<p className="mt-1 whitespace-pre-wrap text-xs">{request.reason}</p>}</td>
@@ -651,7 +653,44 @@ const ReviewCenter = () => {
        </table></div> : <p className="py-4 text-sm text-slate-500">{approvals.isLoading?"Loading…":"No approval requests."}</p>}
      <Pagination label="Approval requests pagination" page={approvalPage} pageSize={limit} total={approvals.data?.pagination?.total||0} onPageChange={setApprovalPage} onPageSizeChange={value=>{setLimit(value);setApprovalPage(1);setPage(1)}} disabled={approvals.isFetching}/>
    </div>}
-   {!approvalsTab && <div className="p-4">{head&&<h2 className="mb-3 text-sm font-bold">{tab==='queue'?'Saved Changes':'Review History'}</h2>}{reviews.isError?<StatusAlert type="error" message={reviews.error.message}/>:<div className="overflow-x-auto"><table className="w-full min-w-[700px] text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr>{['Review','Record / Batch','Project','Submitted By','Affected Records','Status','Priority',...(showCaseSeverity?['Audit Case','Audit Case severity']:[]),''].map((label,index)=><th key={index} className="p-3">{label}</th>)}</tr></thead><tbody>{rows.map(row=><tr key={row.operational_review_id} className="border-b"><td className="p-3 font-mono text-xs text-blue-700">{row.review_number}</td><td className="p-3 font-semibold">{row.entity_label||row.action_label}</td><td className="p-3">{row.lot_project_name||'—'}</td><td className="p-3">{reviewUser(row.initiated_by_name,row.initiated_by_user_id)||'—'}</td><td className="p-3">{Number(row.affected_records??1)}</td><td className="p-3"><span className="whitespace-nowrap rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold">{reviewStatusLabel(row.status)}</span></td><td className="p-3"><PriorityBadge priority={row.priority}/></td>{showCaseSeverity&&<><td className="p-3 font-mono text-xs">{row.case_number||'—'}</td><td className="p-3">{row.case_number ? severityLabel(row.case_severity) : '—'}</td></>}<td className="p-3"><button aria-label={'View review '+row.review_number} className="rounded-lg border px-3 py-2 font-semibold" onClick={()=>navigate(root+'/review-center/reviews/'+row.operational_review_id)}>Open</button></td></tr>)}{!rows.length&&<tr><td colSpan={showCaseSeverity ? 10 : 8} className="p-8 text-center text-slate-500">{reviews.isLoading?'Loading…':'No tasks.'}</td></tr>}</tbody></table></div>}<Pagination label="Review queue pagination" page={reviews.data?.pagination?.page||page} pageSize={limit} total={reviews.data?.pagination?.total||0} onPageChange={setPage} onPageSizeChange={value=>{setLimit(value);setPage(1);setApprovalPage(1)}} disabled={reviews.isFetching}/></div>}
+   {!approvalsTab && <div className="p-4">
+     {head && <h2 className="mb-3 text-sm font-bold">{tab === 'queue' ? 'Saved Changes' : 'Review History'}</h2>}
+     {reviews.isError ? <StatusAlert type="error" message={reviews.error.message}/> : (
+       <div className="overflow-x-auto">
+         <table className="w-full min-w-[1000px] text-left text-sm">
+           <thead className="bg-slate-50 text-xs text-slate-500">
+             <tr>
+               {['Review', 'Record / Batch', 'Action', 'Project', 'Submitted By', 'Submitted At', 'Affected Records', 'Status', 'Priority',
+                 ...(showCaseSeverity ? ['Audit Case', 'Audit Case severity'] : []), 'Actions'].map(label => <th key={label} scope="col" className="p-3">{label}</th>)}
+             </tr>
+           </thead>
+           <tbody>
+             {rows.map(row => (
+               <tr key={row.operational_review_id} className="border-b">
+                 <td className="p-3 font-mono text-xs text-blue-700">{row.review_number}</td>
+                 <td className="p-3 font-semibold">{row.entity_label || '—'}</td>
+                 <td className="p-3">{row.action_label}</td>
+                 <td className="p-3">{row.lot_project_name || '—'}</td>
+                 <td className="p-3">{reviewUser(row.initiated_by_name, row.initiated_by_user_id) || '—'}</td>
+                 <td className="whitespace-nowrap p-3 text-xs">{fmtDate(row.created_at)}</td>
+                 <td className="p-3">{Number(row.affected_records ?? 1)}</td>
+                 <td className="p-3"><span className="whitespace-nowrap rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold">{reviewStatusLabel(row.status)}</span></td>
+                 <td className="p-3"><PriorityBadge priority={row.priority}/></td>
+                 {showCaseSeverity && <>
+                   <td className="p-3 font-mono text-xs">{row.case_number || '—'}</td>
+                   <td className="p-3">{row.case_number ? severityLabel(row.case_severity) : '—'}</td>
+                 </>}
+                 <td className="p-3"><button aria-label={'View review ' + row.review_number} className="rounded-lg border px-3 py-2 font-semibold" onClick={()=>navigate(root+'/review-center/reviews/'+row.operational_review_id)}>Open</button></td>
+               </tr>
+             ))}
+             {!rows.length && <tr><td colSpan={showCaseSeverity ? 12 : 10} className="p-8 text-center text-slate-500">{reviews.isLoading ? 'Loading…' : 'No tasks.'}</td></tr>}
+           </tbody>
+         </table>
+       </div>
+     )}
+     <Pagination label="Review queue pagination" page={reviews.data?.pagination?.page || page} pageSize={limit} total={reviews.data?.pagination?.total || 0} onPageChange={setPage}
+       onPageSizeChange={value => { setLimit(value); setPage(1); setApprovalPage(1) }} disabled={reviews.isFetching}/>
+   </div>}
   </section>
   {approvalPriority&&<ReviewPriorityDialog record={approvalPriority} actor={actor} approval onClose={()=>setApprovalPriority(null)} onChanged={()=>approvals.refetch()}/>}
   {head&&opened&&<ProtectedApprovalDialog request={opened} lookups={approvals.data?.lookups} busy={mutation.isPending} error={notice?.type==='error'?notice.message:''} onClose={()=>setOpened(null)} onDecision={(decision,note)=>mutation.mutate({decision,note})}/>}

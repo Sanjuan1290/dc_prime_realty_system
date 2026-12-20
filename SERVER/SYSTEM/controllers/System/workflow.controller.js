@@ -6,7 +6,7 @@ import { appendReviewEvent, canActorSeeReview, confirmDepartmentHeadReview, getO
 import { getHeadReviewEditContext } from '../../services/headReviewEdit.service.js';
 import { AUDIT_CASE_SEVERITIES } from '../../config/reviewPriorities.js';
 import { priorityActionsFor, protectedRequestAccess, validatePriorityChange } from '../../services/reviewPriority.service.js';
-import { priorityCountColumns, priorityCountsFrom, priorityOrder, priorityRank, reviewActionOptions, reviewQueueFilters } from '../../services/reviewQueueFilters.service.js';
+import { priorityCountColumns, priorityCountsFrom, reviewActionOptions, reviewQueueFilters, reviewSubmissionOrder } from '../../services/reviewQueueFilters.service.js';
 import { approveProtectedChange } from '../../services/protectedChange.service.js';
 import { notifyCorrectionOwners, resolveAuditCaseWithNotes, findNoEditAuditResolution } from '../../services/auditCaseWorkflow.service.js';
 import { getAuditCorrectionRole, canApplyAuditCaseCorrection } from '../../services/auditCaseAuthorization.service.js';
@@ -212,6 +212,9 @@ const buildReviewLookups = async (connection, review, events = []) => {
   return lookups;
 };
 
+const affectedRecordsSql = `COALESCE(b.changed_count,
+  CASE WHEN r.entity_type='lot_project_listing_combination' THEN JSON_LENGTH(r.after_snapshot_json,'$.unitIds') END, 1)`;
+
 export const listOperationalReviews = async (req, res) => {
   try {
     const { page, limit } = pageValues(req.query);
@@ -238,16 +241,17 @@ export const listOperationalReviews = async (req, res) => {
     const [countRows] = await db.query(`SELECT COUNT(*) total, ${priorityCountColumns('r')} FROM operational_reviews r WHERE ${access.sql}${statusSql}`, params);
     const priorityCounts = priorityCountsFrom(countRows[0]);
     const selection = filters.priority ? ' AND r.priority=?' : '';
-    const order = ['queue', 'cases'].includes(scope) ? priorityOrder('r') + ',r.operational_review_id ASC' : 'r.updated_at DESC,r.operational_review_id DESC';
+    const order = reviewSubmissionOrder(req.query.sort, 'r', 'operational_review_id');
     const [rows] = await db.query(
       `SELECT r.*, p.lot_project_name, (CASE WHEN ${queue.sql} THEN 1 ELSE 0 END) needs_my_action,
-              COALESCE((SELECT b.changed_count FROM lot_project_listing_bulk_batches b WHERE b.operational_review_id=r.operational_review_id),1) AS affected_records,
+              ${affectedRecordsSql} AS affected_records,
               TRIM(CONCAT_WS(' ', initiator.first_name,initiator.middle_name,initiator.last_name)) initiated_by_name,
               TRIM(CONCAT_WS(' ', claimant.first_name,claimant.middle_name,claimant.last_name)) claimed_by_name,
               TRIM(CONCAT_WS(' ', head.first_name,head.middle_name,head.last_name)) head_reviewed_by_name,
               TRIM(CONCAT_WS(' ', auditor.first_name,auditor.middle_name,auditor.last_name)) auditor_reviewed_by_name,
               audit_case.case_number, audit_case.severity AS case_severity
        FROM operational_reviews r
+       LEFT JOIN lot_project_listing_bulk_batches b ON b.operational_review_id=r.operational_review_id
        LEFT JOIN lot_projects p ON p.lot_project_id=r.lot_project_id
        LEFT JOIN users initiator ON initiator.id=r.initiated_by_user_id
        LEFT JOIN users claimant ON claimant.id=r.claimed_by_user_id
@@ -328,7 +332,7 @@ export const getReviewCenterSummary = async (req, res) => {
       : 0;
     const visible=reviewHistoryWhere(actor);
     const auditTaskScope = actor.role === 'auditor' ? access : visible;
-    const [[taskCounts]]=await db.query(`SELECT COUNT(*) AS pendingReviewTasks,COALESCE(SUM(COALESCE(b.changed_count,1)),0) AS affectedRecords
+    const [[taskCounts]]=await db.query(`SELECT COUNT(*) AS pendingReviewTasks,COALESCE(SUM(${affectedRecordsSql}),0) AS affectedRecords
       FROM operational_reviews r LEFT JOIN lot_project_listing_bulk_batches b ON b.operational_review_id=r.operational_review_id
       WHERE r.status='pending_auditor_review' AND ${auditTaskScope.sql}`,auditTaskScope.params);
     const caseWhere=['system_admin','super_admin'].includes(actor.role)?' AND (c.assigned_responder_user_id=? OR c.assigned_responder_user_id IS NULL)':'';
@@ -908,12 +912,7 @@ export const listProtectedChangeRequests = async (req,res) => {
       : `p.protected_change_request_id,p.request_number,p.action_key,p.entity_label,${statusColumn} AS status,
          p.reviewed_at,p.expires_at,p.created_at,p.used_at,p.priority,p.automatic_priority${ownRequests ? ',p.reason,p.head_note' : ''}`;
     const selection = filters.priority ? ' AND p.priority=?' : '';
-    const pending = `(${statusColumn}='pending')`;
-    const order = `${pending} DESC,
-      CASE WHEN ${pending} THEN ${priorityRank('p')} END DESC,
-      CASE WHEN ${pending} THEN p.created_at END ASC,
-      CASE WHEN ${pending} THEN p.protected_change_request_id END ASC,
-      p.updated_at DESC,p.protected_change_request_id DESC`;
+    const order = reviewSubmissionOrder(req.query.sort, 'p', 'protected_change_request_id');
     const [rows] = await db.query(
       `SELECT ${fields},TRIM(CONCAT_WS(' ',u.first_name,u.middle_name,u.last_name)) requested_by_name,
          TRIM(CONCAT_WS(' ',h.first_name,h.middle_name,h.last_name)) reviewed_by_head_name,lp.lot_project_name

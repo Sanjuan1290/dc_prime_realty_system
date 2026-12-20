@@ -50,6 +50,7 @@ const Listings = ({ projectSlug }) => {
   const [alert, setAlert] = useState(null)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
+  const [combining, setCombining] = useState(false)
   const [selectedUnits, setSelectedUnits] = useState(() => new Map())
   const [combinationPreview, setCombinationPreview] = useState(null)
   const setUnitsChecked = (units, checked) => setSelectedUnits(current => {
@@ -130,9 +131,8 @@ const Listings = ({ projectSlug }) => {
   const project = data?.project || {}
   const canCombine = canBulkEdit && data?.combinationsEnabled
   const eligible = listing => !listing.combination && listing.rawStatus === 'available' && !listing.current_account_id && !listing.pending_buyer_form_submission_id && !listing.hasActiveBuyerForm
-  const pageEligibleUnits = paginatedListings.filter(eligible)
   const isSelected = listing => selectedUnits.has(Number(listing.id))
-  const allOnPageSelected = pageEligibleUnits.length > 0 && pageEligibleUnits.every(isSelected)
+  const showCombineSelection = canCombine && combining
   const selectedOffPage = selectedUnits.size - paginatedListings.filter(isSelected).length
   const previewMutation = useMutation({
     mutationFn: ids => useFetchPost(`/projects/lot-projects/${projectSlug}/combinations/preview`, { listingIds: ids }, { confirmationHandled: 'compact' }),
@@ -145,10 +145,14 @@ const Listings = ({ projectSlug }) => {
     }, { confirmationHandled: 'compact' }),
     onSuccess: ({ data: group }) => {
       setCombinationPreview(null)
+      setCombining(false)
       setSelectedUnits(new Map())
       setAlert({ type: 'success', message: `${group.reference} is available to hold or reserve.` })
       queryClient.invalidateQueries({ queryKey: ['lot-listings', projectSlug] })
       queryClient.invalidateQueries({ queryKey: ['lot-dashboard', projectSlug] })
+      queryClient.invalidateQueries({ queryKey: ['workflow-reviews'] })
+      queryClient.invalidateQueries({ queryKey: ['workflow-summary'] })
+      queryClient.invalidateQueries({ queryKey: ['workflow-notifications'] })
     },
   })
   const overviewData = data?.overview || {
@@ -205,18 +209,21 @@ const Listings = ({ projectSlug }) => {
         <div className="flex flex-col gap-3 border-b border-slate-200 p-5 lg:flex-row lg:items-center lg:justify-between">
           <div><h2 className="text-lg font-black text-slate-950">Unit Inventory</h2><p className="text-sm font-semibold text-slate-500">Showing {pageStart}-{pageEnd} of {listings.length} database record(s).</p></div>
           <div className="flex flex-col gap-2 sm:flex-row">
-            {canCombine ? (
+            {showCombineSelection ? (
               <div className="flex flex-wrap gap-2">
+                <button type="button" disabled={previewMutation.isPending} onClick={() => { setCombining(false); setSelectedUnits(new Map()) }} className="h-11 rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-slate-700 disabled:opacity-50">Cancel Selection</button>
                 <button type="button" disabled={!selectedUnits.size || previewMutation.isPending} onClick={() => setSelectedUnits(new Map())} className="h-11 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-slate-700 disabled:opacity-50">Uncheck All</button>
                 <button type="button" disabled={selectedUnits.size < 2 || previewMutation.isPending} onClick={() => { combineMutation.reset(); previewMutation.mutate([...selectedUnits.keys()]) }} className="h-11 whitespace-nowrap rounded-xl bg-blue-600 px-4 text-sm font-bold text-white disabled:opacity-50">{previewMutation.isPending ? 'Preparing preview…' : `Combine Selected (${selectedUnits.size})`}</button>
               </div>
+            ) : canCombine ? (
+              <button type="button" onClick={() => setCombining(true)} className="h-11 whitespace-nowrap rounded-xl bg-blue-600 px-4 text-sm font-bold text-white">Combine Listing</button>
             ) : null}
             <label className="relative"><FiSearch className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1) }} placeholder="Search unit, buyer, cadastral..." className="h-11 w-full rounded-2xl border border-slate-200 bg-white pl-11 pr-3 text-sm font-semibold outline-none transition focus:border-blue-300 focus:ring-4 focus:ring-blue-50 sm:w-80" /></label>
             <select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setPage(1) }} className="h-11 rounded-2xl border border-slate-200 bg-white px-3 text-sm font-black text-slate-700 outline-none transition focus:border-blue-300 focus:ring-4 focus:ring-blue-50"><option value="all">All Status</option><option value="available">Available</option><option value="sold">Sold / Active</option><option value="fully_paid">Fully Paid</option><option value="hold">Hold</option><option value="pending_for_cancellation">Pending Cancellation</option><option value="cancelled">Cancelled</option></select>
           </div>
         </div>
 
-        {canBulkEdit && selectedUnits.size > 0 ? (
+        {showCombineSelection && selectedUnits.size > 0 ? (
           <div className="flex flex-wrap items-start gap-x-4 gap-y-2 border-b border-slate-200 bg-slate-50 px-5 py-3">
             <div className="py-1 text-xs font-bold text-slate-700">
               <p>Selected units</p>
@@ -236,13 +243,13 @@ const Listings = ({ projectSlug }) => {
 
         <div className="overflow-x-auto">
           <table className="min-w-[1650px] divide-y divide-slate-200 text-sm">
-            <thead className="bg-slate-50"><tr>{['Unit ID','Old Unit IDs','Cadastral Lots','Lot Type','Area','Installment / SQM','Cash / SQM','Installment TCP','Cash TCP','LMF Rate','RS','Buyer','Documents','Status','Actions'].map((head) => <th key={head} className="px-4 py-3 text-left text-xs font-black uppercase tracking-wider text-slate-500">{head === 'Unit ID' && canCombine ? <input type="checkbox" aria-label="Select all eligible units on this page" className="mr-2 align-middle" checked={allOnPageSelected} disabled={!pageEligibleUnits.length || isPlaceholderData || previewMutation.isPending} onChange={event => setUnitsChecked(pageEligibleUnits, event.target.checked)} /> : null}{head}</th>)}</tr></thead>
+            <thead className="bg-slate-50"><tr>{['Unit ID','Old Unit IDs','Cadastral Lots','Lot Type','Area','Installment / SQM','Cash / SQM','Installment TCP','Cash TCP','LMF Rate','RS','Buyer','Documents','Status','Actions'].map((head) => <th key={head} className="px-4 py-3 text-left text-xs font-black uppercase tracking-wider text-slate-500">{head}</th>)}</tr></thead>
             <tbody className="divide-y divide-slate-100">
               {isLoading ? <tr><td colSpan={15} className="px-4 py-10 text-center text-sm font-semibold text-slate-500">Loading listings...</td></tr> : null}
               {!isLoading && listings.length === 0 ? <tr><td colSpan={15} className="px-4 py-10 text-center text-sm font-semibold text-slate-500">No listings found. Add your first listing for this project.</td></tr> : null}
               {!isLoading && paginatedListings.map((listing) => <tr key={listing.id || listing.unitCode} className="transition hover:bg-slate-50">
                 <td className="px-4 py-4 font-black text-slate-950">
-                  {canCombine && eligible(listing) ? <input type="checkbox" aria-label={`Select ${listing.unitCode}`} className="mr-2 align-middle" checked={isSelected(listing)} disabled={isPlaceholderData || previewMutation.isPending} onChange={event => setUnitsChecked([listing], event.target.checked)} /> : null}
+                  {showCombineSelection && eligible(listing) ? <input type="checkbox" aria-label={`Select ${listing.unitCode}`} className="mr-2 align-middle" checked={isSelected(listing)} disabled={isPlaceholderData || previewMutation.isPending} onChange={event => setUnitsChecked([listing], event.target.checked)} /> : null}
                   <span className="[overflow-wrap:anywhere]">{listing.unitLabel || listing.unitCode}</span>
                   {listing.combination ? (
                     <details className="mt-1 whitespace-nowrap text-xs font-semibold text-blue-700">

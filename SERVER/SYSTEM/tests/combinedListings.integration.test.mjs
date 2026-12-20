@@ -88,6 +88,7 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
 
   const [project] = await admin.query("INSERT INTO lot_projects(lot_project_name,lot_project_slug,lot_project_location,lot_project_location_code) VALUES ('QA Combined','qa-combined','Test','QA')");
   const [actorRow] = await admin.query("INSERT INTO users(first_name,last_name,email,password_hash,role) VALUES ('QA','Administrator','combined-admin@qa.invalid','synthetic','super_admin')");
+  const [auditorUser] = await admin.query("INSERT INTO users(first_name,last_name,email,password_hash,role) VALUES ('QA','Auditor','combination-auditor@qa.invalid','synthetic','auditor')");
   const token = jwt.sign({ id: actorRow.insertId, authVersion: 0 }, jwtSecret);
   const [sellerUser] = await admin.query("INSERT INTO users(first_name,last_name,email,password_hash,role) VALUES ('QA','Seller','combined-seller@qa.invalid','synthetic','external_group')");
   const [group] = await admin.query("INSERT INTO seller_groups(seller_group_name,seller_group_type,seller_group_external_account_user_id) VALUES ('QA Network','external',?)", [sellerUser.insertId]);
@@ -256,7 +257,13 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   assert.equal(heldPriceEdit.code, 'PROTECTED_LISTING_CONTRACT_FIELDS_LOCKED');
   ok(await call(updateLotProjectListing, { body: heldEdit, params: { listingId: ids[1] } }));
   assert.deepEqual(await getStatuses(), ['hold', 'hold', 'hold']);
-  ok(await call(listingHandlers.uncombineListings, { params: { combinationId: combination.id } }));
+  const [operationsStaff] = await admin.query(
+    "INSERT INTO users(first_name,last_name,email,password_hash,role,all_projects_access) VALUES ('QA','Operations','combination-operations@qa.invalid','synthetic','operations_staff',1)"
+  );
+  ok(await call(listingHandlers.uncombineListings, {
+    actor: { id: operationsStaff.insertId, role: 'operations_staff', all_projects_access: 1 },
+    params: { combinationId: combination.id },
+  }));
   assert.deepEqual(await getStatuses(), ['available', 'available', 'available']);
   await admin.query('UPDATE lot_project_listings SET lot_project_listing_reservation_fee = 45000 WHERE lot_project_listing_id = ?', [ids[2]]);
   combination = await combine(null);
@@ -621,6 +628,45 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   assert.equal(legacyHistoryOnly.unverifiedAttribution, 1);
   const activity = ok(await call(listingHandlers.listCombinationActivity));
   assert.equal(activity.length, 4);
+
+  await t.test('combine and uncombine produce one auditable Review Center task per transaction', async () => {
+    const workflow = await import('../controllers/System/workflow.controller.js');
+    const auditor = { id: auditorUser.insertId, role: 'auditor' };
+    const [tasks] = await admin.query(`SELECT r.*, (SELECT COUNT(*) FROM internal_notifications n
+      WHERE n.operational_review_id=r.operational_review_id AND n.notification_type='audit_review_required' AND n.user_id=?) AS notifications
+      FROM operational_reviews r WHERE entity_type='lot_project_listing_combination' ORDER BY operational_review_id`, [auditor.id]);
+    assert.deepEqual(tasks.map(row => row.action_key), ['listing.combine','listing.uncombine','listing.combine','listing.uncombine']);
+    assert.ok(tasks.every(row => row.status === 'pending_auditor_review' && row.priority === 'normal'));
+    assert.ok(tasks.every(row => Number(row.notifications) === 1));
+    assert.equal(tasks[1].approval_type, 'direct_audit');
+    assert.equal(tasks[1].head_reviewed_by_user_id, null);
+    const queueQuery = { context: 'review_queue', actionKey: 'listing.uncombine', priority: 'normal', search: 'QA-3' };
+    const secondPage = await call(workflow.listOperationalReviews, { actor: auditor, query: { ...queueQuery, sort:'newest', page:2, limit:1 } });
+    const [row] = ok(secondPage);
+    assert.equal(secondPage.pagination.total, 2);
+    assert.equal(row.operational_review_id, tasks[1].operational_review_id);
+    assert.equal(Number(row.affected_records), 3);
+    const detail = ok(await call(workflow.getOperationalReview, { actor: auditor, params: { id: row.operational_review_id } }));
+    const snapshot = value => typeof value === 'string' ? JSON.parse(value) : value;
+    assert.equal(snapshot(detail.before_snapshot_json).status, 'hold');
+    assert.equal(snapshot(detail.after_snapshot_json).arrangement, 'Individual listings');
+    assert.equal(snapshot(detail.after_snapshot_json).unitIds.length, 3);
+    const count = ok(await call(workflow.getReviewCenterSummary, { actor: auditor }));
+    assert.ok(count.affectedRecords >= 12);
+    ok(await call(workflow.auditorVerifyReview, { actor: auditor, params: { id: row.operational_review_id } }));
+    const afterReview = ok(await call(workflow.listOperationalReviews, { actor: auditor, query: queueQuery }));
+    assert.equal(afterReview.length, 1);
+    const history = ok(await call(workflow.listOperationalReviews, {
+      actor: auditor, query: { ...queueQuery, scope:'history', context:'', status:'closed' },
+    }));
+    assert.equal(history[0].operational_review_id, row.operational_review_id);
+    ok(await call(workflow.openAuditCase, {
+      actor: auditor, params: { id: afterReview[0].operational_review_id },
+      body: { finding:'Review the saved combination evidence.', severity:'low', assigneeId:actorRow.insertId },
+    }), 201);
+    const cases = ok(await call(workflow.listOperationalReviews, { actor: auditor, query: { ...queueQuery, scope:'cases', context:'', sort:'oldest' } }));
+    assert.equal(cases[0].operational_review_id, afterReview[0].operational_review_id);
+  });
 
   await t.test('Excel listing imports accept an optional project prefix and detect equivalent Unit IDs', async () => {
     const [importProject] = await admin.query(

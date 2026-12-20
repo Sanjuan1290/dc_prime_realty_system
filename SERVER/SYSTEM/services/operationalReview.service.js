@@ -53,6 +53,7 @@ export const REVIEW_APPROVAL_TYPES = Object.freeze({
   HEAD_PREAPPROVED: 'head_preapproved',
   HEAD_CORRECTED: 'head_corrected',
   EMERGENCY_SUPER_ADMIN: 'emergency_super_admin',
+  DIRECT_AUDIT: 'direct_audit',
 });
 
 
@@ -123,7 +124,7 @@ export const createOperationalReview = async (connection, {
   if (!actor?.id) throw Object.assign(new Error('Authenticated actor is required to create a review.'), { statusCode: 400 });
   const expectedHeadRole = DEPARTMENT_HEAD_ROLE[department];
   if (!expectedHeadRole) throw Object.assign(new Error('Review department is invalid.'), { statusCode: 400 });
-  assertRegisteredReviewAction(actionKey, department);
+  const reviewAction = assertRegisteredReviewAction(actionKey, department);
   if (entityType === 'lot_project_payment') {
     beforeSnapshot = await capturePaymentSchedule(connection, beforeSnapshot, projectId);
     afterSnapshot = await capturePaymentSchedule(connection, afterSnapshot, projectId);
@@ -150,9 +151,9 @@ export const createOperationalReview = async (connection, {
       ? REVIEW_APPROVAL_TYPES.HEAD_SELF
       : preApprovedHeadId > 0
         ? REVIEW_APPROVAL_TYPES.HEAD_PREAPPROVED
-        : REVIEW_APPROVAL_TYPES.STAFF_ENTRY;
+        : reviewAction.directAudit ? REVIEW_APPROVAL_TYPES.DIRECT_AUDIT : REVIEW_APPROVAL_TYPES.STAFF_ENTRY;
   const initialStatus = approvalType === REVIEW_APPROVAL_TYPES.STAFF_ENTRY ? 'pending_head_review' : 'pending_auditor_review';
-  const headReviewerId = initialStatus === 'pending_auditor_review' && !isEmergency
+  const headReviewerId = [REVIEW_APPROVAL_TYPES.HEAD_SELF, REVIEW_APPROVAL_TYPES.HEAD_PREAPPROVED].includes(approvalType)
     ? (preApprovedHeadId || actor.id)
     : null;
 
@@ -179,6 +180,7 @@ export const createOperationalReview = async (connection, {
       [REVIEW_APPROVAL_TYPES.EMERGENCY_SUPER_ADMIN]: `${number} was entered directly by Super Admin. The operation is already complete and is queued for independent audit.`,
       [REVIEW_APPROVAL_TYPES.HEAD_PREAPPROVED]: `${number} was completed after Department Head approval and is queued for independent audit.`,
       [REVIEW_APPROVAL_TYPES.HEAD_SELF]: `${number} was completed by the ${expectedHeadRole.replaceAll('_',' ')} and is queued for independent audit.`,
+      [REVIEW_APPROVAL_TYPES.DIRECT_AUDIT]: `${number} was completed and is queued for independent audit.`,
     }[approvalType];
     await notifyAuditors(connection, { reviewId, title: `Post-action audit queued · ${entityLabel || entityType}`, message });
   } else {

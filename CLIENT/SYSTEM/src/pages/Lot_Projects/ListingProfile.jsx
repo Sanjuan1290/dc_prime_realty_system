@@ -273,6 +273,9 @@ const ListingProfile = () => {
       queryClient.invalidateQueries({ queryKey: ['lot-listings', projectSlug] })
       queryClient.invalidateQueries({ queryKey: ['lot-dashboard', projectSlug] })
       queryClient.invalidateQueries({ queryKey: ['lot-listing-profile', projectSlug] })
+      queryClient.invalidateQueries({ queryKey: ['workflow-reviews'] })
+      queryClient.invalidateQueries({ queryKey: ['workflow-summary'] })
+      queryClient.invalidateQueries({ queryKey: ['workflow-notifications'] })
       navigate(`/portal/lot-projects/${projectSlug}/listings`)
     },
   })

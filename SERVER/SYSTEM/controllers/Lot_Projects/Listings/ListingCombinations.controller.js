@@ -6,7 +6,7 @@ import {
 import { normalizeListingClassification } from '../_shared/listingClassification.js';
 import { getListingPricingForMode } from '../_shared/listingPricing.js';
 import { writeAuditLog } from '../../System/auditLogs.controller.js';
-import { assertEntityNotReviewLocked } from '../../../services/operationalReview.service.js';
+import { assertEntityNotReviewLocked, createOperationalReview } from '../../../services/operationalReview.service.js';
 import { getAccessibleProjectIds } from '../../../services/projectAccess.service.js';
 import { DEPARTMENT_STAFF_ROLES } from '../../../config/permissions.js';
 
@@ -111,6 +111,24 @@ export const previewListingCombination = (req, res) => withCombinationProject(re
   return res.json({ success: true, data });
 });
 
+const reviewCombinationChange = (connection, req, project, group, actionKey) => {
+  const unitIds = group.members.map(member => member.unitId);
+  const individual = { unitIds, arrangement: 'Individual listings', status: 'available', combinationReference: null };
+  const combined = { unitIds, arrangement: 'Combined listing', status: group.status, combinationReference: group.reference };
+  const isCombine = actionKey === 'listing.combine';
+  return createOperationalReview(connection, {
+    actor: req.authUser,
+    actionKey,
+    department: 'operations',
+    projectId: project.lot_project_id,
+    entityType: 'lot_project_listing_combination',
+    entityId: group.id,
+    entityLabel: group.reference,
+    beforeSnapshot: isCombine ? individual : combined,
+    afterSnapshot: isCombine ? combined : individual,
+  });
+};
+
 export const createListingCombination = (req, res) => withCombinationProject(req, res, async (connection, project) => {
   await connection.beginTransaction();
   const preview = await buildPreview(connection, project.lot_project_id, req.body.listingIds, { lock: true, actor: req.authUser });
@@ -131,6 +149,7 @@ export const createListingCombination = (req, res) => withCombinationProject(req
     entityLabel: data.reference, title: 'Listings combined', description: `Created ${data.reference} with ${data.members.length} listings.`,
     metadata: { projectId: project.lot_project_id, members: data.members, beforeStatus: 'individual_available', afterStatus: 'available' },
   });
+  await reviewCombinationChange(connection, req, project, data, 'listing.combine');
   await connection.commit();
   return res.status(201).json({ success: true, data });
 });
@@ -177,6 +196,7 @@ export const uncombineListings = (req, res) => withCombinationProject(req, res, 
     entityLabel: group.reference, title: 'Listings uncombined', description: `Returned ${group.reference} members to individual inventory.`,
     metadata: { projectId: project.lot_project_id, members: group.members, beforeStatus: group.status, afterStatus: 'individual_available' },
   });
+  await reviewCombinationChange(connection, req, project, group, 'listing.uncombine');
   await connection.commit();
   return res.json({ success: true, message: 'Listings are individually available again.' });
 });

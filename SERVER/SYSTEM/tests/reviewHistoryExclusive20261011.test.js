@@ -36,7 +36,7 @@ function extractBlock(start, end) {
 const makeFunctions = new Function('DEPARTMENT_STAFF_ROLES', 'DEPARTMENT_HEAD_ROLE', 'getRoleDepartment', 'db', 'pageValues', 'getReviewActionLabel', 'errorMessage', ...Object.keys(filters), `
   ${extractBlock('const reviewQueueWhere =', 'const canActorOpenReview =')}
   ${extractBlock('const AUDIT_STAGE_STATUSES =', '// Internal Notifications shown')}
-  ${extractBlock('export const listOperationalReviews =', 'export const getReviewCenterSummary =').replace('export const listOperationalReviews =', 'const listOperationalReviews =')}
+  ${extractBlock('const affectedRecordsSql =', 'export const getReviewCenterSummary =').replace('export const listOperationalReviews =', 'const listOperationalReviews =')}
   return { reviewQueueWhere, reviewHistoryWhere, listOperationalReviews }
 `)
 
@@ -74,7 +74,7 @@ test('History excludes the exact actionable-queue predicate for all 11 workflow 
     assert.ok(queries[1].sql.includes(expectedWhere), `${label}: list must exclude queue before pagination`)
     assert.deepEqual(queries[0].params, [...history.params, ...queue.params], `${label}: count bindings`)
     assert.deepEqual(queries[1].params, [...queue.params, ...history.params, ...queue.params, 10, 10], `${label}: rows bindings`)
-    assert.match(queries[1].sql, /ORDER BY r\.updated_at DESC,r\.operational_review_id DESC LIMIT \? OFFSET \?$/)
+    assert.match(queries[1].sql, /ORDER BY CASE r\.priority .* END DESC,r\.created_at ASC,r\.operational_review_id ASC LIMIT \? OFFSET \?$/)
     assert.equal(result().body.data[0].needs_my_action, false)
   }
 })
@@ -105,6 +105,19 @@ test('Auditor queue joins the latest case using column comparisons supported by 
   assert.match(sql, /SELECT operational_review_id, MAX\(audit_case_id\) AS latest_case_id\s+FROM audit_cases\s+GROUP BY operational_review_id/)
   assert.match(sql, /LEFT JOIN audit_cases audit_case ON audit_case\.audit_case_id=latest_case\.latest_case_id/)
   assert.doesNotMatch(sql, /\bON\b[^\r\n]*\(\s*SELECT\b/i)
+})
+
+test('submission order is applied before pagination in every operational review scope', async () => {
+  for (const scope of ['queue', 'cases', 'history']) {
+    for (const [sort, direction] of [['newest', 'DESC'], ['oldest', 'ASC']]) {
+      const { listOperationalReviews, queries, respond } = setup()
+      const { res, result } = respond()
+      await listOperationalReviews({ query: { scope, sort, page: '2', limit: '1' }, authUser: roles.auditor }, res)
+      assert.equal(result().status, 200)
+      assert.ok(queries[1].sql.endsWith(`ORDER BY r.created_at ${direction},r.operational_review_id ${direction} LIMIT ? OFFSET ?`))
+      assert.deepEqual(queries[1].params.slice(-2), [1, 1])
+    }
+  }
 })
 
 test("Role history uses a separate account-aware query without previous queue rows", ()=>{const client=read('CLIENT/SYSTEM/src/pages/System/ReviewCenter.jsx');assert.ok(client.includes("['history','Review History']"));assert.ok(client.includes("params.set('scope','history')"));assert.ok(client.includes("['workflow-reviews',actor.id,actor.role,params.toString()]"));assert.ok(!client.includes('placeholderData:'))});

@@ -32,6 +32,8 @@ export const REVIEW_ACTION_PRIORITIES = Object.freeze({
   'cancellation.start': 'high',
   'cancellation.cancel': 'high',
   'listing.create': 'normal',
+  'listing.combine': 'normal',
+  'listing.uncombine': 'normal',
   'listing.edit': 'high',
   'listing.bulk_edit': 'high',
   'listing.bulk_protected_edit': 'high',

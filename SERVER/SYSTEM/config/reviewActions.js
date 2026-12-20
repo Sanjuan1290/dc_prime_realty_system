@@ -54,6 +54,8 @@ export const REVIEW_ACTIONS = Object.freeze({
 
   // Operations
   'listing.create': { department: 'operations', entityType: 'lot_project_listing', label: 'Listing creation', headApprovalBefore: false },
+  'listing.combine': { department: 'operations', entityType: 'lot_project_listing_combination', label: 'Combine Listings', headApprovalBefore: false, directAudit: true },
+  'listing.uncombine': { department: 'operations', entityType: 'lot_project_listing_combination', label: 'Uncombine Listings', headApprovalBefore: false, directAudit: true },
   'listing.edit': { department: 'operations', entityType: 'lot_project_listing', label: 'Listing edit', headApprovalBefore: false },
   'listing.bulk_edit': { department: 'operations', entityType: 'lot_project_listing_bulk_batch', label: 'Bulk Listing Edit', headApprovalBefore: false },
   'listing.bulk_protected_edit': { department: 'operations', entityType: 'lot_project_listing_bulk_batch', label: 'Protected Bulk Listing Edit', headApprovalBefore: true, batchApproval: true },

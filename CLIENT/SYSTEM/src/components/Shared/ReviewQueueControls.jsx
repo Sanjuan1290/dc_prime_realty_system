@@ -53,6 +53,14 @@ export function ReviewQueueFilters({ filters, onChange, onReset, counts, actionO
         onClick={() => setShowDateFilters(open => !open)}>
         Filter by date
       </button>
+      <label className="flex items-center gap-2 text-sm font-semibold text-slate-700">
+        Sort by
+        <select className={fieldClass} value={filters.sort || ''} onChange={event => onChange('sort', event.target.value)}>
+          <option value="">Priority (High to Low)</option>
+          <option value="newest">Submitted At (Newest First)</option>
+          <option value="oldest">Submitted At (Oldest First)</option>
+        </select>
+      </label>
       {hasDateFilter && !showDateFilters && <span className="text-xs font-semibold text-blue-800">Date filter active</span>}
     </div>
     <div id={dateFilterId} hidden={!showDateFilters}>
