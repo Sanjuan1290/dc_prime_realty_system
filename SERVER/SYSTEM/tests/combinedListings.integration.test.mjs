@@ -327,6 +327,20 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   const edited = ok(await call(profileHandlers.getLotProjectListingProfile, { params: { listingId: ids[0] } }));
   assert.equal(edited.combination.installmentTcp, 1365000);
   assert.deepEqual(edited.combination.members.map(member => member.lotType), ['Inner', 'End', 'End']);
+  const { getReservationCommissionPreviewController } = await import('../controllers/Lot_Projects/Commissions/CommissionConfiguration.controller.js');
+  const commissionPreview = (query = {}) => call(getReservationCommissionPreviewController, {
+    query: { listingId: ids[0], sellerId: seller.insertId, ...query },
+  });
+  const packageCommission = ok(await commissionPreview({ combinationMemberVersion: edited.combination.memberVersion }));
+  assert.equal(packageCommission.listing.unitCount, 3);
+  assert.equal(packageCommission.commissionBase, 1365000);
+  assert.equal(packageCommission.pricing.pricePerSqm, 2730);
+  assert.equal(packageCommission.hierarchy[0].estimatedAmount, 109200);
+  assert.equal((await commissionPreview({ combinationMemberVersion: preEdit.combination.memberVersion })).status, 409);
+  const discountedCashCommission = ok(await commissionPreview({ modeOfPayment: 'cash', saleDiscountPercentage: 10 }));
+  assert.equal(discountedCashCommission.commissionBase, 1300000);
+  assert.equal(discountedCashCommission.pricing.netSellingPrice, 1170000);
+  assert.equal(discountedCashCommission.hierarchy[0].estimatedAmount, 104000);
   const body = {
     combinationId: combination.id,
     combinationMemberVersion: edited.combination.memberVersion,
@@ -348,6 +362,10 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   assert.deepEqual(attempts.map(attempt => attempt.status).sort(), [201, 409], JSON.stringify(attempts));
   const reserve = attempts.find(attempt => attempt.status === 201);
   ok(reserve, 201);
+  const [[savedPackageCommission]] = await admin.query(`SELECT commission_base_amount, gross_commission_amount
+    FROM lot_project_commissions WHERE lot_project_account_id = ?`, [reserve.account_id]);
+  assert.equal(Number(savedPackageCommission.commission_base_amount), packageCommission.commissionBase);
+  assert.equal(Number(savedPackageCommission.gross_commission_amount), packageCommission.estimatedTotal);
   assert.deepEqual(await getStatuses(), ['sold', 'sold', 'sold']);
   assert.notEqual((await call(reserveLotProjectListing, { body, params: { listingId: ids[0] } })).status, 201);
   assert.equal((await call(listingHandlers.uncombineListings, { params: { combinationId: combination.id } })).status, 409);
@@ -1013,6 +1031,37 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
         const manager = await actorFor('unit_manager', 'network-reassignment-um');
         await addInHouseSeller(manager, director.id);
         const agent = await addInHouseSeller(await actorFor('sales_agent', 'network-reassignment-sa'), manager.id);
+        await inHouseQa.test('the four-lot hierarchy preview uses the whole price for commissions and Company Profit', async () => {
+          const memberIds = [];
+          for (const [index, [area, price]] of [[200, 2400], [300, 2500], [300, 2700], [400, 2700]].entries()) {
+            const [member] = await admin.query(`INSERT INTO lot_project_listings
+              (lot_project_id, lot_project_listing_unit_id, lot_project_listing_unit_type, lot_project_listing_area_sqm,
+               lot_project_listing_price_per_sqm, lot_project_listing_installment_price_per_sqm,
+               lot_project_listing_cash_price_per_sqm, lot_project_listing_reservation_fee, lot_project_listing_lmf_rate,
+               lot_project_listing_classification)
+              VALUES (?,?,'Inner',?,?,?,?,50000,10,'Residential')`,
+            [correctionProject.insertId, `QC-8${index + 1}`, area, price, price, price - 300]);
+            memberIds.push(member.insertId);
+          }
+          const preview = (listingId, query = {}) => call(getReservationCommissionPreviewController, {
+            params, query: { listingId, sellerId: agent, ...query },
+          });
+          const individual = ok(await preview(memberIds[0]));
+          assert.equal(individual.listing.unitCount, 1);
+          assert.equal(individual.commissionBase, 480000);
+          const selection = ok(await call(listingHandlers.previewListingCombination, { params, body: { listingIds: memberIds } }));
+          ok(await call(listingHandlers.createListingCombination, {
+            params, body: { listingIds: memberIds, previewVersion: selection.previewVersion },
+          }), 201);
+          const groupPreview = ok(await preview(memberIds[0], { saleDiscountPercentage: 5 }));
+          assert.equal(groupPreview.listing.unitCount, 4);
+          assert.equal(groupPreview.pricing.lotAreaSqm, 1200);
+          assert.equal(groupPreview.pricing.pricePerSqm, 2600);
+          assert.equal(groupPreview.commissionBase, 3120000);
+          assert.equal(groupPreview.hierarchy.length, 4);
+          assert.equal(groupPreview.estimatedTotal, 249600);
+          assert.equal(groupPreview.estimatedCompanyProfit, 31200);
+        });
         await inHouseQa.test('Release All creates one receipt per seller without a Company Profit record', async () => {
           const { releaseAllInHouseMilestone } = await import('../controllers/Lot_Projects/Commissions/InHouseBulkRelease.controller.js');
           await admin.query(`UPDATE seller_group_lot_project_rates SET company_profit_rate=0

@@ -165,6 +165,7 @@ const ReserveListingModal = ({
   const tcp = contractPricing.tcp
   const projectSlug = project?.slug || project?.lot_project_slug || listing?.project_slug || ''
   const listingLookup = listing?.id || listing?.listing_id || listing?.lot_project_listing_id || listing?.unit_id || listing?.unitCode || ''
+  const combinationMemberVersion = listing?.combinationMemberVersion
 
   const documentLibrary = useMemo(
     () => documentLibraryProp.map(normalizeLibraryDocument).filter((document) => document.id && document.status === 'active'),
@@ -250,7 +251,7 @@ const ReserveListingModal = ({
   )
 
   const previewQuery = useQuery({
-    queryKey: ['commission-preview', projectSlug, String(listingLookup), String(paymentForm.sellerId), paymentForm.modeOfPayment, paymentForm.saleDiscountPercentage],
+    queryKey: ['commission-preview', projectSlug, String(listingLookup), String(paymentForm.sellerId), paymentForm.modeOfPayment, paymentForm.saleDiscountPercentage, combinationMemberVersion],
     queryFn: () => {
       const params = new URLSearchParams({
         listingId: String(listingLookup),
@@ -258,6 +259,7 @@ const ReserveListingModal = ({
         modeOfPayment: paymentForm.modeOfPayment,
         saleDiscountPercentage: String(paymentForm.saleDiscountPercentage || 0),
       })
+      if (combinationMemberVersion) params.set('combinationMemberVersion', combinationMemberVersion)
       return fetchApi(`/projects/lot-projects/${projectSlug}/commission-preview?${params.toString()}`)
     },
     enabled: Boolean(projectSlug && listingLookup && paymentForm.sellerId && activeStep === 3),

@@ -104,12 +104,8 @@ const ReservePaymentTermsModal = ({
   const firstDueMinimum = paymentForm.startingDate || undefined
   const isBackdatedReservation = Boolean(paymentForm.startingDate && paymentForm.startingDate < today)
   const isCash = String(paymentForm.modeOfPayment || '').toLowerCase() === 'cash'
-  const lotAreaSqm = Number(
-    listing?.lotAreaSqm ??
-    listing?.lot_project_listing_area_sqm ??
-    listing?.area ??
-    0
-  )
+  const unitCount = listing?.combinationMembers?.length || 1
+  const lotAreaSqm = Number(contractPricing?.lotAreaSqm || 0)
   const lotAreaLabel = lotAreaSqm > 0
     ? `${new Intl.NumberFormat('en-PH', { maximumFractionDigits: 2 }).format(lotAreaSqm)} sqm`
     : '-'
@@ -133,13 +129,16 @@ const ReservePaymentTermsModal = ({
 
   return (
     <div className="flex flex-col gap-4">
-      <SectionCard title="Selected Listing" description="The selected payment mode chooses the matching price per SQM." right={<span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-black text-emerald-700">Auto status: Reserved</span>}>
+      <SectionCard title="Selected Listing" description={unitCount > 1
+        ? `Average price is the base selling price for all ${unitCount} lots divided by their total area.`
+        : 'The selected payment mode chooses the matching price per SQM.'}
+        right={<span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-black text-emerald-700">Auto status: Reserved</span>}>
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
           <PreviewCard label="Unit" value={listing?.unit_id || listing?.unitCode || '-'} />
           <PreviewCard label="Lot Area" value={lotAreaLabel} />
           <PreviewCard label="Project" value={project?.name || listing?.project_name || listing?.projectName || '-'} />
           <PreviewCard label="Pricing Mode" value={isCash ? 'Cash' : 'Installment'} tone="blue" />
-          <PreviewCard label="Selected Price / SQM" value={money(contractPricing?.pricePerSqm)} tone="blue" />
+          <PreviewCard label={unitCount > 1 ? 'Average Price / SQM' : 'Selected Price / SQM'} value={money(contractPricing?.pricePerSqm)} tone="blue" />
           <PreviewCard label="Base Selling Price" value={money(contractPricing?.baseSellingPrice)} />
           <PreviewCard label="Sale Discount" value={money(contractPricing?.saleDiscountAmount)} tone="amber" />
           <PreviewCard label="Net Selling Price" value={money(contractPricing?.netSellingPrice)} />
@@ -292,6 +291,7 @@ const ReservePaymentTermsModal = ({
 
       <ReservationCommissionPreview
         preview={commissionPreview}
+        unitCount={unitCount}
         isLoading={isLoadingPreview}
         error={previewError}
         hasSelectedAgent={Boolean(paymentForm.sellerId)}

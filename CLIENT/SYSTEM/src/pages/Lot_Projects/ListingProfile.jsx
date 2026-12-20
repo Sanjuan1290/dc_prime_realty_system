@@ -1138,7 +1138,7 @@ const ListingProfile = () => {
         <ReserveListingModal
           listing={combination ? { ...listing, unit_id: combination.reference, unitCode: combination.reference,
             combinationMembers: combination.members, lotAreaSqm: combination.area, reservationFee: combination.reservationFee,
-            lmfRate: combination.lmfRate } : listing}
+            combinationMemberVersion: combination.memberVersion, lmfRate: combination.lmfRate } : listing}
           client={reserveMode === 'submission-review' ? pendingBuyerFormSubmission?.submittedPayload || {} : client}
           mode={reserveMode}
           buyerFormSubmissionId={reserveMode === 'submission-review' ? pendingBuyerFormSubmission?.id : null}

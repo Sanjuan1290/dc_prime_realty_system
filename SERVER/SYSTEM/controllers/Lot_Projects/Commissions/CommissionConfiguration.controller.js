@@ -8,6 +8,7 @@ import {
 } from '../_shared/lotProject.shared.js';
 import { getReservationCommissionPreview } from './commissionHierarchy.service.js';
 import { getListingPricingForMode } from '../_shared/listingPricing.js';
+import { combinationConflict, loadActiveCombination } from '../_shared/listingCombinations.js';
 
 const getListingForPreview = async (connection, projectId, listingLookup) => {
   const lookup = getListingLookupWhere(listingLookup, 'l');
@@ -69,7 +70,7 @@ export const getReservationCommissionPreviewController = async (req, res) => {
   const connection = await db.getConnection();
 
   try {
-    const project = await getProjectBySlug(String(req.params.projectSlug || '').trim());
+    const project = await getProjectBySlug(String(req.params.projectSlug || '').trim(), connection);
     if (!project) return res.status(404).json({ message: 'Lot project not found.' });
     if (!(await tableExists(connection, 'lot_project_listings'))) {
       return res.status(500).json({ message: 'Lot project listing table is missing.' });
@@ -82,6 +83,12 @@ export const getReservationCommissionPreviewController = async (req, res) => {
 
     const listing = await getListingForPreview(connection, project.lot_project_id, listingLookup);
     if (!listing) return res.status(404).json({ message: 'Listing not found.' });
+    const combination = await loadActiveCombination(connection, listing.lot_project_listing_id);
+    const expectedVersion = String(req.query.combinationMemberVersion || '').trim();
+    if (expectedVersion && expectedVersion !== combination?.memberVersion) {
+      throw combinationConflict('Package listing details changed. Refresh the package before reserving.');
+    }
+    if (combination) listing.combinationMembers = combination.members;
 
     const modeOfPayment = String(req.query.modeOfPayment || '').toLowerCase() === 'cash' ? 'cash' : 'installment';
     const saleDiscountPercentage = Number(req.query.saleDiscountPercentage || 0);
@@ -89,6 +96,9 @@ export const getReservationCommissionPreviewController = async (req, res) => {
       return res.status(400).json({ message: 'Sale discount percentage must be between 0 and 100.' });
     }
     const contractPricing = getListingPricingForMode(listing, modeOfPayment, saleDiscountPercentage);
+    if (contractPricing.pricePerSqm <= 0 || contractPricing.baseSellingPrice <= 0) {
+      return res.status(400).json({ message: `The listing does not have a valid ${modeOfPayment} price per SQM.` });
+    }
     listing.commissionBase = contractPricing.baseSellingPrice;
     listing.soa_selected_price_per_sqm = contractPricing.pricePerSqm;
     listing.soa_selected_base_selling_price = contractPricing.baseSellingPrice;
@@ -116,6 +126,7 @@ export const getReservationCommissionPreviewController = async (req, res) => {
         listing: {
           id: Number(listing.lot_project_listing_id),
           unitId: listing.lot_project_listing_unit_id,
+          unitCount: combination?.members.length ?? 1,
         },
         pricing: contractPricing,
       },

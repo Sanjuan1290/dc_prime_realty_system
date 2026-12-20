@@ -142,12 +142,15 @@ const HierarchyPreviewContent = ({ preview, isLoading = false, error = null, has
 
 export const ReservationCommissionPreview = ({
   preview,
+  unitCount = preview?.listing?.unitCount ?? 1,
   isLoading = false,
   error = null,
   hasSelectedAgent = false,
   title = 'Automatic Hierarchy Commission Preview',
 }) => (
-  <SectionCard title={title} description="Commission Base is lot area × selected price per SQM before sale discount and LMF.">
+  <SectionCard title={title} description={unitCount > 1
+    ? `Commission is based on the combined base selling price of all ${unitCount} lots, before the sale discount and legal / miscellaneous fees.`
+    : 'Commission is based on the lot area multiplied by the selected price per SQM, before the sale discount and legal / miscellaneous fees.'}>
     <HierarchyPreviewContent preview={preview} isLoading={isLoading} error={error} hasSelectedAgent={hasSelectedAgent} />
   </SectionCard>
 )
