@@ -22,7 +22,7 @@ const DeactivateSystemUserModal = ({ user, onClose, onSaved }) => {
   const mutation = useMutation({
     mutationFn: () => useFetchPatch(`/user/deactivate/${user.id}`, {
       reason: reason.trim(), ...(sellerConfirmation ? { confirmDeactivation: true } : { verificationId, code }),
-    }, { confirmationHandled: 'technical' }),
+    }, { confirmationHandled: 'compact' }),
     onMutate: () => setAlert({ type: 'loading', message: 'Deactivating account...' }),
     onSuccess: result => { onSaved?.(result.message || 'Account deactivated.'); onClose?.() },
     onError: error => setAlert({ type: 'error', message: error.message }),
@@ -44,8 +44,13 @@ const DeactivateSystemUserModal = ({ user, onClose, onSaved }) => {
       <div className="border-b p-5"><h2 className="text-xl font-black">Deactivate {sellerConfirmation ? 'Sales Agent' : 'Account'}</h2><p className="mt-1 text-sm text-slate-500">{user.account_code || user.email}</p></div>
       <form onSubmit={submit} className="grid gap-5 p-5">
         {alert ? <StatusAlert type={alert.type} message={alert.message} onClose={alert.type === 'loading' ? undefined : () => setAlert(null)} /> : null}
-        <div className="flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm font-semibold leading-6 text-amber-950"><FiAlertTriangle className="mt-1 shrink-0" /><span>This prevents future reservations and ends the seller's active login sessions. Previous sales and commissions remain unchanged.</span></div>
-        <label className="grid gap-1.5 text-sm font-bold">Deactivation Reason *<textarea required rows={3} maxLength={500} value={reason} disabled={Boolean(verificationId) || busy} onChange={event => setReason(event.target.value)} className="rounded-xl border border-slate-300 p-3 disabled:bg-slate-100" placeholder="Why deactivate this seller?" /></label>
+        <div className="flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm font-semibold leading-6 text-amber-950">
+          <FiAlertTriangle className="mt-1 shrink-0" />
+          <span>{sellerConfirmation
+            ? "This prevents future reservations and ends the seller's active login sessions. Previous sales and commissions remain unchanged."
+            : "This ends the user's active sessions and blocks sign-in until an administrator reactivates the account."}</span>
+        </div>
+        <label className="grid gap-1.5 text-sm font-bold">Deactivation Reason *<textarea required rows={3} maxLength={500} value={reason} disabled={Boolean(verificationId) || busy} onChange={event => setReason(event.target.value)} className="rounded-xl border border-slate-300 p-3 disabled:bg-slate-100" placeholder="Why deactivate this account?" /></label>
         {!sellerConfirmation && (!verificationId ? <label className="grid gap-1.5"><span className="flex items-center gap-2 text-sm font-bold"><FiLock /> Administrator Password</span><input type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} className={inputClass} disabled={busy} /></label> : <label className="grid gap-1.5"><span className="flex items-center gap-2 text-sm font-bold"><FiMail /> Email Verification Code</span><input inputMode="numeric" maxLength={6} value={code} onChange={event => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} className={inputClass} disabled={busy} /><span className="text-xs text-slate-500">Sent to {maskedEmail || 'your email'}.</span></label>)}
         <div className="flex flex-col-reverse gap-2 border-t pt-4 sm:flex-row sm:justify-end">
           <button type="button" onClick={onClose} disabled={busy} className="h-11 rounded-xl border px-5 font-bold">Cancel</button>

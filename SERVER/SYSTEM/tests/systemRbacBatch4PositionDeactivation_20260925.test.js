@@ -53,7 +53,8 @@ test('deactivation is owner-controlled, verified, and explicitly reversible by a
   assert.match(deactivateModal, /'Send Email Code'/);
   assert.match(usersController, /req\.body\?\.confirmDeactivation !== true/);
   assert.match(apiClient, /user\\\/deactivate\\\/\\d\+\\\/code/);
-  assert.match(deactivateModal, /confirmationHandled: 'technical'/);
+  assert.match(deactivateModal, /useFetchPost\([^\n]+\/code[^\n]+confirmationHandled: 'technical'/);
+  assert.match(deactivateModal, /useFetchPatch\([\s\S]*?\{ confirmationHandled: 'compact' \}/);
   assert.match(usersController, /verifyAndConsumeSensitiveAction/);
   assert.match(usersController, /verificationMethod: sellerConfirmation \? 'administrator_confirmation' : 'administrator_password_email_code'/);
 });
