@@ -45,7 +45,7 @@ test('historical release dates are validated and future dates are blocked', () =
 });
 
 test('historical eligibility is calculated from payments available by the selected historical date', () => {
-  assert.match(commissionController, /historicalPaymentDateFilterSql[\s\S]*lot_project_payment_date <= \?/);
+  assert.match(commissionController, /historicalDate \? 'AND lot_project_payment_date <= \?'/);
   assert.match(commissionController, /historicalComputedPaymentPercentSql/);
   assert.match(commissionController, /historicalActualRemainingBalanceSql/);
   assert.match(commissionController, /Historical releases use payments that existed on or before the selected/);
@@ -80,8 +80,7 @@ test('commission UI explicitly separates Release Today from Record Historical Re
   assert.match(releaseModal, /Record Historical Release/);
   assert.match(releaseModal, /name="commission-release-mode"/);
   assert.match(releaseModal, /max=\{today\}/);
-  assert.match(releaseModal, /Historical Note/);
-  assert.match(releaseModal, /payment milestone is validated as of the selected date/);
+  assert.match(releaseModal, /Add historical note/);
   assert.match(releaseModal, /stage\.releaseEntryMode === 'historical'/);
   assert.doesNotMatch(releaseModal, /Release date locked/);
 });
@@ -95,7 +94,7 @@ test('historical release is restricted to buyer accounts explicitly encoded as h
   assert.match(commissionController, /isHistoricalRelease && !releaseAccountContext\.isHistoricalEntry/);
   assert.match(commissionController, /Historical commission release is only available for buyer accounts that were explicitly encoded as historical records/);
   assert.match(releaseModal, /const historicalAllowed = Boolean\(commission\.isHistoricalAccount\)/);
-  assert.match(releaseModal, /Historical release is not available for this account/);
+  assert.match(releaseModal, /historicalAllowed && \(\s*<fieldset/);
   assert.match(releaseModal, /!stage\.isReleaseDate && !historicalAllowed/);
 });
 

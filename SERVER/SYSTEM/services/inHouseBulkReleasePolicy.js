@@ -26,3 +26,25 @@ export const isLiveBulkStageEligible = (computedStatus) => ['Eligible','Released
 export const countPendingBulkRecipients = (companyStatus, sellerStatuses = []) =>
   Number(companyStatus === 'Pending') + sellerStatuses.filter(status=>status!=='Released').length;
 
+export const inHouseReleaseStages = ['1st Release', '2nd Release', '3rd Release', '4th Release', 'Retention'];
+
+export const releaseDateOnly = value => value instanceof Date
+  ? value.toISOString().slice(0, 10) : String(value || '').slice(0, 10);
+
+export const historicalMilestoneDateProblem = (milestones, stage, actualDate) => {
+  const stageIndex = inHouseReleaseStages.indexOf(stage);
+  for (const milestone of milestones) {
+    const index = inHouseReleaseStages.indexOf(milestone.release_stage);
+    if (index < 0 || index === stageIndex) continue;
+    const savedDate = releaseDateOnly(milestone.actual_release_date);
+    const released = milestone.release_status === 'Released';
+    if (index < stageIndex && (!released || !savedDate || savedDate > actualDate)) {
+      return `Record ${milestone.release_stage} on or before this date first.`;
+    }
+    if (index > stageIndex && released && savedDate && savedDate < actualDate) {
+      return `This date must be on or before the recorded ${milestone.release_stage} (${savedDate}).`;
+    }
+  }
+  return '';
+};
+

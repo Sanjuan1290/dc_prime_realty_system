@@ -179,131 +179,82 @@ const ReleaseConfirmDialog = ({
   const liveAllowed = Boolean(stage.isReleaseDate)
   const historicalSelected = releaseMode === 'historical'
 
+  const inputClass = 'mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold'
+
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center overflow-y-auto bg-slate-950/55 p-4">
-      <div className="w-full max-w-xl rounded-3xl border border-slate-200 bg-white p-5 text-slate-900 shadow-2xl sm:p-6">
-        <div className="flex items-start gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700">
-            <FiSave className="h-5 w-5" />
+    <div role="dialog" aria-modal="true" aria-labelledby="release-confirm-title"
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/55 p-3 sm:p-5">
+      <div className="flex max-h-full w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-2xl">
+        <header className="flex shrink-0 items-center gap-3 border-b px-5 py-3">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-700">
+            <FiSave className="h-4 w-4" />
           </div>
-          <div>
-            <h3 className="text-base font-black">Release {stage.stage}</h3>
-            <p className="mt-1 text-sm font-semibold text-slate-500">Choose how this commission release should be recorded before the final review.</p>
-          </div>
-        </div>
+          <h3 id="release-confirm-title" className="text-base font-black">Release &middot; {stage.stage}</h3>
+        </header>
 
-        <div className="mt-5 grid gap-3">
-          <label className={`rounded-2xl border p-4 transition ${releaseMode === 'live' ? 'border-blue-400 bg-blue-50 ring-2 ring-blue-50' : 'border-slate-200 bg-white'} ${!liveAllowed ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}>
-            <span className="flex items-start gap-3">
-              <input
-                type="radio"
-                name="commission-release-mode"
-                value="live"
-                checked={releaseMode === 'live'}
-                disabled={!liveAllowed || isSaving}
-                onChange={() => onModeChange('live')}
-                className="mt-1 h-4 w-4"
-              />
-              <span>
-                <span className="block text-sm font-black text-slate-900">Release Today</span>
-                <span className="mt-1 block text-xs font-semibold leading-relaxed text-slate-500">
-                  Records the actual release date as {today}. Live releases follow this project's configured release days.
-                </span>
-                {!liveAllowed ? (
-                  <span className="mt-2 block text-xs font-black text-amber-700">
-                    Live release is unavailable today. Next regular release: {releaseDateInfo?.nextReleaseDate || '-'}.
-                  </span>
-                ) : null}
-              </span>
-            </span>
-          </label>
-
-          {historicalAllowed ? (
-            <label className={`cursor-pointer rounded-2xl border p-4 transition ${historicalSelected ? 'border-violet-400 bg-violet-50 ring-2 ring-violet-50' : 'border-slate-200 bg-white'}`}>
-              <span className="flex items-start gap-3">
-                <input
-                  type="radio"
-                  name="commission-release-mode"
-                  value="historical"
-                  checked={historicalSelected}
-                  disabled={isSaving}
-                  onChange={() => onModeChange('historical')}
-                  className="mt-1 h-4 w-4"
-                />
-                <span>
-                  <span className="block text-sm font-black text-slate-900">Record Historical Release</span>
-                  <span className="mt-1 block text-xs font-semibold leading-relaxed text-slate-500">
-                    Available because this buyer account was explicitly encoded as a historical record. The payment milestone is validated as of the selected date.
-                  </span>
-                </span>
-              </span>
-            </label>
-          ) : (
-            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-              <p className="text-sm font-black text-slate-800">Historical release is not available for this account</p>
-              <p className="mt-1 text-xs font-semibold leading-relaxed text-slate-500">
-                This is a normal live buyer account. Backdated commission releases cannot be recorded here.
-              </p>
-            </div>
+        <div className="min-h-0 overflow-y-auto px-5 py-4">
+          {historicalAllowed && (
+            <fieldset className="flex flex-wrap gap-2" aria-label="Release mode">
+              {[
+                { mode: 'live', label: 'Release Today', disabled: !liveAllowed },
+                { mode: 'historical', label: 'Record Historical Release' },
+              ].map(({ mode, label, disabled }) => (
+                <label key={mode} className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-bold
+                  ${mode === releaseMode ? 'border-blue-300 bg-blue-50 text-blue-900' : 'border-slate-200'}
+                  ${disabled ? 'opacity-50' : 'cursor-pointer'}`}>
+                  <input type="radio" name="commission-release-mode" value={mode} checked={mode === releaseMode}
+                    disabled={disabled || isSaving} onChange={() => onModeChange(mode)} />
+                  {label}
+                </label>
+              ))}
+            </fieldset>
           )}
+          {!liveAllowed && (
+            <p className="mt-2 text-xs font-semibold text-amber-800">Next scheduled release {releaseDateInfo?.nextReleaseDate || 'unavailable'}.</p>
+          )}
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            {historicalSelected && (
+              <label className="text-xs font-bold text-slate-700">Actual Release Date
+                <input type="date" className={inputClass} value={historicalDate} max={today}
+                  disabled={isSaving} onChange={event => onHistoricalDateChange(event.target.value)} />
+              </label>
+            )}
+            <label className="text-xs font-bold text-slate-700">Payment Method
+              <select className={inputClass} value={paymentMethod} disabled={isSaving}
+                onChange={event => onPaymentMethodChange(event.target.value)}>
+                <option value="bank_transfer">Bank Transfer</option>
+                <option value="cash">Cash</option>
+                <option value="check">Check</option>
+                <option value="other">Other</option>
+              </select>
+            </label>
+          </div>
+          {historicalSelected && (
+            <details className="mt-2">
+              <summary className="cursor-pointer text-xs font-bold text-slate-700">Add historical note (optional)</summary>
+              <textarea aria-label="Historical note" maxLength={500} rows={2} disabled={isSaving}
+                value={historicalNote} onChange={event => onHistoricalNoteChange(event.target.value)}
+                className="mt-2 w-full rounded-lg border border-slate-300 p-2 text-sm"
+                placeholder="Where did you get the release details?" />
+            </details>
+          )}
+          <ReleaseReceiptFields value={receiptDetails} onChange={onReceiptChange} disabled={isSaving}
+            releaseDate={historicalSelected ? historicalDate : today} paymentMethod={paymentMethod}
+            description="The receipt is saved with this release." />
         </div>
 
-        {historicalSelected ? (
-          <div className="mt-4 rounded-2xl border border-violet-200 bg-violet-50/60 p-4">
-            <label className="grid gap-1.5">
-              <span className="text-xs font-black uppercase tracking-wide text-violet-800">Actual Release Date</span>
-              <input
-                type="date"
-                value={historicalDate}
-                max={today}
-                disabled={isSaving}
-                onChange={(event) => onHistoricalDateChange(event.target.value)}
-                className="h-11 rounded-xl border border-violet-200 bg-white px-3 text-sm font-bold text-slate-800 outline-none focus:border-violet-400 focus:ring-4 focus:ring-violet-100"
-              />
-              <span className="text-xs font-semibold leading-relaxed text-violet-700">Enter the date the seller actually received this commission. Future dates are not allowed.</span>
-            </label>
-
-            <label className="mt-4 grid gap-1.5">
-              <span className="text-xs font-black uppercase tracking-wide text-violet-800">Historical Note <span className="font-semibold normal-case text-violet-600">(optional)</span></span>
-              <textarea
-                value={historicalNote}
-                maxLength={500}
-                rows={3}
-                disabled={isSaving}
-                onChange={(event) => onHistoricalNoteChange(event.target.value)}
-                placeholder="Example: Encoded from the 2024 commission Excel record."
-                className="resize-none rounded-xl border border-violet-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-800 outline-none focus:border-violet-400 focus:ring-4 focus:ring-violet-100"
-              />
-              <span className="text-right text-[11px] font-semibold text-violet-600">{historicalNote.length}/500</span>
-            </label>
-
-            <p className="mt-3 rounded-xl bg-white/80 p-3 text-xs font-semibold leading-relaxed text-violet-800">
-              The actual release date is backdated for business history only. The Audit Log will still record the current administrator and the real time this historical entry was encoded.
-            </p>
-          </div>
-        ) : null}
-
-        <label className="mt-4 block text-xs font-black uppercase text-slate-600">Payment Method
-          <select className="mt-1 h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold" value={paymentMethod} disabled={isSaving} onChange={e=>onPaymentMethodChange(e.target.value)}>
-            <option value="bank_transfer">Bank Transfer</option><option value="cash">Cash</option><option value="check">Check</option><option value="other">Other</option>
-          </select>
-        </label>
-        <ReleaseReceiptFields value={receiptDetails} onChange={onReceiptChange} disabled={isSaving}
-          releaseDate={historicalSelected ? historicalDate : today} paymentMethod={paymentMethod} />
-        <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <button type="button" onClick={onCancel} disabled={isSaving} className="h-10 rounded-xl border border-slate-300 bg-white px-5 text-sm font-black text-slate-700 transition hover:bg-slate-50 disabled:opacity-60">
+        <footer className="flex shrink-0 flex-wrap justify-end gap-2 border-t px-5 py-3">
+          <button type="button" onClick={onCancel} disabled={isSaving}
+            className="h-10 rounded-xl border border-slate-300 bg-white px-4 text-sm font-black text-slate-700 hover:bg-slate-50 disabled:opacity-60">
             Back
           </button>
-          <button
-            type="button"
-            onClick={onConfirm}
-            disabled={isSaving || (historicalSelected && !historicalDate)}
-            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-black text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {isSaving ? <FiLoader className="h-4 w-4 animate-spin" /> : null}
+          <button type="button" onClick={onConfirm}
+            disabled={isSaving || (historicalSelected ? !historicalDate : !liveAllowed)}
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-black text-white hover:bg-blue-700 disabled:opacity-60">
+            {isSaving && <FiLoader className="h-4 w-4 animate-spin" />}
             Proceed to Final Review
           </button>
-        </div>
+        </footer>
       </div>
     </div>
   )

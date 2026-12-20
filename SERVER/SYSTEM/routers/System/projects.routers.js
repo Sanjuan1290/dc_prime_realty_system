@@ -6,7 +6,7 @@ import {
 } from '../../controllers/Lot_Projects/Commissions/NetworkCompanyProfitFiles.controller.js';
 
 import { getCommissionReleaseReceipt } from '../../controllers/Lot_Projects/Commissions/CommissionReleaseReceipt.controller.js';
-import { releaseAllInHouseMilestone } from '../../controllers/Lot_Projects/Commissions/InHouseBulkRelease.controller.js';
+import { previewHistoricalInHouseMilestone, releaseAllInHouseMilestone } from '../../controllers/Lot_Projects/Commissions/InHouseBulkRelease.controller.js';
 import { unholdAllInHouseMilestone } from '../../controllers/Lot_Projects/Commissions/InHouseBulkUnhold.controller.js';
 import { getNetworkCompanyProfit, releaseNetworkCompanyProfit } from '../../controllers/Lot_Projects/Commissions/NetworkCompanyProfit.controller.js';
 import {
@@ -222,6 +222,8 @@ router.get('/lot-projects/:projectSlug/network-company-profit', requirePermissio
 router.post('/lot-projects/:projectSlug/network-company-profit/:profitId/releases/:releaseId', requirePermission(PERMISSIONS.LOT_COMMISSIONS_RELEASE), releaseNetworkCompanyProfit);
 router.post('/lot-projects/:projectSlug/network-company-profit/:profitId/release-all', requirePermission(PERMISSIONS.LOT_COMMISSIONS_RELEASE), releaseAllInHouseMilestone);
 router.post('/lot-projects/:projectSlug/commission-accounts/:accountId/networks/:networkId/release-all', requirePermission(PERMISSIONS.LOT_COMMISSIONS_RELEASE), releaseAllInHouseMilestone);
+router.get('/lot-projects/:projectSlug/network-company-profit/:profitId/release-all', requirePermission(PERMISSIONS.LOT_COMMISSIONS_RELEASE), previewHistoricalInHouseMilestone);
+router.get('/lot-projects/:projectSlug/commission-accounts/:accountId/networks/:networkId/release-all', requirePermission(PERMISSIONS.LOT_COMMISSIONS_RELEASE), previewHistoricalInHouseMilestone);
 router.post('/lot-projects/:projectSlug/network-company-profit/:profitId/unhold-all', requirePermission(PERMISSIONS.LOT_COMMISSIONS_UNHOLD), unholdAllInHouseMilestone);
 router.get('/lot-projects/:projectSlug/network-company-profit/:profitId/releases/:releaseId/signed-copy', requirePermission(PERMISSIONS.LOT_COMMISSIONS_VIEW), getNetworkProfitSignedCopy);
 router.post('/lot-projects/:projectSlug/network-company-profit/:profitId/releases/:releaseId/signed-copy/upload-signature', requirePermission(PERMISSIONS.LOT_COMMISSIONS_RELEASE), createNetworkProfitSignedUploadSignature);

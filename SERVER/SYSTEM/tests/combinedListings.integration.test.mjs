@@ -990,6 +990,63 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
             assert.equal(receipt.receipt.receiptId, released.receiptId);
           }
         });
+        await inHouseQa.test('historical Release All checks the selected date and records sellers and Company Profit together', async () => {
+          const { previewHistoricalInHouseMilestone, releaseAllInHouseMilestone } = await import('../controllers/Lot_Projects/Commissions/InHouseBulkRelease.controller.js');
+          const historical = await makeBuyerAccount('QC-7', agent, 1900);
+          const daysBeforeToday = days => new Date(Date.parse(`${reportDate}T00:00:00Z`) - days * 86400000).toISOString().slice(0, 10);
+          const actualReleaseDate = daysBeforeToday(1);
+          const paymentDate = daysBeforeToday(2);
+          const [[fee]] = await admin.query(`SELECT lot_project_payment_schedule_id AS id FROM lot_project_payment_schedules
+            WHERE lot_project_account_id=? AND description LIKE '%Reservation%'`, [historical.accountId]);
+          const payment = await call(createLotProjectListingPayment, { actor: head, params: historical.params, body: {
+            amount: 50000, paymentType: 'reservation', method: 'Cash', soaRowId: fee.id, requestKey: 'historical-release-all-qa',
+          } });
+          ok(payment, 201);
+          await admin.query(`UPDATE lot_project_client_profiles SET soa_is_historical_entry=1, soa_starting_date=?
+            WHERE lot_project_client_profile_id=?`, [daysBeforeToday(4), historical.profileId]);
+          await admin.query('UPDATE lot_project_payments SET lot_project_payment_date=? WHERE lot_project_payment_id=?',
+            [paymentDate, payment.payment_id]);
+          const [[profit]] = await admin.query('SELECT id FROM lot_project_network_profit_accounts WHERE lot_project_account_id=?',
+            [historical.accountId]);
+          const [sellers] = await admin.query(`SELECT lot_project_commission_id AS commissionId FROM lot_project_commissions
+            WHERE lot_project_account_id=? ORDER BY lot_project_commission_id`, [historical.accountId]);
+          assert.equal(sellers.length, 4);
+          const batchParams = { ...historical.params, profitId: profit.id };
+          const stage = '1st Release';
+          const preview = date => call(previewHistoricalInHouseMilestone, {
+            actor: head, params: batchParams, query: { stage, actualReleaseDate: date },
+          });
+          const tooEarly = ok(await preview(daysBeforeToday(3)));
+          assert.match(tooEarly.blockers[`seller:${sellers[0].commissionId}`], /requires 20%/);
+          assert.deepEqual(ok(await preview(actualReleaseDate)).blockers, {});
+          const releases = () => admin.query(`SELECT r.release_status, r.actual_release_date, r.release_recorded_at,
+              r.release_entry_mode, r.historical_release_note
+            FROM lot_project_commission_releases r JOIN lot_project_commissions c USING (lot_project_commission_id)
+            WHERE c.lot_project_account_id=? AND r.release_stage=?`, [historical.accountId, stage]).then(([rows]) => rows);
+          const receiptDetails = { receiptDate: actualReleaseDate, witnessName: 'QA Witness' };
+          const receipts = [{ type: 'company', paymentMethod: 'cash', receiptDetails },
+            ...sellers.map(seller => ({ ...seller, type: 'seller', paymentMethod: 'cash', receiptDetails }))];
+          const record = (recipients, date = actualReleaseDate) => call(releaseAllInHouseMilestone, {
+            actor: head, params: batchParams, body: {
+              stage, releaseMode: 'historical', actualReleaseDate: date, historicalNote: 'QA register',
+              confirmReleaseAll: true, recipients,
+            },
+          });
+          assert.equal((await record(receipts, daysBeforeToday(3))).status, 409);
+          assert.equal((await record([{ ...receipts[0], receiptDetails: { ...receiptDetails, receiptDate: paymentDate } }, ...receipts.slice(1)])).status, 400);
+          assert.ok((await releases()).every(row => row.release_status !== 'Released'));
+          const batch = ok(await record(receipts));
+          assert.equal(batch.released.length, 5);
+          assert.ok((await releases()).every(row => row.actual_release_date === actualReleaseDate
+            && row.release_status === 'Released' && row.release_entry_mode === 'historical'
+            && row.historical_release_note === 'QA register' && row.release_recorded_at));
+          const [[company]] = await admin.query(`SELECT actual_release_date, release_recorded_at, payment_reference
+            FROM lot_project_network_profit_releases WHERE profit_account_id=? AND release_stage=?`, [profit.id, stage]);
+          assert.equal(company.actual_release_date, actualReleaseDate);
+          assert.ok(company.release_recorded_at);
+          assert.ok(company.payment_reference.includes(actualReleaseDate.replaceAll('-', '')));
+          assert.equal((await record(receipts)).alreadyApplied, true);
+        });
         const external = await createPartner('network-reassignment-external', 7);
         const account = await makeBuyerAccount('QC-4', agent, 1900);
         const schedules = async () => (await admin.query(

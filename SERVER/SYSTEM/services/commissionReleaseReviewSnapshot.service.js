@@ -75,6 +75,7 @@ export const buildSellerCommissionReleaseSnapshots = ({
 
 export const buildCompanyProfitReleaseSnapshots = ({
   release, profit, projectSlug, date, actorId, paymentMethod, paymentReference, receipt, batchId,
+  releaseEntryMode, historicalReleaseNote,
 }) => {
   const beforeSnapshot = {
     projectSlug,
@@ -111,6 +112,7 @@ export const buildCompanyProfitReleaseSnapshots = ({
       releaseDate: date,
       releasedByUserId: actorId,
       paymentReference,
+      ...(releaseEntryMode ? { releaseEntryMode, historicalReleaseNote } : {}),
       ...receiptEvidence(receipt, paymentMethod),
     },
   };

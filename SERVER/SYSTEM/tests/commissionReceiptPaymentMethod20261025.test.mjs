@@ -48,7 +48,7 @@ test('Both Release All and individual Company Profit forward payment method to s
  const bulk=read('CLIENT/SYSTEM/src/components/Lot_Projects/CommissionComponents/ReleaseAllCommissionsModal.jsx')
  const company=read('CLIENT/SYSTEM/src/components/Lot_Projects/CommissionComponents/NetworkCompanyProfitPanel.jsx')
  assert.match(bulk,/paymentMethod=\{currentForm\.paymentMethod\}/)
- assert.match(bulk,/validateReleaseReceipt\(forms\[r\.key\]\?\.receiptDetails, undefined, forms\[r\.key\]\?\.paymentMethod\)/)
+ assert.match(bulk,/validateReleaseReceipt\(forms\[key\]\?\.receiptDetails, releaseDate, forms\[key\]\?\.paymentMethod\)/)
  assert.match(company,/paymentMethod=\{method\}/)
  assert.match(company,/validateReleaseReceipt\(receiptDetails, undefined, method\)/)
 })
@@ -56,7 +56,7 @@ test('Both Release All and individual Company Profit forward payment method to s
 test('Both backend release paths canonicalize Cash receipt fields under database NOT NULL constraints',()=>{
  const bulk=read('SERVER/SYSTEM/controllers/Lot_Projects/Commissions/InHouseBulkRelease.controller.js')
  const company=read('SERVER/SYSTEM/controllers/Lot_Projects/Commissions/NetworkCompanyProfit.controller.js')
- assert.match(bulk,/validateReleaseReceiptDetails\(row\?\.receiptDetails, today, today, method\)/)
+ assert.match(bulk,/validateReleaseReceiptDetails\(row\?\.receiptDetails, actualDate, today, method\)/)
  assert.match(company,/validateReleaseReceiptDetails\(req\.body\?\.receiptDetails, date, date, method\)/)
  assert.match(read('SERVER/SYSTEM/migrations/20261012_release_receipt_at_payout.sql'),/bank_name VARCHAR\(150\) NOT NULL/)
 })

@@ -249,7 +249,7 @@ const getPaymentProgressSql = async (connection) => {
 };
 
 const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-const normalizeIsoDateOnly = (value) => {
+export const normalizeIsoDateOnly = (value) => {
   const text = String(value || '').trim();
   if (!ISO_DATE_PATTERN.test(text)) return null;
   const [year, month, day] = text.split('-').map(Number);
@@ -1007,10 +1007,12 @@ export const getLotProjectCommissions = async (req, res) => {
 };
 
 
-// Shared live eligibility and reconciliation for the account-wide In-House batch.
-// Keep the query aligned with the individual stage handler's financial expressions.
-export const loadLiveSellerReleaseForBatch = async (connection, { stage, commissionId, accountId, projectId }) => {
-  const { actualRemainingBalanceSql, unpaidScheduledDueSql, computedPaymentPercentSql } = await getPaymentProgressSql(connection);
+const loadSellerRelease = async (connection, { releaseId, stage, commissionId, accountId, projectId, historicalDate }) => {
+  const progress = await getPaymentProgressSql(connection);
+  const actualRemainingBalanceSql = historicalDate ? progress.historicalActualRemainingBalanceSql : progress.actualRemainingBalanceSql;
+  const unpaidScheduledDueSql = historicalDate ? progress.historicalUnpaidScheduledDueSql : progress.unpaidScheduledDueSql;
+  const computedPaymentPercentSql = historicalDate ? progress.historicalComputedPaymentPercentSql : progress.computedPaymentPercentSql;
+  const scopeHistoricalPayments = Boolean(historicalDate && accountId);
   const [rows] = await connection.query(`
           SELECT
             r.*,
@@ -1050,17 +1052,23 @@ export const loadLiveSellerReleaseForBatch = async (connection, { stage, commiss
               SUM(CASE WHEN lot_project_payment_type IN ('downpayment', 'down_payment') THEN lot_project_payment_amount ELSE 0 END) AS downpayment_paid
             FROM lot_project_payments
             WHERE lot_project_payment_status = 'Verified'
+              ${scopeHistoricalPayments ? 'AND lot_project_account_id = ?' : ''}
+              ${historicalDate ? 'AND lot_project_payment_date <= ?' : ''}
             GROUP BY lot_project_client_profile_id
           ) payment_summary ON payment_summary.lot_project_client_profile_id = c.lot_project_client_profile_id
           ${scheduleSummaryJoin}
-          WHERE r.release_stage = ?
-            AND r.lot_project_commission_id = ?
-            AND c.lot_project_account_id = ?
+          WHERE r.lot_project_commission_id = ?
             AND c.lot_project_id = ?
+            AND ${releaseId ? 'r.lot_project_commission_release_id = ?' : 'r.release_stage = ? AND c.lot_project_account_id = ?'}
           LIMIT 1
           FOR UPDATE
-        `, [stage, commissionId, accountId, projectId]);
-  const release = rows[0] || null;
+        `, [...(scopeHistoricalPayments ? [accountId] : []), ...(historicalDate ? [historicalDate] : []), commissionId, projectId,
+    ...(releaseId ? [releaseId] : [stage, accountId])]);
+  return rows[0] || null;
+};
+
+export const loadSellerReleaseForBatch = async (connection, options) => {
+  const release = await loadSellerRelease(connection, options);
   if (!release) return null;
   const paymentPercent = getPaymentPercent(release);
   return {
@@ -1173,78 +1181,10 @@ export const updateLotProjectCommission = async (req, res) => {
         return res.status(404).json({ success: false, message: 'Commission record not found.' });
       }
 
-      const {
-        actualRemainingBalanceSql, unpaidScheduledDueSql, computedPaymentPercentSql,
-        historicalActualRemainingBalanceSql, historicalUnpaidScheduledDueSql, historicalComputedPaymentPercentSql,
-      } = await getPaymentProgressSql(connection);
-      const releaseActualRemainingBalanceSql = isHistoricalRelease
-        ? historicalActualRemainingBalanceSql
-        : actualRemainingBalanceSql;
-      const releaseUnpaidScheduledDueSql = isHistoricalRelease
-        ? historicalUnpaidScheduledDueSql
-        : unpaidScheduledDueSql;
-      const releaseComputedPaymentPercentSql = isHistoricalRelease
-        ? historicalComputedPaymentPercentSql
-        : computedPaymentPercentSql;
-      const historicalPaymentDateFilterSql = isHistoricalRelease
-        ? 'AND lot_project_payment_date <= ?'
-        : '';
-
-      const [releaseRows] = await connection.query(
-        `
-          SELECT
-            r.*,
-            c.lot_project_id,
-            c.lot_project_listing_id,
-            c.commission_role,
-            c.payment_percent,
-            c.commission_rate,
-            c.commission_base_amount,
-            c.gross_commission_amount,
-            c.seller_display_name_snapshot,
-            c.lot_project_account_id,
-            l.lot_project_listing_unit_id,
-            cp.buyer_full_name,
-            cp.soa_starting_date,
-            COALESCE(cp.soa_is_historical_entry, 0) AS soa_is_historical_entry,
-            ${releaseActualRemainingBalanceSql} AS actual_remaining_balance,
-            ${releaseUnpaidScheduledDueSql} AS unpaid_scheduled_due,
-            ${getRequiredDocumentCountSql('l')} AS required_document_count,
-            ${getCompletedRequiredDocumentCountSql('l', 'c')} AS completed_required_document_count,
-            ${releaseComputedPaymentPercentSql} AS computed_payment_percent
-          FROM lot_project_commission_releases r
-          INNER JOIN lot_project_commissions c
-            ON c.lot_project_commission_id = r.lot_project_commission_id
-          INNER JOIN lot_project_listings l
-            ON l.lot_project_listing_id = c.lot_project_listing_id
-          LEFT JOIN lot_project_client_profiles cp
-            ON cp.lot_project_client_profile_id = c.lot_project_client_profile_id
-          LEFT JOIN (
-            SELECT
-              lot_project_client_profile_id,
-              SUM(lot_project_payment_amount) AS total_paid,
-              SUM(CASE WHEN lot_project_payment_type IN ('downpayment', 'down_payment') THEN lot_project_payment_amount ELSE 0 END) AS downpayment_paid
-            FROM lot_project_payments
-            WHERE lot_project_payment_status = 'Verified'
-              ${historicalPaymentDateFilterSql}
-            GROUP BY lot_project_client_profile_id
-          ) payment_summary ON payment_summary.lot_project_client_profile_id = c.lot_project_client_profile_id
-          ${scheduleSummaryJoin}
-          WHERE r.lot_project_commission_release_id = ?
-            AND r.lot_project_commission_id = ?
-            AND c.lot_project_id = ?
-          LIMIT 1
-          FOR UPDATE
-        `,
-        [
-          ...(isHistoricalRelease ? [historicalActualReleaseDate] : []),
-          releaseId,
-          commissionId,
-          project.lot_project_id,
-        ]
-      );
-
-      const release = releaseRows[0];
+      const release = await loadSellerRelease(connection, {
+        releaseId, commissionId, projectId: project.lot_project_id,
+        historicalDate: historicalActualReleaseDate,
+      });
       if (!release) {
         await connection.rollback();
         return res.status(404).json({ success: false, message: 'Commission release stage not found.' });

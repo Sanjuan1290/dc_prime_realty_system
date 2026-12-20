@@ -71,6 +71,7 @@ export default function CommissionBatchActionsPanel({ commissionGroup, sellers, 
       {notice && <StatusAlert type={notice.type} message={notice.message} onClose={() => setNotice(null)} />}
       {batches.map(batch => {
         const releaseDay = (batch.profit?.releaseDateInfo ?? batch.sellers[0]?.releaseDateInfo)?.isReleaseDate
+        const historical = commissionGroup.isHistoricalAccount
         return (
           <section key={batch.key} className="overflow-hidden rounded-xl border border-slate-200">
             <h4 className="bg-slate-50 px-4 py-2 text-sm font-bold">{batch.network}</h4>
@@ -85,7 +86,7 @@ export default function CommissionBatchActionsPanel({ commissionGroup, sellers, 
                     const released = recipients.filter(row => row.stage?.status === 'Released').length
                     const pending = recipients.length - released
                     const blocked = profitUnavailable ? 'Refresh Company Profit before continuing.'
-                      : commissionGroup.isHistoricalAccount ? 'Use individual historical releases for this buyer account.'
+                      : historical ? (recipients.some(row => !row.stage) ? 'At least one recipient has no matching milestone.' : '')
                         : releaseAllBlockedReason(recipients, releaseDay)
                     return (
                       <tr key={stageName}>
@@ -97,7 +98,7 @@ export default function CommissionBatchActionsPanel({ commissionGroup, sellers, 
                               <button type="button" disabled={Boolean(blocked)} title={blocked || undefined}
                                 onClick={() => setReleaseChoice({ batch, stageName, releaseDay })}
                                 className="rounded-lg bg-emerald-700 px-3 py-1.5 font-black text-white disabled:cursor-not-allowed disabled:bg-slate-300">
-                                Release All
+                                {historical ? 'Record Historical Release All' : 'Release All'}
                               </button>
                             )}
                             {released > 0 && (
@@ -119,8 +120,11 @@ export default function CommissionBatchActionsPanel({ commissionGroup, sellers, 
         )
       })}
       {releaseChoice && (
-        <ReleaseAllCommissionsModal {...releaseChoice.batch} stageName={releaseChoice.stageName}
-          releaseDay={releaseChoice.releaseDay} projectSlug={projectSlug} accountId={commissionGroup.accountId}
+        <ReleaseAllCommissionsModal key={releaseChoice.batch.key} stageName={releaseChoice.stageName}
+          profit={releaseChoice.batch.profit} sellers={releaseChoice.batch.sellers}
+          network={releaseChoice.batch.network} networkId={releaseChoice.batch.networkId}
+          releaseDay={releaseChoice.releaseDay} historical={commissionGroup.isHistoricalAccount}
+          projectSlug={projectSlug} accountId={commissionGroup.accountId}
           unit={unit} onClose={() => setReleaseChoice(null)}
           onSuccess={result => setNotice({ type: 'success', message: result.message || 'Commission batch recorded.' })} />
       )}

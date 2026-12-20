@@ -75,7 +75,7 @@ test('Proof of Income and individual/batch forms use the same method-aware recei
 test('Release All shows readiness, copy feedback with precise recipient count; copying keeps payment identities intact',()=>{
   const src=read('CLIENT/SYSTEM/src/components/Lot_Projects/CommissionComponents/ReleaseAllCommissionsModal.jsx');
   assert.match(src,/readyCount\} of \{pending\.length\} receipt forms ready/);
-  assert.match(src,/Ready':'Needs details'/);
+  assert.match(src,/'Ready' : 'Needs details'/);
   assert.match(src,/aria-live="polite"/);
   assert.match(src,/copySharedReceiptDetails\(forms, chosen\?\.key, pending\.map\(/);
 });
@@ -90,22 +90,23 @@ test('Acknowledgment uses saved auto Cash reference on the printable document, n
 });
 
 
-test('Copying from a cash receipt shares the date and witness and reports the correct count',()=>{
+test('Copying Cash applies the method to each pending recipient and leaves their own reference in place',()=>{
   const forms={
     company: {paymentMethod:'cash',receiptDetails:{receiptDate:'2026-10-25',witnessName:'Head',referenceNumber:'',bankName:'',accountNumber:''}},
     agent: {paymentMethod:'check',receiptDetails:{receiptDate:'2026-10-24',witnessName:'Old',referenceNumber:'CHK-11',bankName:'BDO',accountNumber:'456'}},
     manager: {paymentMethod:'bank_transfer',receiptDetails:{receiptDate:'2026-10-25',witnessName:'Head',referenceNumber:'BANK-22',bankName:'BPI',accountNumber:'123'}},
   };
   const result=copySharedReceiptDetails(forms,'company');
-  assert.equal(result.copied,1);
+  assert.equal(result.copied,2);
   assert.equal(result.reason,'copied');
   assert.equal(result.forms.agent.receiptDetails.witnessName,'Head');
   assert.equal(result.forms.agent.receiptDetails.receiptDate,'2026-10-25');
   assert.equal(result.forms.agent.receiptDetails.referenceNumber,'CHK-11');
-  assert.equal(result.forms.agent.receiptDetails.bankName,'BDO');
-  assert.equal(result.forms.agent.receiptDetails.accountNumber,'456');
-  assert.equal(result.forms.agent.paymentMethod,'check');
-  assert.equal(result.forms.manager,forms.manager);
+  assert.equal(result.forms.agent.receiptDetails.bankName,'');
+  assert.equal(result.forms.agent.receiptDetails.accountNumber,'');
+  assert.equal(result.forms.agent.paymentMethod,'cash');
+  assert.equal(result.forms.manager.paymentMethod,'cash');
+  assert.equal(result.forms.manager.receiptDetails.referenceNumber,'BANK-22');
   assert.equal(copySharedReceiptDetails(result.forms,'company').reason,'unchanged');
   assert.equal(copySharedReceiptDetails({company:{receiptDetails:{receiptDate:'2026-10-25',witnessName:''}}},'company').reason,'missing_source');
 });
@@ -122,7 +123,8 @@ test('Copying transfer receipt details preserves each reference and skips saved 
   const result = copySharedReceiptDetails(forms, 'agent', pending);
   assert.equal(result.copied, 2);
   assert.deepEqual(result.forms.manager.receiptDetails, { ...shared, referenceNumber: 'DEST-2' });
-  assert.deepEqual(result.forms.cash.receiptDetails, { ...fixed, referenceNumber: '' });
+  assert.deepEqual(result.forms.cash.receiptDetails, { ...shared, referenceNumber: '' });
+  assert.equal(result.forms.cash.paymentMethod, 'bank_transfer');
   assert.equal(result.forms.agent, forms.agent);
   assert.equal(result.forms.director, forms.director);
 

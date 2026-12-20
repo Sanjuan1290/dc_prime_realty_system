@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { db, getProjectBySlug, getAuthenticatedUser, getErrorMessage, tableExists } from '../_shared/lotProject.shared.js';
-import { loadLiveSellerReleaseForBatch, finishBatchSellerRelease } from './Commissions.controller.js';
+import { loadSellerReleaseForBatch as loadLiveSellerReleaseForBatch, finishBatchSellerRelease } from './Commissions.controller.js';
 import { validateExactBulkRecipients } from '../../../services/inHouseBulkReleasePolicy.js';
 import { writeAuditLog } from '../../System/auditLogs.controller.js';
 import { assertEntityNotReviewLocked, createOperationalReview } from '../../../services/operationalReview.service.js';

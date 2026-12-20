@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {validateExactBulkRecipients,isLiveBulkStageEligible,countPendingBulkRecipients} from '../services/inHouseBulkReleasePolicy.js'
+import {validateExactBulkRecipients,isLiveBulkStageEligible,countPendingBulkRecipients,historicalMilestoneDateProblem} from '../services/inHouseBulkReleasePolicy.js'
 import {getNetworkProfitReleaseCalendar} from '../services/networkProfitReleaseCalendar.js'
 import {validateReleaseReceiptDetails} from '../services/releaseReceiptDetails.js'
 const read = (p)=>readFileSync(new URL(`../../../${p}`,import.meta.url),'utf8')
@@ -41,13 +41,13 @@ test('each pending payee needs valid receipt details before writing',()=>{
   const details={bankName:'BDO',accountNumber:'1234',receiptDate:'2026-11-07',referenceNumber:'PAY-123',witnessName:'Witness'}
   assert.deepEqual(validateReleaseReceiptDetails(details,'2026-11-07','2026-11-07'),details)
   assert.throws(()=>validateReleaseReceiptDetails({...details,referenceNumber:''},'2026-11-07','2026-11-07'),/required/)
-  assert.match(controller,/validReceipt\(row,today\)/)
+  assert.match(controller,/validReceipt\(row,actualDate,today\)/)
 })
 test('batch endpoint locks, rolls back on errors and creates separate review/audit records',()=>{
   assert.match(routes,/release-all', requirePermission\(PERMISSIONS.LOT_COMMISSIONS_RELEASE\), releaseAllInHouseMilestone/)
   assert.match(routes,/commission-accounts\/:accountId\/networks\/:networkId\/release-all', requirePermission\(PERMISSIONS.LOT_COMMISSIONS_RELEASE\)/)
   for(const match of [/beginTransaction\(\)/,/FOR UPDATE/,/connection\.rollback\(\)/,/connection\.commit\(\)/,/randomUUID\(\)/,/writeAuditLog/,/createOperationalReview/,/finishBatchSellerRelease/]) assert.match(controller,match)
-  assert.match(releaseController,/loadLiveSellerReleaseForBatch/)
+  assert.match(releaseController,/loadSellerReleaseForBatch/)
   assert.match(controller,/alreadyApplied:true/)
   assert.match(controller,/account_status/)
 })
@@ -77,6 +77,16 @@ test('frontend filters to the selected profit Network ID and server enforces mem
   assert.match(read('CLIENT/SYSTEM/src/components/Lot_Projects/CommissionComponents/ReleaseDetailsModal/ReleaseDetailsModal.jsx'),/Number\(seller\.sellerGroupId\) === Number\(selectedProfit\.networkId\)/)
   assert.match(releaseController,/acs\.seller_group_id AS current_seller_group_id/)
   assert.match(controller,/s\.seller_group_id=\?/)
+})
+
+test('historical batches enforce milestone order using the recorded release dates', () => {
+  const first = { release_stage: '1st Release', release_status: 'Released', actual_release_date: '2026-11-09' }
+  const third = { release_stage: '3rd Release', release_status: 'Released', actual_release_date: '2026-11-11' }
+  assert.equal(historicalMilestoneDateProblem([first, third], '2nd Release', '2026-11-10'), '')
+  assert.equal(historicalMilestoneDateProblem([first, third], '2nd Release', '2026-11-09'), '')
+  assert.match(historicalMilestoneDateProblem([first, third], '2nd Release', '2026-11-08'), /1st Release/)
+  assert.match(historicalMilestoneDateProblem([first, third], '2nd Release', '2026-11-12'), /3rd Release/)
+  assert.match(historicalMilestoneDateProblem([{ ...first, release_status: 'Pending' }], '2nd Release', '2026-11-10'), /1st Release/)
 })
 
 
