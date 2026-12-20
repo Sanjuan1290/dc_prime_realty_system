@@ -111,7 +111,8 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   const listingHandlers = await import('../controllers/Lot_Projects/Listings/ListingCombinations.controller.js');
   const profileHandlers = await import('../controllers/Lot_Projects/ListingProfile/ListingProfile.controller.js');
   const { reserveLotProjectListing } = await import('../controllers/Lot_Projects/ListingProfile/ReserveListing.controller.js');
-  const { getLotProjectListings, updateLotProjectListing } = await import('../controllers/Lot_Projects/Listings/Listings.controller.js');
+  const { getLotProjectListings, requestLotProjectCancellationActionCode, updateLotProjectListing } =
+    await import('../controllers/Lot_Projects/Listings/Listings.controller.js');
   const { validateBulkListingEdit, applyBulkListingEdit } = await import('../controllers/Lot_Projects/Listings/ListingBulk.controller.js');
   const { normalizedListing } = await import('../controllers/Lot_Projects/Listings/listingBulkFields.js');
   const { getLotProjectListingAccountHistory } = await import('../controllers/Lot_Projects/Accounts/Accounts.controller.js');
@@ -682,6 +683,40 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   assert.equal(pending.total.units, 3);
   assert.equal(pending.modes.installment.pendingCancellationUnits, 3);
   assert.equal(pending.sellers.find(row => row.id === seller.insertId).direct.cancelledUnits, 0);
+  await t.test('combined listing refund code validates the refund date before sending', async qa => {
+    const actor = { id: actorRow.insertId, role: 'super_admin', email: 'combined-admin@qa.invalid' };
+    const requestCode = refundDate => call(requestLotProjectCancellationActionCode, {
+      actor,
+      params: { listingId: ids[0] },
+      body: {
+        status: 'cancelled', statusTransitionAction: 'settle_cancellation',
+        cancellationAccountHistoryTreatment: 'keep', cancellationRefundType: 'partial_refund',
+        cancellationReason: 'Synthetic QA refund', refundAmount: 1000, refundDate,
+      },
+    });
+    const mockEmail = qa.mock.method(globalThis, 'fetch', async (url, options) => {
+      assert.equal(url, 'https://api.resend.com/emails');
+      const email = JSON.parse(options.body);
+      assert.deepEqual(email.to, [actor.email]);
+      assert.match(email.text, /Refund amount: PHP 1000\.00/);
+      return new Response(JSON.stringify({ id: 'qa-refund-email' }));
+    });
+    const originalEmailEnv = { RESEND_API_KEY: process.env.RESEND_API_KEY, EMAIL_FROM: process.env.EMAIL_FROM };
+    qa.after(() => {
+      for (const [key, value] of Object.entries(originalEmailEnv)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    });
+    Object.assign(process.env, { RESEND_API_KEY: 'qa-resend-key', EMAIL_FROM: 'qa@qa.invalid' });
+
+    assert.deepEqual(await requestCode(''), { status: 400, message: 'Enter the actual refund payment date.' });
+    assert.deepEqual(await requestCode('2999-12-31'), { status: 400, message: 'The refund payment date cannot be in the future.' });
+    assert.equal(mockEmail.mock.callCount(), 0);
+    assert.ok(ok(await requestCode(todayDateOnly())).verificationId);
+    assert.equal(mockEmail.mock.callCount(), 1);
+    assert.deepEqual(await getStatuses(), ['pending_for_cancellation', 'pending_for_cancellation', 'pending_for_cancellation']);
+  });
   await transition('sold', 'cancel_cancellation');
   assert.deepEqual(await getStatuses(), ['sold', 'sold', 'sold']);
   await transition('pending_for_cancellation', 'start_cancellation');

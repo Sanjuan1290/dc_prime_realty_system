@@ -106,6 +106,7 @@ import {
   verifyAndConsumeSensitiveAction,
 } from '../../../services/sensitiveActionVerification.service.js';
 import {
+  CANCELLATION_ACTIONS,
   CANCELLATION_VERIFICATION_ACTION,
   CANCELLATION_VERIFICATION_ENTITY,
   buildCancellationVerificationPayload,
@@ -1334,7 +1335,7 @@ export const requestLotProjectCancellationActionCode = async (req, res) => {
     if (!listing) throw Object.assign(new Error('Listing not found.'), { statusCode: 404 });
     const account = await getCurrentLotProjectAccount(connection, listing.lot_project_listing_id, { forUpdate: true });
     const payload = buildCancellationVerificationPayload({ actor, project, listing, account, body: req.body });
-    if (action === CANCELLATION_ACTIONS.SETTLE && ['partial_refund', 'full_refund'].includes(payload.refundType)) {
+    if (action === CANCELLATION_ACTIONS.SETTLE && ['partial_refund', 'full_refund'].includes(payload.cancellationRefundType)) {
       validateRefundPaymentDate(payload.refundDate);
     }
 
