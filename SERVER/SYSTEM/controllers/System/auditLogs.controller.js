@@ -101,31 +101,19 @@ const escapeHtml = (value = '') => String(value ?? '')
   .replace(/"/g, '&quot;')
   .replace(/'/g, '&#39;');
 
-const summaryCache = {
+const moduleCache = {
   expiresAt: 0,
   data: null,
 };
 
-const invalidateSummaryCache = () => {
-  summaryCache.expiresAt = 0;
-  summaryCache.data = null;
+const invalidateModuleCache = () => {
+  moduleCache.expiresAt = 0;
+  moduleCache.data = null;
 };
 
-const getCachedSummaryAndModules = async (connection) => {
+const getCachedModules = async (connection) => {
   const now = Date.now();
-  if (summaryCache.data && summaryCache.expiresAt > now) return summaryCache.data;
-
-  const [[summaryRow]] = await connection.query(
-    `
-      SELECT
-        COUNT(*) AS total,
-        COALESCE(SUM(action = 'create'), 0) AS created,
-        COALESCE(SUM(action = 'update'), 0) AS updated,
-        COALESCE(SUM(action = 'delete'), 0) AS deleted,
-        COALESCE(SUM(audit_log_created_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR)), 0) AS last24Hours
-      FROM audit_logs
-    `
-  );
+  if (moduleCache.data && moduleCache.expiresAt > now) return moduleCache.data;
 
   const [moduleRows] = await connection.query(
     `
@@ -136,22 +124,9 @@ const getCachedSummaryAndModules = async (connection) => {
     `
   );
 
-  summaryCache.data = {
-    summary: {
-      total: Number(summaryRow.total || 0),
-      created: Number(summaryRow.created || 0),
-      updated: Number(summaryRow.updated || 0),
-      deleted: Number(summaryRow.deleted || 0),
-      last24Hours: Number(summaryRow.last24Hours || 0),
-    },
-    modules: moduleRows.map((row) => ({
-      module: row.module,
-      total: Number(row.total || 0),
-    })),
-  };
-  summaryCache.expiresAt = now + 45 * 1000;
-
-  return summaryCache.data;
+  moduleCache.data = moduleRows.map((row) => ({ module: row.module, total: Number(row.total || 0) }));
+  moduleCache.expiresAt = now + 45 * 1000;
+  return moduleCache.data;
 };
 
 const requireAdmin = async (req) => {
@@ -397,7 +372,7 @@ const insertAuditLog = async (connection, req, payload = {}) => {
     ]
   );
 
-  invalidateSummaryCache();
+  invalidateModuleCache();
 };
 
 export const writeAuditLog = async (connection = db, req, payload = {}) => {
@@ -557,7 +532,7 @@ export const getAuditLogs = async (req, res) => {
   const connection = await db.getConnection();
 
   try {
-    await requireAdmin(req);
+    const actor = await requireAdmin(req);
     await ensureAuditLogTable(connection);
 
     const page = Math.max(Number(req.query.page || 1), 1);
@@ -666,13 +641,38 @@ export const getAuditLogs = async (req, res) => {
       [...values, limit, offset]
     );
 
-    const [[totalRow]] = await connection.query(
-      `SELECT COUNT(*) AS total FROM audit_logs al ${whereSql}`,
+    const archivePolicy = await getArchivePolicySummary(connection);
+    const [[summaryRow]] = await connection.query(
+      `SELECT COUNT(*) AS total,
+        COALESCE(SUM(al.action = 'create'), 0) AS created,
+        COALESCE(SUM(al.action = 'update'), 0) AS updated,
+        COALESCE(SUM(al.action = 'delete'), 0) AS deleted,
+        COALESCE(SUM(al.audit_log_created_at < DATE_SUB(NOW(), INTERVAL ${archivePolicy.retentionDays} DAY)), 0) AS archiveEligible
+       FROM audit_logs al ${whereSql}`,
       values
     );
 
-    const { summary, modules } = await getCachedSummaryAndModules(connection);
-    const archivePolicy = await getArchivePolicySummary(connection);
+    let archived = null;
+    if (isOwnerAdministrator(actor) && roleHasPermission(actor, PERMISSIONS.AUDIT_LOGS_ARCHIVE)) {
+      if (conditions.length) {
+        const [[archiveRow]] = await connection.query(
+          `SELECT COUNT(*) AS total FROM audit_logs_archive al ${whereSql}`,
+          values
+        );
+        archived = Number(archiveRow.total || 0);
+      } else {
+        archived = archivePolicy.archivedTotal;
+      }
+    }
+    const summary = {
+      total: Number(summaryRow.total || 0),
+      created: Number(summaryRow.created || 0),
+      updated: Number(summaryRow.updated || 0),
+      deleted: Number(summaryRow.deleted || 0),
+      archiveEligible: Number(summaryRow.archiveEligible || 0),
+      archived,
+    };
+    const modules = await getCachedModules(connection);
 
     return res.json({
       success: true,
@@ -684,8 +684,8 @@ export const getAuditLogs = async (req, res) => {
       pagination: {
         page,
         limit,
-        total: Number(totalRow.total || 0),
-        totalPages: Math.max(Math.ceil(Number(totalRow.total || 0) / limit), 1),
+        total: summary.total,
+        totalPages: Math.max(Math.ceil(summary.total / limit), 1),
       },
     });
   } catch (error) {

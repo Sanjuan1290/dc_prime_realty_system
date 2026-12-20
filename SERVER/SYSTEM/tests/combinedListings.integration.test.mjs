@@ -132,6 +132,50 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
     return { status, ...result };
   };
   const ok = (result, code = 200) => { assert.equal(result.status, code, result.message); return result.data; };
+  await t.test('Audit Logs cards count all matching recent and archived records across pages', async () => {
+    const { getAuditLogs } = await import('../controllers/System/auditLogs.controller.js');
+    const module = 'QA Audit Filter';
+    const today = todayDateOnly();
+    const olderDate = '2020-01-04';
+    const row = (action, title, date = today, area = module) => [action, area, title, `${date} 12:00:00`];
+    await admin.query('INSERT INTO audit_logs (action, module, title, audit_log_created_at) VALUES ?', [[
+      ...Array.from({ length: 6 }, () => row('create', 'QA match')),
+      row('update', 'QA match'), row('delete', 'Outside search'),
+      row('delete', 'QA match', olderDate), row('update', 'QA match', today, 'QA Other Module'),
+      row('update', 'QA match', olderDate, 'QA Other Module'),
+    ]]);
+    const [batch] = await admin.query(`INSERT INTO audit_log_archive_batches
+      (retention_days, cutoff_at, record_count, export_filename, export_sha256, export_csv)
+      VALUES (365, NOW(), 3, 'qa.csv', REPEAT('0', 64), '')`);
+    await admin.query(`INSERT INTO audit_logs_archive
+      (audit_log_archive_batch_id, original_audit_log_id, action, module, title, audit_log_created_at) VALUES ?`, [[
+      [batch.insertId, 800001, ...row('delete', 'QA match', olderDate)],
+      [batch.insertId, 800002, ...row('update', 'Outside search', olderDate)],
+      [batch.insertId, 800003, ...row('delete', 'QA match', '2020-01-05')],
+    ]]);
+    const filters = { module, search: 'QA match', limit: '5' };
+    const fetchLogs = async (query, actor) => {
+      const result = await call(getAuditLogs, { query: { ...filters, ...query }, actor });
+      ok(result);
+      return result;
+    };
+    const filtered = await fetchLogs({ from: today, to: today, page: '2' });
+    assert.equal(filtered.data.length, 2);
+    assert.equal(filtered.pagination.total, 7);
+    assert.deepEqual(filtered.summary, { total: 7, created: 6, updated: 1, deleted: 0, archiveEligible: 0, archived: 0 });
+
+    const pastQuery = { from: olderDate, to: olderDate, action: 'delete' };
+    const older = await fetchLogs(pastQuery);
+    assert.deepEqual(older.summary, { total: 1, created: 0, updated: 0, deleted: 1, archiveEligible: 1, archived: 1 });
+    assert.deepEqual((await fetchLogs({ ...pastQuery, search: 'no matching records' })).summary,
+      { total: 0, created: 0, updated: 0, deleted: 0, archiveEligible: 0, archived: 0 });
+    await admin.query("INSERT INTO user_permissions (user_id, permission_key, allowed) VALUES (?, 'audit.logs.view', 1)",
+      [auditorUser.insertId]);
+    const auditor = await fetchLogs(pastQuery, { id: auditorUser.insertId, role: 'auditor' });
+    assert.equal(auditor.summary.total, 1);
+    assert.equal(auditor.summary.archived, null);
+    assert.equal(older.archivePolicy.eligibleTotal, 2);
+  });
   const previewSelection = () => call(listingHandlers.previewListingCombination, { body: { listingIds: ids } });
   const createSelection = previewVersion => call(listingHandlers.createListingCombination, { body: { listingIds: ids, previewVersion } });
   const setClassification = classification => admin.query('UPDATE lot_project_listings SET lot_project_listing_classification = ? WHERE lot_project_listing_id = ?', [classification, ids[1]]);

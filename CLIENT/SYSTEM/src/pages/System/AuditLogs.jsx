@@ -4,7 +4,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   FiActivity,
   FiArchive,
-  FiClock,
   FiDatabase,
   FiDownload,
   FiPlus,
@@ -27,7 +26,6 @@ const StatCard = ({ label, value, helper, icon: Icon, tone = 'slate' }) => {
     slate: 'border-slate-200 bg-white text-slate-950',
     blue: 'border-blue-100 bg-blue-50 text-blue-950',
     emerald: 'border-emerald-100 bg-emerald-50 text-emerald-950',
-    amber: 'border-amber-100 bg-amber-50 text-amber-950',
     red: 'border-red-100 bg-red-50 text-red-950',
     violet: 'border-violet-100 bg-violet-50 text-violet-950',
   }
@@ -225,12 +223,12 @@ const AuditLogs = () => {
     },
   })
 
-  const summary = data?.summary || { total: 0, created: 0, updated: 0, deleted: 0, last24Hours: 0 }
+  const summary = isPlaceholderData || isError ? null : data?.summary
+  const showRecentActivity = auditTab === 'active' || !canBrowseArchive
   const archivePolicy = data?.archivePolicy || {
     retentionDays: 365,
     minRetentionDays: 90,
     maxRetentionDays: 3650,
-    archivedTotal: 0,
     eligibleTotal: 0,
     lastArchivedAt: null,
   }
@@ -339,14 +337,18 @@ const AuditLogs = () => {
         <StatusAlert type="error" message={error?.message || 'Failed to load audit logs.'} />
       ) : null}
 
-      <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
-        <StatCard label="Recent Records" value={summary.total} helper="Records still in daily activity" icon={FiDatabase} />
-        <StatCard label="Old Records" value={archivePolicy.archivedTotal} helper={`${archivePolicy.eligibleTotal} ready to move into archive`} icon={FiArchive} tone="violet" />
-        <StatCard label="Created" value={summary.created} helper="Create actions" icon={FiPlus} tone="emerald" />
-        <StatCard label="Updated" value={summary.updated} helper="Save/edit actions" icon={FiActivity} tone="blue" />
-        <StatCard label="Delete Actions" value={summary.deleted} helper="Recorded delete events" icon={FiTrash2} tone="red" />
-        <StatCard label="Last 24 Hours" value={summary.last24Hours} helper="Recent activity" icon={FiClock} tone="amber" />
-      </section>
+      {showRecentActivity && (
+        <section aria-label="Audit activity summary"
+          className={`grid gap-4 md:grid-cols-2 xl:grid-cols-3 ${canBrowseArchive ? '2xl:grid-cols-5' : '2xl:grid-cols-4'}`}>
+          <StatCard label="Recent Records" value={summary?.total ?? '—'} helper="Matching records in Recent Activity" icon={FiDatabase} />
+          {canBrowseArchive && <StatCard label="Old Records" value={summary?.archived ?? '—'}
+            helper={summary?.archiveEligible != null ? `${summary.archiveEligible} matching recent records ready to archive` : 'Matching records in the archive'}
+            icon={FiArchive} tone="violet" />}
+          <StatCard label="Created" value={summary?.created ?? '—'} helper="Create actions" icon={FiPlus} tone="emerald" />
+          <StatCard label="Updated" value={summary?.updated ?? '—'} helper="Save/edit actions" icon={FiActivity} tone="blue" />
+          <StatCard label="Delete Actions" value={summary?.deleted ?? '—'} helper="Recorded delete events" icon={FiTrash2} tone="red" />
+        </section>
+      )}
 
       <section className="rounded-2xl border border-blue-100 bg-blue-50 px-5 py-4 text-sm font-semibold text-blue-900">
         <p className="font-black">Recent records are kept for at least {archivePolicy.retentionDays} days</p>
@@ -356,7 +358,7 @@ const AuditLogs = () => {
       {canBrowseArchive ? <nav aria-label="Audit log sections" className="flex flex-wrap gap-2 rounded-2xl border border-slate-200 bg-white p-2">
         {[["active","Recent Activity"],["archived","Old Records"],["batches","Saved Archive Files"],["settings","Cleanup Settings"]].map(([value,label])=><button key={value} type="button" onClick={()=>setAuditTab(value)} className={`rounded-xl px-4 py-2.5 text-sm font-bold ${auditTab===value?'bg-blue-600 text-white':'text-slate-600 hover:bg-slate-100'}`}>{label}</button>)}
       </nav> : null}
-      {auditTab==='active' || !canBrowseArchive ? <>
+      {showRecentActivity ? <>
       <AuditLogFilters
         search={search}
         setSearch={(value) => { setSearch(value); setPage(1) }}
@@ -375,7 +377,7 @@ const AuditLogs = () => {
       />
 
       {linkedReviewId ? <div role="status" className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm font-semibold text-blue-900">
-        <span>{isLoading ? 'Finding records linked to' : `Found ${pagination.total} Audit Log ${pagination.total === 1 ? 'entry' : 'entries'} linked to`} Review #{linkedReviewId}<span className="mt-1 block text-xs font-normal text-blue-800">Summary cards above show all recent activity; the table below shows only entries linked to this review.</span></span>
+        <span>{isLoading || isPlaceholderData ? 'Finding records linked to' : `Found ${pagination.total} Audit Log ${pagination.total === 1 ? 'entry' : 'entries'} linked to`} Review #{linkedReviewId}</span>
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={() => navigate(`/portal/${currentUserData?.user?.role || 'system_admin'}/review-center/reviews/${linkedReviewId}`)} className="rounded-lg border border-blue-200 bg-white px-3 py-1.5">View Review</button>
           <button type="button" onClick={clearReviewFilter} className="rounded-lg border border-blue-200 bg-white px-3 py-1.5">Show All Activity</button>
