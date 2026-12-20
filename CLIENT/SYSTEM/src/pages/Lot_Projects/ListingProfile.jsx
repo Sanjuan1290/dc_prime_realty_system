@@ -202,6 +202,7 @@ const ListingProfile = () => {
   const profile = profileQuery.data?.data || {}
   const combination = profile.combination
   const primaryListingId = combination?.primaryListingId
+  const documentListingId = primaryListingId || listingId
   const isListingEditWorkflow = ['listing_edit_review', 'listing_documents_update_review'].includes(workflowAction)
   useEffect(() => {
     if (primaryListingId && Number(listingId) !== primaryListingId && !reviewView) {
@@ -605,7 +606,7 @@ const ListingProfile = () => {
   const uploadDocumentMutation = useMutation({
     mutationFn: ({ document, payload }) =>
       useFetchPut(
-        `/projects/lot-projects/${projectSlug}/listings/${listingId}/documents/${document.id}/upload`,
+        `/projects/lot-projects/${projectSlug}/listings/${documentListingId}/documents/${document.id}/upload`,
         payload,
         { confirmationToken: payload?.confirmationToken }
       ),
@@ -626,7 +627,7 @@ const ListingProfile = () => {
   const approveDocumentMutation = useMutation({
     mutationFn: (document) =>
       useFetchPatch(
-        `/projects/lot-projects/${projectSlug}/listings/${listingId}/documents/${document.id}/approve`,
+        `/projects/lot-projects/${projectSlug}/listings/${documentListingId}/documents/${document.id}/approve`,
         {},
         { confirmationHandled: 'compact' }
       ),
@@ -647,7 +648,7 @@ const ListingProfile = () => {
   const requestDocumentResubmissionMutation = useMutation({
     mutationFn: ({ document, payload }) =>
       useFetchPatch(
-        `/projects/lot-projects/${projectSlug}/listings/${listingId}/documents/${document.id}/resubmission`,
+        `/projects/lot-projects/${projectSlug}/listings/${documentListingId}/documents/${document.id}/resubmission`,
         payload || {},
         { confirmationHandled: 'compact' }
       ),
@@ -669,7 +670,7 @@ const ListingProfile = () => {
   const clearDocumentMutation = useMutation({
     mutationFn: (document) =>
       useFetchPatch(
-        `/projects/lot-projects/${projectSlug}/listings/${listingId}/documents/${document.id}/clear`,
+        `/projects/lot-projects/${projectSlug}/listings/${documentListingId}/documents/${document.id}/clear`,
         {},
         { confirmationHandled: 'compact' }
       ),
@@ -775,7 +776,19 @@ const ListingProfile = () => {
   const isBuyerFormHold = Boolean(isHeld && pendingBuyerFormSubmission)
   const canManageBuyerForm = Boolean(!combination && canUpdateBuyerDocuments && canReserveInventory && !buyerForm.migrationRequired)
   const hasActiveBuyerFormLink = ['active', 'opened'].includes(String(currentBuyerFormLink?.status || '').toLowerCase())
-  const canManageDocuments = Boolean(!readOnly && canUpdateBuyerDocuments && listing.hasClientProfile && listing.canEditBuyerProfile)
+  let documentManagementNotice = ''
+  if (readOnly || (account && !account.isCurrent)) {
+    documentManagementNotice = 'You can view and print the retained files for this read-only account.'
+  } else if (!canUpdateBuyerDocuments) {
+    documentManagementNotice = 'Your account can view buyer documents. Uploading, approving, or clearing files requires Buyer Documents update access.'
+  } else if (!account?.id) {
+    documentManagementNotice = `Reserve this ${combination ? 'package' : 'unit'} before managing buyer documents.`
+  } else if (account.status !== 'active') {
+    documentManagementNotice = 'Buyer documents can be changed while the buyer account is active.'
+  } else if (!listing.clientProfileId) {
+    documentManagementNotice = 'The buyer profile for this account could not be found.'
+  }
+  const canManageDocuments = !documentManagementNotice
 
   if(reviewView&&!profileQuery.isLoading&&(profileQuery.isError||!exactAccount||!exactListing||!reviewRecord))return <main className="grid gap-4"><ReviewLiveRecordPanel record={null} error="The exact review record is unavailable or outside your access." onBackToReview={()=>navigate('/portal/'+(user?.role||'super_admin')+'/review-center/reviews/'+workflowReviewId)}/></main>
 
@@ -1051,9 +1064,10 @@ const ListingProfile = () => {
         <Documents
           documents={documents}
           canManage={canManageDocuments}
+          managementNotice={documentManagementNotice}
           canEditRequirements={Boolean(canEditListingRequirements && (listing.id || listing.routeId || listingId))}
           projectSlug={projectSlug}
-          listingId={listingId}
+          listingId={documentListingId}
           project={project}
           listing={listing}
           client={client}

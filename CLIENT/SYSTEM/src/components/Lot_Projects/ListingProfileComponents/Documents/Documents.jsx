@@ -66,6 +66,7 @@ const secondaryAction = 'rounded-lg px-3 py-2 text-left text-xs font-semibold te
 const Documents = ({
   documents = [],
   canManage = false,
+  managementNotice = 'Buyer documents are read-only.',
   canEditRequirements = false,
   projectSlug = '',
   project = {},
@@ -121,7 +122,7 @@ const Documents = ({
 
   const handleUploadClick = (document) => {
     if (!canManage) {
-      setAlert({ type: 'error', message: 'Reserve this unit first before uploading documents.' })
+      setAlert({ type: 'error', message: managementNotice })
       return
     }
 
@@ -150,7 +151,7 @@ const Documents = ({
 
   const handleClearDocument = async (document) => {
     if (!canManage) {
-      setAlert({ type: 'error', message: 'Reserve this unit first before clearing documents.' })
+      setAlert({ type: 'error', message: managementNotice })
       return
     }
 
@@ -171,7 +172,7 @@ const Documents = ({
 
   const handleApproveDocument = async (document) => {
     if (!canManage) {
-      setAlert({ type: 'error', message: 'Reserve this unit first before approving documents.' })
+      setAlert({ type: 'error', message: managementNotice })
       return
     }
 
@@ -201,7 +202,7 @@ const Documents = ({
       return
     }
     if (!canManage) {
-      setAlert({ type: 'error', message: 'Reserve this unit first before requesting document resubmission.' })
+      setAlert({ type: 'error', message: managementNotice })
       return
     }
     if (!['Submitted', 'Approved'].includes(document.status)) {
@@ -255,7 +256,7 @@ const Documents = ({
       {!canManage ? (
         <div className="mb-4 flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800">
           <FiAlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
-          <p>{readOnly ? 'Historical account documents are read-only. You can still open and print retained files.' : 'Reserve this unit first before uploading, approving, or clearing buyer documents.'}</p>
+          <p>{managementNotice}</p>
         </div>
       ) : null}
 
@@ -427,7 +428,7 @@ const Documents = ({
         </table>
       </div>
 
-      {!readOnly && uploadDoc ? (
+      {!readOnly && canManage && uploadDoc ? (
         <UploadDocumentModal
           document={uploadDoc}
           signaturePath={`/projects/lot-projects/${projectSlug}/listings/${listingId || listing?.routeId || listing?.id || listing?.lot_project_listing_id}/documents/${uploadDoc.id}/upload-signature`}

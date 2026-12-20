@@ -593,6 +593,34 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   assert.equal(member.payments.length, 1);
   assert.equal(member.documents.length, 2);
   assert.deepEqual(member.documents.find(document => document.document_id === identity.insertId).unitIds, ['QA-1', 'QA-2']);
+  await t.test('buyer document actions use the active package account for requirements from another member lot', async () => {
+    const {
+      approveLotProjectListingDocument, clearLotProjectListingDocument, createLotProjectDocumentUploadSignature,
+    } = await import('../controllers/Lot_Projects/ListingProfile/Documents.controller.js');
+    assert.equal(member.account.status, 'active');
+    assert.equal(member.account.isCurrent, true);
+    assert.equal(member.listing.id, ids[0]);
+    assert.equal(member.listing.clientProfileId, reserve.client_profile_id);
+    const document = member.documents.find(row => row.document_id === lotDocument.insertId);
+    const params = { listingId: member.combination.primaryListingId, documentId: document.id };
+    const file = await call(createLotProjectDocumentUploadSignature, {
+      params, body: { fileName: 'qa.txt', fileType: 'text/plain', fileSize: 12 },
+    });
+    assert.equal(file.status, 400);
+    assert.match(file.message, /Only PDF, JPG, and PNG files are allowed/);
+    assert.match((await call(approveLotProjectListingDocument, { params })).message, /Upload QA Lot Plan before approving it/);
+    await admin.query(`UPDATE lot_project_client_documents
+      SET lot_project_client_document_file_name='qa-lot-plan.pdf', lot_project_client_document_status='Submitted'
+      WHERE lot_project_client_document_id=? AND lot_project_account_id=?`, [document.id, reserve.account_id]);
+    ok(await call(approveLotProjectListingDocument, { params }));
+    const readDocument = async () => {
+      const profile = ok(await call(profileHandlers.getLotProjectListingProfile, { params: { listingId: ids[2] } }));
+      return profile.documents.find(row => row.id === document.id);
+    };
+    assert.equal((await readDocument()).status, 'Approved');
+    ok(await call(clearLotProjectListingDocument, { params }));
+    assert.equal((await readDocument()).status, 'Missing');
+  });
   await t.test('sold package members support identity corrections with contract fields locked', async () => {
     await admin.query(
       "INSERT INTO lot_project_cadastral_lot_numbers (lot_project_id, lot_project_cadastral_lot_number) VALUES (?, 'QA-1314')",

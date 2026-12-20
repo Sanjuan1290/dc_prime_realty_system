@@ -73,8 +73,9 @@ test('current account routes stay editable while older accounts stay protected',
   assert.match(payments, /!readOnly \? \([\s\S]*Edit SOA Terms/);
   assert.match(payments, /!readOnly && \(canCreate \|\| canEdit\) && showPaymentModal/);
   assert.match(payments, /!readOnly && penaltyReliefRow/);
-  assert.match(documents, /!readOnly && uploadDoc/);
-  assert.match(documents, /Historical account documents are read-only/);
+  assert.match(documents, /!readOnly && canManage && uploadDoc/);
+  assert.match(profile, /if \(readOnly \|\| \(account && !account\.isCurrent\)\)/);
+  assert.match(profile, /view and print the retained files for this read-only account/);
 });
 
 test('historical print payloads use a separate token so accounts cannot overwrite each other', () => {

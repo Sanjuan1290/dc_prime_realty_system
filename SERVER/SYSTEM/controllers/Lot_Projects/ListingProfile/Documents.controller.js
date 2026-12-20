@@ -115,7 +115,7 @@ const getDocumentContext = async (connection, req) => {
   const slug = String(req.params.projectSlug || '').trim();
   const listingLookup = String(req.params.listingId || '').trim();
   const documentLookup = Number(req.params.documentId || 0);
-  const project = await getProjectBySlug(slug);
+  const project = await getProjectBySlug(slug, connection);
 
   if (!project) return { errorStatus: 404, errorMessage: 'Lot project not found.' };
   if (!listingLookup) return { errorStatus: 400, errorMessage: 'Listing id is required.' };
@@ -177,7 +177,7 @@ const getDocumentContext = async (connection, req) => {
     return { errorStatus: 400, errorMessage: 'Reserve this unit first before managing documents.' };
   }
   if (hasAccounts && listing.account_status !== 'active') {
-    return { errorStatus: 409, errorMessage: 'Cancelled buyer documents are read-only.' };
+    return { errorStatus: 409, errorMessage: 'Buyer documents can be changed while the buyer account is active.' };
   }
 
   const combination = listing.lot_project_account_id
