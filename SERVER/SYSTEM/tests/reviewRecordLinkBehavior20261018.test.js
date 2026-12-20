@@ -52,3 +52,16 @@ test('commission review uses commission ID and does not imply edit permissions',
   assert.equal(url.searchParams.get('reviewView'), '1')
 })
 
+test('listing import opens the verified project inventory and retains a return link', () => {
+  const review = {
+    entity_type: 'lot_project_listing_import',
+    entity_id: '109',
+    lot_project_slug: 'bailen-project',
+    after_snapshot_json: { projectSlug: 'previous-project-slug' },
+  }
+  assert.equal(getReviewRecordLink({ review, reviewId: 55, mode: 'view' }),
+    '/portal/lot-projects/bailen-project/listings?reviewReturnId=55')
+  assert.equal(getReviewRecordLink({ review, reviewId: 55, mode: 'correct' }), null)
+  assert.equal(getReviewRecordLink({ review: { ...review, lot_project_slug: null }, reviewId: 55 }), null)
+})
+

@@ -33,7 +33,7 @@ export function AuditSeveritySelect({ value, onChange }) {
   </label>
 }
 
-export function ReviewQueueFilters({ filters, onChange, onReset, counts, actionOptions = [], statuses }) {
+export function ReviewQueueFilters({ filters, onChange, onReset, hasExternalFilters, counts, actionOptions = [], statuses }) {
   const [showDateFilters, setShowDateFilters] = useState(false)
   const dateFilterId = useId()
   const hasDateFilter = Boolean(filters.dateFrom || filters.dateTo)
@@ -61,6 +61,10 @@ export function ReviewQueueFilters({ filters, onChange, onReset, counts, actionO
           <option value="oldest">Submitted At (Oldest First)</option>
         </select>
       </label>
+      <button type="button" onClick={onReset} disabled={!hasExternalFilters && !Object.values(filters).some(Boolean)}
+        className={buttonClass + ' disabled:opacity-50'}>
+        Clear filters
+      </button>
       {hasDateFilter && !showDateFilters && <span className="text-xs font-semibold text-blue-800">Date filter active</span>}
     </div>
     <div id={dateFilterId} hidden={!showDateFilters}>
@@ -97,7 +101,6 @@ export function ReviewQueueFilters({ filters, onChange, onReset, counts, actionO
         {field('submittedBy', 'Submitter name or ID')}
         {field('reviewer', 'Reviewer name or ID')}
       </div>
-      {Object.values(filters).some(Boolean) && <button type="button" onClick={onReset} className={buttonClass + ' mt-3'}>Clear filters</button>}
     </details>
   </div>
 }

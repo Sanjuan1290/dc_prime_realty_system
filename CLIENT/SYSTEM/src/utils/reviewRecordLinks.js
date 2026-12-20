@@ -45,6 +45,9 @@ export const getReviewRecordLink = ({
   const slug = review.lot_project_slug
   if (!slug) return null
   const encodedSlug = slugParam(slug)
+  if (review.entity_type === 'lot_project_listing_import' && mode === 'view') {
+    return `/portal/lot-projects/${encodedSlug}/listings?reviewReturnId=${encodeURIComponent(reviewId)}`
+  }
   if (location.kind === 'listing_profile') {
     if (!validId(location.listingId)) return null
     const accountPart = validId(location.accountId) ? `/accounts/${location.accountId}` : ''

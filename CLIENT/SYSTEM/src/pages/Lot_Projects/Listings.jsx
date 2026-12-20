@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useLocation } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FiClock, FiDownload, FiEye, FiFileText, FiGrid, FiPlus, FiSearch, FiTrash2, FiUpload, FiX } from 'react-icons/fi'
 import PageHeader from '../../components/Shared/PageHeader'
+import ReviewReturnLink from '../../components/Shared/ReviewReturnLink'
 import StatusAlert from '../../components/Shared/StatusAlert'
 import ConfirmActionModal from '../../components/Shared/ConfirmActionModal'
 import AddListingModal from '../../components/Lot_Projects/ListingComponents/AddListingModal/AddListingModal'
@@ -28,6 +29,7 @@ const statusTone = (status) => {
 const Listings = ({ projectSlug }) => {
   const navigate = useNavigate()
   const location = useLocation()
+  const reviewReturnId = new URLSearchParams(location.search).get('reviewReturnId')
   const queryClient = useQueryClient()
   const { data: currentUserData } = useCurrentUser()
   const user = currentUserData?.user
@@ -187,6 +189,7 @@ const Listings = ({ projectSlug }) => {
 
   return (
     <main className="flex flex-col gap-6">
+      <ReviewReturnLink role={user?.role} reviewId={reviewReturnId} />
       <section className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
         <PageHeader title={`${project.name || project.lot_project_name || 'Lot Project'} Listings / Units`} description="Database-connected inventory table with price columns, document setup, and unit profile links." icon={FiGrid} />
         <div className="flex flex-wrap gap-2">

@@ -385,7 +385,7 @@ export const ReviewDetails = ({ reviewId, onClose, onChanged }) => {
                                     : review?.entity_type === 'accredited_seller'
                                       ? 'seller_edit_review'
                                       : ''
-  const isExtraPreview = ['lot_project_payment','lot_project_buyer_form','lot_project_listing_import','lot_project_network_profit_release'].includes(review?.entity_type) || ['network.members.import','network.members.import.undo'].includes(reviewActionKey)
+  const isExtraPreview = ['lot_project_payment','lot_project_buyer_form','lot_project_network_profit_release'].includes(review?.entity_type) || ['network.members.import','network.members.import.undo'].includes(reviewActionKey)
   const isNetworkImportReview = reviewActionKey === 'network.members.import'
   const isCombinationReview = review?.entity_type === 'lot_project_listing_combination'
   const noIssueLabel = isCombinationReview ? 'Mark as Reviewed' : 'No Issue'
@@ -592,12 +592,20 @@ const ReviewCenter = () => {
  const enabled=REVIEW_CENTER_ROLES.has(actor.role),root='/portal/'+actor.role
  const staff=DEPARTMENT_STAFF_ROLES.includes(actor.role)
  const approvalsTab=tab==='apr'
+ const defaultApprovalStatus = head ? 'pending' : ''
+ const hasExternalFilters = Boolean(search || (auditor && tab === 'queue' && category) || (approvalsTab && approvalStatus !== defaultApprovalStatus))
  const showCaseSeverity=tab==='cases'||owner
  const managesApprovalPriority=actor.role==='super_admin'||(auditor&&roleHasPermission(actor,PERMISSIONS.WORKFLOW_AUDIT_REVIEW))
  const tabs=owner?[['queue','Correction Queue'],['verification','Awaiting Verification'],['history','Correction History']]:auditor?[['queue','Review Queue'],['cases','Audit Cases'],['history','Review History']]:head?[['queue','Operational Review Queue'],['apr','Pre-Approval Requests (APR)'],['history','Review History']]:[['queue','Returned Requests'],['history','Request History'],['apr','My APR Requests']]
  if(managesApprovalPriority)tabs.push(['apr','APR Priorities'])
  const setFilter=(key,value)=>{setFilters(current=>({...current,[key]:value}));setPage(1);setApprovalPage(1)}
  const clearFilters=()=>{setFilters({});setPage(1);setApprovalPage(1)}
+ const resetReviewFilters = () => {
+   clearFilters()
+   setSearch('')
+   setCategory('')
+   setApprovalStatus(defaultApprovalStatus)
+ }
  const params=new URLSearchParams({page,limit,search})
  if(owner){params.set('assigned','me');if(tab!=='queue'){params.set('scope','history');params.set('status',tab==='verification'?'pending_auditor_recheck':'closed')}}
  else if(auditor){if(tab==='cases')params.set('scope','cases');else if(tab==='history')params.set('scope','history');else{params.set('context',category==='progress'?'progress':'review_queue');if(category)params.set('category',category)}}
@@ -623,9 +631,10 @@ const ReviewCenter = () => {
   {summary.isError&&<StatusAlert type="error" message="Could not load review totals."/>}
   {cards.length>0&&<section className="grid grid-cols-2 gap-3 lg:grid-cols-4">{cards.map(([label,value])=><div key={label} className="rounded-xl border border-slate-200 bg-white p-3"><p className="text-xs text-slate-500">{label}</p><p className="mt-1 text-2xl font-black">{summary.isError?'—':Number(value||0)}</p></div>)}</section>}
   <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
-    <nav aria-label="Review workspace" className="flex flex-wrap gap-2 border-b p-3">{tabs.map(([key,label])=><button type="button" key={key} aria-pressed={tab===key} onClick={()=>{setTab(key);clearFilters();if(key==='apr'&&tab!=='apr')setApprovalStatus(head?'pending':'')}} className={`min-h-10 rounded-lg px-3 text-sm font-semibold ${tab===key?'bg-blue-700 text-white':'bg-slate-100 text-slate-600'}`}>{label}</button>)}</nav>
+    <nav aria-label="Review workspace" className="flex flex-wrap gap-2 border-b p-3">{tabs.map(([key,label])=><button type="button" key={key} aria-pressed={tab===key} onClick={()=>{setTab(key);clearFilters();if(key==='apr'&&tab!=='apr')setApprovalStatus(defaultApprovalStatus)}} className={`min-h-10 rounded-lg px-3 text-sm font-semibold ${tab===key?'bg-blue-700 text-white':'bg-slate-100 text-slate-600'}`}>{label}</button>)}</nav>
    <div className="flex flex-wrap gap-3 border-b p-4"><input aria-label="Search reviews" placeholder="Review, batch, Unit ID, project or person" value={search} onChange={event=>{setSearch(event.target.value);setPage(1);setApprovalPage(1)}} className="min-w-48 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"/>{auditor&&tab==='queue'&&<select aria-label="Review type" value={category} onChange={event=>{setCategory(event.target.value);setPage(1)}} className="rounded-lg border px-3 py-2 text-sm"><option value="">All Tasks</option><option value="individual">Individual Reviews</option><option value="bulk">Bulk Reviews</option><option value="progress">In Progress</option></select>}</div>
-   <ReviewQueueFilters key={tab} filters={filters} onChange={setFilter} onReset={clearFilters} counts={activeQueue?.priorityCounts} actionOptions={activeQueue?.actionOptions} statuses={!approvalsTab&&!hasFixedReviewStatus ? REVIEW_STATUS_LABELS : null}/>
+   <ReviewQueueFilters key={tab} filters={filters} onChange={setFilter} onReset={resetReviewFilters} hasExternalFilters={hasExternalFilters}
+     counts={activeQueue?.priorityCounts} actionOptions={activeQueue?.actionOptions} statuses={!approvalsTab&&!hasFixedReviewStatus ? REVIEW_STATUS_LABELS : null}/>
    {approvalsTab && <div className="p-4">
      <div className="mb-3 flex flex-wrap items-center gap-3">
        <h2 className="text-sm font-bold">{head ? "Pre-Approval Requests" : staff ? "My APR Requests" : "APR Priorities"}</h2>

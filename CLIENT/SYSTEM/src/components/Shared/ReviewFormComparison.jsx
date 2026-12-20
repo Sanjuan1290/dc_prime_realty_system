@@ -8,6 +8,7 @@ import ReviewSnapshotDiff from './ReviewSnapshotDiff'
 import { REVIEW_FORM_TEMPLATES } from '../../utils/reviewFormTemplates'
 export { REVIEW_FORM_TEMPLATES } from '../../utils/reviewFormTemplates'
 import { getSavedReviewRevisions } from '../../utils/reviewRevisionHistory'
+import { ReviewDialog } from './ReviewDetailsDialogs'
 
 
 const neverShow = (key, hide) => hide?.(key) || isTechnicalReviewField(key)
@@ -19,7 +20,55 @@ const displayValue = (key, value, opts) => {
   return formatSnapshotValue(key, value, opts)
 }
 
-const HistoricalField = ({ field, side, changed, opts, before, after, hide }) => {
+const ImportedListingTable = ({ rows, columns, opts }) => (
+  <div className="overflow-x-auto">
+    <table className="w-full whitespace-nowrap text-left text-xs">
+      <thead className="bg-slate-100 text-slate-600">
+        <tr>{columns.map(key => <th key={key} scope="col" className="px-3 py-2">{opts.labelFor(key)}</th>)}</tr>
+      </thead>
+      <tbody className="divide-y divide-slate-100">
+        {rows.map((row, index) => (
+          <tr key={row.listingId ?? index} className="odd:bg-white even:bg-slate-50">
+            {columns.map(key => <td key={key} className="px-3 py-2 font-semibold text-slate-800">
+              {displayValue(key, row[key], {...opts, snapshot: row})}
+            </td>)}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+)
+
+const ImportedListingPrices = ({ records, label, opts }) => {
+  const [showAll, setShowAll] = useState(false)
+  const rows = records.map(record => isPlainObject(record) ? record : { value: record })
+  const hasUnitCodes = rows.every(row => row.unitCode)
+  const savedKeys = [...new Set(rows.flatMap(Object.keys))]
+    .filter(key => !opts.isHidden(key) && !(key === 'listingId' && hasUnitCodes))
+  const primaryColumns = ['unitCode', 'lotType', 'classification', 'lotAreaSqm', 'installmentPricePerSqm', 'cashPricePerSqm']
+  const columns = [...primaryColumns.filter(key => savedKeys.includes(key)), ...savedKeys.filter(key => !primaryColumns.includes(key))]
+  const previewLimit = 10
+  const title = `${label} (${rows.length})`
+  return (
+    <section className="col-span-full min-w-0 rounded-xl border border-slate-200 p-3" aria-label={title}>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h6 className="text-xs font-bold text-slate-700">{title}</h6>
+        {rows.length > previewLimit && (
+          <button type="button" onClick={() => setShowAll(true)} aria-haspopup="dialog"
+            className="rounded-lg border border-blue-200 px-3 py-2 text-xs font-bold text-blue-700 hover:bg-blue-50">
+            Show All
+          </button>
+        )}
+      </div>
+      <ImportedListingTable rows={rows.slice(0, previewLimit)} columns={columns} opts={opts} />
+      {showAll && <ReviewDialog title={title} onClose={() => setShowAll(false)}>
+        <ImportedListingTable rows={rows} columns={columns} opts={opts} />
+      </ReviewDialog>}
+    </section>
+  )
+}
+
+const HistoricalField = ({ field, side, changed, opts, before, after, hide, entityType }) => {
   const value = side === 'before' ? before : after
   if (value === undefined || value === null) return <div className="min-w-0"><dt className="mb-1 text-xs font-semibold text-slate-600">{field.label}</dt><dd className="min-h-10 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-500">{displayValue(field.key,value,opts)}</dd></div>
   if (isPlainObject(value)) {
@@ -30,6 +79,9 @@ const HistoricalField = ({ field, side, changed, opts, before, after, hide }) =>
     </div>
   }
   if (Array.isArray(value) && value.some(isPlainObject)) {
+    if (entityType === 'lot_project_listing_import' && field.key === 'listings') {
+      return <div className="col-span-full min-w-0"><ImportedListingPrices records={value} label={field.label} opts={opts}/></div>
+    }
     return <div className={`col-span-full rounded-xl border p-3 ${changed ? 'border-amber-300 bg-amber-50' : 'border-slate-200'}`}>
       <p className="mb-2 text-xs font-bold text-slate-600">{field.label} ({value.length})</p>
       <div className="max-h-64 space-y-2 overflow-y-auto">{value.slice(0, 50).map((item,index) => <div key={index} className="rounded-lg bg-slate-50 p-2"><dl className="grid gap-2 sm:grid-cols-2">{(isPlainObject(item) ? Object.entries(item) : [['value',item]]).filter(([key])=>!neverShow(key,hide)).map(([key,v]) => <div key={key}><dt className="text-xs text-slate-500">{opts.labelFor(key)}</dt><dd className="break-words text-xs font-semibold">{displayValue(key,v,{...opts,snapshot:item})}</dd></div>)}</dl></div>)}{value.length > 50 ? <p className="mt-2 text-xs font-semibold text-amber-700">Showing the first 50 saved entries. No values have been changed.</p> : null}</div>
@@ -98,7 +150,7 @@ const ReviewFormComparison = ({ beforeValue, afterValue, events = [], revision =
     <h4 className="flex items-center gap-2 border-b border-slate-100 pb-2 text-sm font-black text-slate-900">{proposal ? (side === 'before' ? 'Saved Before' : 'Proposed Values') : (side === 'before' ? 'Before' : 'After')} <span className="ml-auto text-xs font-semibold text-slate-500">Read Only</span></h4>
     {side==='before'&&!hasBefore ? <p className="rounded-xl bg-slate-50 p-3 text-sm font-semibold text-slate-600">No previous values were saved with this review</p> : side==='after'&&!hasAfter ? <p className="rounded-xl bg-slate-50 p-3 text-sm font-semibold text-slate-600">No after-values were saved with this review</p> : sections.length ? sections.map(section=><section key={section.name} className="space-y-3">
       <h5 className="text-xs font-black uppercase tracking-wide text-slate-500">{section.name}</h5>
-      <dl className="grid gap-3 sm:grid-cols-2">{section.fields.map(field=><HistoricalField key={field.key} field={field} side={side} changed={highlight&&comparable(field.key)&&!sameReviewFieldValue(field.key,entryValue(before,field.key),entryValue(after,field.key))} before={entryValue(before,field.key)} after={entryValue(after,field.key)} opts={{...opts,snapshot:side==='before'?before:after,missingLabel:proposal?'Not included in request':undefined}} hide={isHiddenField}/>)}</dl>
+      <dl className="grid gap-3 sm:grid-cols-2">{section.fields.map(field=><HistoricalField key={field.key} field={field} side={side} changed={highlight&&comparable(field.key)&&!sameReviewFieldValue(field.key,entryValue(before,field.key),entryValue(after,field.key))} before={entryValue(before,field.key)} after={entryValue(after,field.key)} opts={{...opts,snapshot:side==='before'?before:after,missingLabel:proposal?'Not included in request':undefined}} hide={isHiddenField} entityType={entityType}/>)}</dl>
     </section>) : <p className="text-sm text-slate-500">No form values were saved with this review.</p>}
   </div>
   if (proposal) return <section className="grid gap-3 md:grid-cols-2" aria-label="Approval Proposal">
