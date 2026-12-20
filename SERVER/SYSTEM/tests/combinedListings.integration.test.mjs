@@ -427,6 +427,32 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   assert.equal(report.modes.cash.net, 0);
   assert.equal(report.total.transactions, 1);
   assert.equal(report.total.units, 3);
+  await t.test('reservation totals use the same original contract date as units sold', async () => {
+    const { getLotProjectDashboard } = await import('../controllers/Lot_Projects/Dashboard/Dashboard.controller.js');
+    const contractDate = new Date(Date.parse(`${reportDate}T00:00:00Z`) - 45 * 86400000).toISOString().slice(0, 10);
+    const setContractDate = date => admin.query(`UPDATE lot_project_reservation_demographics d
+      JOIN lot_project_reservation_history h ON h.lot_project_reservation_history_id = d.reservation_history_id
+      SET d.contract_date = ? WHERE h.lot_project_account_id = ?`, [date, reserve.account_id]);
+    const dashboard = async (from, to = from) => ok(await call(getLotProjectDashboard, {
+      query: { range: 'custom', from, to },
+    }));
+    assert.equal((await dashboard(reportDate)).stats.reservationCount, 1);
+    const [updated] = await setContractDate(contractDate);
+    assert.equal(updated.affectedRows, 1);
+    try {
+      assert.equal((await dashboard(reportDate)).stats.reservationCount, 0);
+      assert.equal((await dashboard(contractDate)).stats.reservationCount, 1);
+      assert.equal((await dashboard(contractDate, reportDate)).stats.reservationCount, 1);
+      assert.equal((await loadSalesAnalytics(admin, {
+        projectIds: [project.insertId], from: reportDate, to: reportDate,
+      })).total.units, 0);
+      assert.equal((await loadSalesAnalytics(admin, {
+        projectIds: [project.insertId], from: contractDate, to: contractDate,
+      })).total.units, 3);
+    } finally {
+      await setContractDate(reportDate);
+    }
+  });
   assert.match(report.locations.city[0].label, /Bacoor/);
   assert.equal(report.ages.reduce((sum, row) => sum + row.count, 0), 1);
   assert.equal(JSON.stringify(report).includes('Original Street'), false);

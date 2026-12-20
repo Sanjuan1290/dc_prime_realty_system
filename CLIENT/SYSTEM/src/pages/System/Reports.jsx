@@ -740,7 +740,7 @@ const Reports = () => {
         <MetricCard label="Cash Collected" value={dashboardMoney(summary.cashCollected)} formula="Verified payments from current buyer accounts" helper="Includes active and pending-cancellation accounts only. Finalized cancelled-account cash stays in the cancellation totals." icon={FiActivity} tone="green" />
         <PenaltySummaryCard paid={summary.penaltyPaid} outstanding={summary.penaltyOutstanding} format={dashboardMoney} />
         <MetricCard label="Cash Collectibles − Discount" value={dashboardMoney(summary.netCashCollectibles)} formula="Gross Cash Collectibles − Earned Downpayment Discount" helper={dashboardsUnavailable ? null : `${money(summary.grossCashCollectibles)} gross collectibles less ${money(summary.discountApplied)} earned downpayment discount.`} icon={FiGrid} tone="amber" />
-        <MetricCard label="Total Number of Reservations" value={dashboardValue(number(summary.reservationCount))} formula="Reservation-history records created in range" helper={<>
+        <MetricCard label="Total Number of Reservations" value={dashboardValue(number(summary.reservationCount))} formula="Reservations by original date" helper={<>
           {shouldLoadLotProjects && <span className="block font-black text-slate-700">Units sold {analytics.isLoading ? '…' : reportSales ? number(reportSales.total.units) : 'unavailable'}</span>}
           <span>Reservation count includes finalized cancellations.</span>
         </>} icon={FiUsers} tone="indigo" />

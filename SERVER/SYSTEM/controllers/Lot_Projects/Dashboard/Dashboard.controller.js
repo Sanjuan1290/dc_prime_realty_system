@@ -16,6 +16,7 @@ import {
 import { respondToReportError } from '../../../utils/requestErrors.js';
 import { writeAuditLog } from '../../System/auditLogs.controller.js';
 import { loadProjectPerformance } from './reportPerformance.service.js';
+import { reservationHistoryDateSql } from './salesAnalytics.service.js';
 import { combinationAvailable, groupSaleableListings, loadProjectCombinations } from '../_shared/listingCombinations.js';
 
 const toNumber = (value) => Number(value || 0);
@@ -963,11 +964,13 @@ export const getLotProjectDashboard = async (req, res) => {
       : [[]];
 
     operation = 'projectDashboard.reservations';
+    const hasReservationDates = hasReservationHistory
+      && await tableExists(connection, 'lot_project_reservation_demographics');
     const [reservationSummaryRows] = hasReservationHistory
       ? await connection.query(
           `
             SELECT
-              COALESCE(SUM(DATE(reserved_at) BETWEEN ? AND ?), 0) AS reservationCount,
+              COALESCE(SUM(${reservationHistoryDateSql(hasReservationDates)} BETWEEN ? AND ?), 0) AS reservationCount,
               COALESCE(SUM(reservation_status = 'cancelled' AND DATE(cancelled_at) BETWEEN ? AND ?), 0) AS cancelledCount,
               COALESCE(SUM(CASE
                 WHEN reservation_status = 'cancelled' AND DATE(cancelled_at) BETWEEN ? AND ?
@@ -993,8 +996,9 @@ export const getLotProjectDashboard = async (req, res) => {
                   THEN cash_collected_at_cancellation
                 ELSE 0
               END), 0) AS cancellationCashCollected
-            FROM lot_project_reservation_history
-            WHERE lot_project_id = ?
+            FROM lot_project_reservation_history h
+            ${hasReservationDates ? 'LEFT JOIN lot_project_reservation_demographics d ON d.reservation_history_id = h.lot_project_reservation_history_id' : ''}
+            WHERE h.lot_project_id = ?
           `,
           [
             dateRange.from,

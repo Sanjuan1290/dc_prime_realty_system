@@ -193,6 +193,9 @@ export function aggregatePaymentReceipts(rows, months) {
     })]));
 }
 
+export const reservationHistoryDateSql = hasSnapshot => hasSnapshot
+  ? 'COALESCE(d.contract_date, DATE(h.reserved_at))' : 'DATE(h.reserved_at)';
+
 export async function loadSalesAnalytics(connection, { projectIds, from, to }) {
   if (projectIds?.length === 0) {
     const report = aggregateSalesAnalytics([], [], { from, to });
@@ -202,9 +205,8 @@ export async function loadSalesAnalytics(connection, { projectIds, from, to }) {
   const historySnapshots = await tableExists(connection, 'lot_project_reservation_demographics');
   const sellerSnapshots = historySnapshots && await columnExists(connection, 'lot_project_reservation_demographics', 'seller_attribution');
   const packages = await tableExists(connection, 'lot_project_combination_accounts');
-  const date = historySnapshots
-    ? 'COALESCE(d.contract_date, DATE(h.reserved_at), DATE(a.reservation_date))'
-    : 'COALESCE(DATE(h.reserved_at), DATE(a.reservation_date))';
+  const historicalDate = reservationHistoryDateSql(historySnapshots);
+  const date = `COALESCE(${historicalDate}, DATE(a.reservation_date))`;
   const age = `CASE WHEN p.buyer_birth_date <= ${date} THEN TIMESTAMPDIFF(YEAR, p.buyer_birth_date, ${date}) END`;
   const savedPricing = `(h.net_selling_price_snapshot > 0 OR
     (h.base_selling_price_snapshot > 0 AND h.base_selling_price_snapshot = h.sale_discount_amount_snapshot))`;
@@ -247,7 +249,6 @@ export async function loadSalesAnalytics(connection, { projectIds, from, to }) {
        ${projectIds ? 'AND a.lot_project_id IN (?)' : ''} AND ${date} BETWEEN ? AND ?`,
     [from, to, ...(projectIds ? [projectIds] : []), from, to]
   );
-  const historicalDate = historySnapshots ? 'COALESCE(d.contract_date, DATE(h.reserved_at))' : 'DATE(h.reserved_at)';
   const historicalAge = `CASE WHEN p.buyer_birth_date <= ${historicalDate} THEN TIMESTAMPDIFF(YEAR, p.buyer_birth_date, ${historicalDate}) END`;
   const [unlinkedHistory] = await connection.query(
     `SELECT h.lot_project_reservation_history_id AS reservation_id, h.lot_project_id AS project_id,
