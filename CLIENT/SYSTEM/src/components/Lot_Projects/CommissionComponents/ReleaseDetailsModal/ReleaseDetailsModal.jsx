@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useFetch as fetchJson, useFetchPost as postJson } from '../../../../utils/useFetch'
 import NetworkCompanyProfitPanel from '../NetworkCompanyProfitPanel'
 import CommissionBatchActionsPanel from '../CommissionBatchActionsPanel'
+import CommissionReleaseStatusPill from '../CommissionReleaseStatusPill'
 import CommissionUnitLink from '../CommissionUnitLink'
 import CommissionReceiptPreview from '../CommissionReceiptPreview'
 import SignedCopyUploadModal from '../../../Shared/SignedCopyUploadModal'
@@ -21,45 +22,12 @@ const todayManilaISO = () => new Intl.DateTimeFormat('en-CA', {
   day: '2-digit',
 }).format(new Date())
 
-const statusLabel = (status) => ({
-  Pending: 'Not Eligible',
-  Eligible: 'Eligible',
-  'Awaiting Release Date': 'Awaiting Release Date',
-  'Earned on Cancellation': 'Earned on Cancellation',
-  'Forfeited on Cancellation': 'Forfeited on Cancellation',
-  'Partially Released': 'Partial',
-  Released: 'Completed',
-  'On Hold': 'On Hold',
-  Cancelled: 'Cancelled',
-}[status] || status || 'Not Eligible')
-
 const InfoCard = ({ label, value }) => (
   <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3">
     <p className="text-[10px] font-black uppercase tracking-wide text-slate-400">{label}</p>
     <p className="mt-1 text-sm font-black text-slate-950">{value}</p>
   </div>
 )
-
-const StatusPill = ({ status }) => {
-  const styles = {
-    Eligible: 'border-blue-200 bg-blue-50 text-blue-700',
-    'Awaiting Release Date': 'border-amber-200 bg-amber-50 text-amber-700',
-    'Earned on Cancellation': 'border-violet-200 bg-violet-50 text-violet-700',
-    'Forfeited on Cancellation': 'border-slate-300 bg-slate-100 text-slate-600',
-    Pending: 'border-amber-200 bg-amber-50 text-amber-700',
-    Released: 'border-emerald-200 bg-emerald-50 text-emerald-700',
-    'Partially Released': 'border-indigo-200 bg-indigo-50 text-indigo-700',
-    'On Hold': 'border-amber-200 bg-amber-50 text-amber-700',
-    Cancelled: 'border-red-200 bg-red-50 text-red-700',
-  }
-
-  return (
-    <span className={`inline-flex w-fit items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-black ${styles[status] || styles.Pending}`}>
-      <span className="h-1.5 w-1.5 rounded-full bg-current" />
-      {statusLabel(status)}
-    </span>
-  )
-}
 
 const ModalNotice = ({ notice, onClose }) => {
   if (!notice) return null
@@ -667,7 +635,7 @@ const ReleaseDetailsModal = ({ commissionGroup, projectSlug, onClose, onAction, 
                         <td className="px-4 py-3 font-semibold text-slate-700">{money(stage.grossAmount)}</td>
                         <td className="px-4 py-3 font-black text-slate-900">{money(stage.netAmount)}</td>
                         <td className="px-4 py-3">
-                          <StatusPill status={stage.displayStatus || (stage.status === 'Eligible' && !stage.isReleaseDate && !historicalAllowed ? 'Awaiting Release Date' : stage.status)} />
+                          <CommissionReleaseStatusPill status={stage.displayStatus || (stage.status === 'Eligible' && !stage.isReleaseDate && !historicalAllowed ? 'Awaiting Release Date' : stage.status)} />
                           {isReleased && stage.actualReleaseDate ? <p className="mt-1.5 text-[10px] font-bold text-slate-500">{stage.actualReleaseDate}</p> : null}
                           {isReleased && stage.releaseEntryMode === 'historical' ? <span className="mt-1 inline-flex rounded-full bg-violet-50 px-2 py-0.5 text-[9px] font-black uppercase tracking-wide text-violet-700">Historical</span> : null}
                           {receiptBlocked ? <p className="mt-1.5 max-w-[170px] text-[10px] font-black leading-4 text-amber-700">Held until previous External Realty agent receipt is Submitted.</p> : null}

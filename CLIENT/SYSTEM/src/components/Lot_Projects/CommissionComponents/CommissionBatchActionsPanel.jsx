@@ -4,9 +4,37 @@ import { useFetch } from '../../../utils/useFetch'
 import StatusAlert from '../../Shared/StatusAlert'
 import { buildNetworkProfitAcknowledgment } from './NetworkCompanyProfitPanel'
 import BulkAcknowledgmentPreview from './BulkAcknowledgmentPreview'
-import ReleaseAllCommissionsModal, { getBatchReleaseRecipients, releaseAllBlockedReason } from './ReleaseAllCommissionsModal'
+import ReleaseAllCommissionsModal, { getBatchReleaseRecipients } from './ReleaseAllCommissionsModal'
+import CommissionReleaseStatusPill from './CommissionReleaseStatusPill'
 
 const stageNames = ['1st Release', '2nd Release', '3rd Release', '4th Release', 'Retention']
+
+function getMilestoneStatus(pending, earlierMilestones, { historical, releaseDay, profitUnavailable }) {
+  if (profitUnavailable) return { status: 'Unavailable', reason: 'Refresh Company Profit before continuing.' }
+  if (!pending.length) return { status: 'Released', reason: '' }
+  if (pending.some(row => !row.stage)) {
+    return { status: 'Unavailable', reason: 'At least one recipient has no matching milestone.' }
+  }
+  const held = pending.find(row => row.stage.status === 'On Hold')
+  if (held) return { status: 'On Hold', reason: `${held.name}: this milestone is on hold.` }
+
+  const ineligible = pending.find(({ type, stage }) => {
+    if (type !== 'company') return stage.status !== 'Eligible'
+    if (historical) return stage.status !== 'Pending'
+    return !stage.canRelease && (releaseDay || !stage.awaitingReleaseDate)
+  })
+  if (ineligible) return { status: 'Pending', reason: `${ineligible.name}: this milestone is not eligible yet.` }
+
+  if (historical) {
+    const pendingKeys = new Set(pending.map(row => row.key))
+    const previous = earlierMilestones.find(({ recipients }) => recipients.some(row =>
+      pendingKeys.has(row.key) && row.stage?.status !== 'Released'))
+    if (previous) return { status: 'Pending', reason: `Record ${previous.stageName} first.` }
+  } else if (!releaseDay) {
+    return { status: 'Awaiting Release Date', reason: 'Wait until the next scheduled commission release date.' }
+  }
+  return { status: 'Eligible', reason: '' }
+}
 
 function getNetworkBatches(sellers, profits) {
   const networks = new Map()
@@ -72,29 +100,38 @@ export default function CommissionBatchActionsPanel({ commissionGroup, sellers, 
       {batches.map(batch => {
         const releaseDay = (batch.profit?.releaseDateInfo ?? batch.sellers[0]?.releaseDateInfo)?.isReleaseDate
         const historical = commissionGroup.isHistoricalAccount
+        const milestones = stageNames.map(stageName => ({
+          stageName,
+          recipients: getBatchReleaseRecipients(batch.profit, batch.sellers, stageName),
+        }))
         return (
           <section key={batch.key} className="overflow-hidden rounded-xl border border-slate-200">
             <h4 className="bg-slate-50 px-4 py-2 text-sm font-bold">{batch.network}</h4>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[550px] text-left text-xs">
                 <thead className="border-y border-slate-200 text-slate-600">
-                  <tr><th scope="col" className="p-3">Milestone</th><th scope="col" className="p-3">Released</th><th scope="col" className="p-3">Actions</th></tr>
+                  <tr>
+                    <th scope="col" className="p-3">Milestone</th>
+                    <th scope="col" className="p-3">Released</th>
+                    <th scope="col" className="p-3">Status</th>
+                    <th scope="col" className="p-3">Actions</th>
+                  </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {stageNames.map(stageName => {
-                    const recipients = getBatchReleaseRecipients(batch.profit, batch.sellers, stageName)
-                    const released = recipients.filter(row => row.stage?.status === 'Released').length
-                    const pending = recipients.length - released
-                    const blocked = profitUnavailable ? 'Refresh Company Profit before continuing.'
-                      : historical ? (recipients.some(row => !row.stage) ? 'At least one recipient has no matching milestone.' : '')
-                        : releaseAllBlockedReason(recipients, releaseDay)
+                  {milestones.map(({ stageName, recipients }, index) => {
+                    const pending = recipients.filter(row => row.stage?.status !== 'Released')
+                    const released = recipients.length - pending.length
+                    const { status, reason: blocked } = getMilestoneStatus(pending, milestones.slice(0, index), {
+                      historical, releaseDay, profitUnavailable,
+                    })
                     return (
                       <tr key={stageName}>
                         <th scope="row" className="p-3 font-bold text-slate-950">{stageName}</th>
                         <td className="p-3 text-slate-600">{released} of {recipients.length}</td>
+                        <td className="p-3"><CommissionReleaseStatusPill status={status} /></td>
                         <td className="p-3">
                           <div className="flex flex-wrap gap-2">
-                            {canRelease && pending > 0 && (
+                            {canRelease && pending.length > 0 && (
                               <button type="button" disabled={Boolean(blocked)} title={blocked || undefined}
                                 onClick={() => setReleaseChoice({ batch, stageName, releaseDay })}
                                 className="rounded-lg bg-emerald-700 px-3 py-1.5 font-black text-white disabled:cursor-not-allowed disabled:bg-slate-300">
@@ -108,7 +145,7 @@ export default function CommissionBatchActionsPanel({ commissionGroup, sellers, 
                               </button>
                             )}
                           </div>
-                          {canRelease && pending > 0 && blocked && <p className="mt-1 text-slate-600">{blocked}</p>}
+                          {canRelease && pending.length > 0 && blocked && <p className="mt-1 text-slate-600">{blocked}</p>}
                         </td>
                       </tr>
                     )
