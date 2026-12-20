@@ -1,4 +1,4 @@
-import { formatPhilippineCalendarDate } from '../../../../utils/formatDateTime'
+import { formatPhilippineCalendarDate, formatPhilippineDateTime } from '../../../../utils/formatDateTime'
 import { locksSoaFirstDueDate } from '../../../../utils/soaFirstDueDate'
 import { getListingPricingForMode } from '../../../../utils/listingPricing.js'
 import { useEffect, useMemo, useState } from 'react'
@@ -163,7 +163,7 @@ const normalizePayments = (payments = [], listing = {}) => {
       payment.lot_project_payment_date ||
       '',
     verifiedBy: payment.verifiedBy || payment.verified_by || '-',
-    verifiedAt: payment.verifiedAt || payment.verified_at || '',
+    verifiedAt: formatPhilippineDateTime(payment.verifiedAt || payment.verified_at, { fallback: '', timeZoneLabel: true }),
     status: payment.status || payment.lot_project_payment_status || 'Verified',
     paymentProofCount: Number(payment.paymentProofCount ?? payment.payment_proof_count ?? 0),
     scheduleDescription: payment.scheduleDescription || payment.schedule_description || '-',
@@ -1735,7 +1735,7 @@ const PaymentsSOA = ({
                     <p className="font-semibold text-slate-700">
                       {payment.verifiedBy}
                     </p>
-                    {payment.verifiedAt && payment.verifiedAt !== '-' ? (
+                    {payment.verifiedAt ? (
                       <p className="text-xs font-semibold text-slate-500">
                         {payment.verifiedAt}
                       </p>

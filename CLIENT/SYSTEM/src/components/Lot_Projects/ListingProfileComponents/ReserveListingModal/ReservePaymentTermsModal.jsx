@@ -18,8 +18,6 @@ const AgentPicker = ({
   onSelect,
   isLoading,
   error,
-  showUnavailableSellers = false,
-  setShowUnavailableSellers = () => {},
 }) => {
   const [showResults, setShowResults] = useState(false)
   return (
@@ -38,7 +36,6 @@ const AgentPicker = ({
           className="h-11 w-full rounded-xl border border-slate-300 bg-white pl-10 pr-4 text-sm font-semibold text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-blue-400 focus:ring-4 focus:ring-blue-50"
         />
       </div>
-      <label className="flex items-center gap-2 text-xs font-semibold text-slate-600"><input type="checkbox" checked={showUnavailableSellers} onChange={event=>setShowUnavailableSellers(event.target.checked)}/> Show Unavailable Sellers</label>
 
       {selectedAgent ? (
         <div className="mt-2 flex flex-col gap-2 rounded-xl border border-blue-200 bg-blue-50 p-3 sm:flex-row sm:items-center sm:justify-between">
@@ -84,8 +81,6 @@ const ReservePaymentTermsModal = ({
   paymentForm,
   updatePaymentField,
   agents = [],
-  showUnavailableSellers = false,
-  setShowUnavailableSellers = () => {},
   selectedAgent = null,
   agentSearch = '',
   setAgentSearch,
@@ -154,7 +149,7 @@ const ReservePaymentTermsModal = ({
 
       <SectionCard title="Reservation Setup" description="All new reservations use distributed commission generation.">
         <div className="grid gap-4 md:grid-cols-2">
-          <AgentPicker agents={agents} selectedAgent={selectedAgent} selectedAgentId={paymentForm.sellerId} search={agentSearch} onSearch={setAgentSearch} onSelect={(value) => updatePaymentField('sellerId', value)} isLoading={isLoadingAgents} error={agentsError} showUnavailableSellers={showUnavailableSellers} setShowUnavailableSellers={setShowUnavailableSellers} />
+          <AgentPicker agents={agents} selectedAgent={selectedAgent} selectedAgentId={paymentForm.sellerId} search={agentSearch} onSearch={setAgentSearch} onSelect={(value) => updatePaymentField('sellerId', value)} isLoading={isLoadingAgents} error={agentsError} />
           <SelectInput label="Mode of Payment" value={paymentForm.modeOfPayment} onChange={(value) => updatePaymentField('modeOfPayment', value)}><option value="installment">Installment</option><option value="cash">Cash</option></SelectInput>
           <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4"><p className="text-xs font-black uppercase text-emerald-700">Reservation Status</p><p className="mt-1 text-sm font-black text-emerald-900">Reserved automatically after saving</p></div>
         </div>
