@@ -153,7 +153,7 @@ export default function CommissionBatchActionsPanel({ commissionGroup, sellers, 
                 </tbody>
               </table>
             </div>
-          </section>
+          </section>  
         )
       })}
       {releaseChoice && (

@@ -95,8 +95,8 @@ test('historical SOA keeps the selected account final schedule generation read-o
   assert.match(shared, /\{ includeCancelled = false \} = \{\}/);
   assert.match(shared, /\{ includeCancelled: readOnly \}/);
   assert.match(shared, /const visibleScheduleRows = readOnly/);
-  assert.match(shared, /if \(readOnly\) \{[\s\S]*totalDue: getScheduleTotalDue\(row\)/);
-  assert.match(shared, /if \(!readOnly && existingScheduleRows\.length/);
+  assert.match(shared, /if \(readOnly \|\| Number\(listingRow.soa_restructuring_version\)\) \{[\s\S]*totalDue: getScheduleTotalDue\(row\)/);
+  assert.match(shared, /if \(!readOnly && !Number\(listingRow.soa_restructuring_version\) && existingScheduleRows\.length/);
 });
 
 

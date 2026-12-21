@@ -19,10 +19,13 @@ const createUser = read('../../CLIENT/SYSTEM/src/components/System/userComponent
 const service = read('services/accessControl.service.js');
 const ALL = Object.values(PERMISSIONS);
 
-test('Super Admin and System Admin are the owner roles with every permission', () => {
+test('Super Admin and System Admin hold owner permissions with independent restructuring approval and audit', () => {
   assert.deepEqual([...OWNER_ROLES], ['super_admin', 'system_admin']);
   for (const role of OWNER_ROLES) {
-    for (const key of ALL) assert.equal(roleHasPermission({ role, permissions: [] }, key), true, `${role} ${key}`);
+    for (const key of ALL) {
+      const independent = [PERMISSIONS.SOA_RESTRUCTURING_APPROVE, PERMISSIONS.SOA_RESTRUCTURING_AUDIT].includes(key);
+      assert.equal(roleHasPermission({ role, permissions: [] }, key), !independent, `${role} ${key}`);
+    }
   }
 });
 

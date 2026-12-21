@@ -15,6 +15,7 @@ const TECHNICAL_MUTATION_PATTERNS = [
   /\/user\/reactivate\/\d+(?:\/code)?$/i,
   /\/upload-signature(?:\/|$)/i,
   /\/payments\/preview$/i,
+  /\/projects\/lot-projects\/[^/]+\/listings\/[^/]+\/soa-restructuring\/(?:preview|code)$/i,
   /\/projects\/lot-projects\/[^/]+\/listings\/[^/]+\/payments\/preflight$/i,
   /\/projects\/lot-projects\/[^/]+\/listings\/[^/]+\/payments\/\d+\/correction-code$/i,
   /\/projects\/lot-projects\/[^/]+\/listing-imports\/validate$/i,

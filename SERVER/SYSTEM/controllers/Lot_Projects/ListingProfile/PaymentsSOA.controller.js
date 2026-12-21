@@ -77,6 +77,7 @@ import {
   recomputeListingScheduleBalances,
   applyPaymentToSchedules,
   reversePaymentAllocations,
+  assertPaymentAfterSoaRestructuring,
   getPaymentById,
   getListingPenaltySnapshots,
   refreshListingPenaltyCache,
@@ -97,6 +98,7 @@ import { createPaymentStorageCode } from '../../../services/storageCodes.service
 import { syncCommissionProgressForListing } from '../../../services/commissionProgress.service.js';
 import { appendReviewEvent, assertEntityNotReviewLocked, buildReviewPayloadHash, createOperationalReview } from '../../../services/operationalReview.service.js';
 import { createProtectedChangeRequest, consumeProtectedChange } from '../../../services/protectedChange.service.js';
+import { hasFinalizedSoaContract } from '../../../services/soaRestructuring.service.js';
 import { notifyAuditors, notifyDepartmentHeads, notifySystemAdmins } from '../../../services/internalNotification.service.js';
 import { getPendingAuditCorrectionCase, advanceAuditCaseToRecheck } from '../../../services/auditCaseAuthorization.service.js';
 import { sendEmail } from '../../../services/email.service.js';
@@ -1170,6 +1172,7 @@ export const requestLotProjectPaymentCorrectionCode = async (req, res) => {
     const existingPayment = await getPaymentById(connection, project, listing, paymentId, { forUpdate: true });
     if (!existingPayment) throw createHttpError(404, 'Payment not found.');
     if (existingPayment.lot_project_payment_status !== 'Verified') throw createHttpError(409, 'Only a verified payment can be corrected or voided.');
+    await assertPaymentAfterSoaRestructuring(connection, listing, existingPayment);
 
     const body = action === 'edit' && req.body.proposed && typeof req.body.proposed === 'object'
       ? req.body.proposed
@@ -1369,6 +1372,7 @@ export const previewLotProjectListingPayment = async (req, res) => {
       if (excludePaymentId) {
         const oldPayment = await getPaymentById(connection, project, listing, excludePaymentId, { forUpdate: true });
         if (!oldPayment || oldPayment.lot_project_payment_status !== 'Verified') throw createHttpError(404, 'The payment being edited is not available.');
+        await assertPaymentAfterSoaRestructuring(connection, listing, oldPayment);
         if (paymentType === 'full_payment' || oldPayment.lot_project_payment_settlement_json) {
           if (linkedPenaltyWaiver) await cancelPaymentLinkedPenaltyWaiver(connection, linkedPenaltyWaiver);
           await connection.query("UPDATE lot_project_payments SET lot_project_payment_status = 'Cancelled' WHERE lot_project_payment_id = ?", [excludePaymentId]);
@@ -1928,6 +1932,7 @@ export const updateLotProjectListingPayment = async (req, res) => {
       }
       const headReviewReplay = await prepareHeadReviewEdit(connection, req);
       if (headReviewReplay) return { headReviewReplay };
+      await assertPaymentAfterSoaRestructuring(connection, listing, existingPayment);
       const correctionAuthorization = await requirePaymentCorrectionVerification(connection, req, {
         action: 'edit',
         listing,
@@ -2281,7 +2286,9 @@ export const updateLotProjectListingSoaTerms = async (req, res) => {
       return res.status(400).json({ message: 'Downpayment terms must be zero or greater.' });
     }
 
-    if (!Number.isInteger(monthlyTerms) || monthlyTerms < 1) {
+    const zeroTermRevision = Number(listing.soa_restructuring_version) > 0 &&
+      Number(listing.soa_monthly_terms) === 0 && monthlyTerms === 0;
+    if (!Number.isInteger(monthlyTerms) || (monthlyTerms < 1 && !zeroTermRevision)) {
       return res.status(400).json({ message: 'Monthly terms must be at least 1.' });
     }
 
@@ -2315,6 +2322,9 @@ export const updateLotProjectListingSoaTerms = async (req, res) => {
       Number(isHistoricalEntry) !== Number(currentHistoricalEntry);
     const firstDueDateChanged = firstDueDate !== currentFirstDueDate;
     const structuralTermsChanged = otherStructuralTermsChanged || firstDueDateChanged;
+    if (structuralTermsChanged && (Number(listing.soa_restructuring_version) || await hasFinalizedSoaContract(connection, listing))) {
+      return res.status(409).json({ message: 'Request SOA Restructuring to change the authorized installment schedule.' });
+    }
     const penaltyTermsChanged =
       !sameNumber(dailyPenaltyRate, listing.soa_penalty_rate_percent) ||
       Number(penaltyGraceDays) !== Number(listing.soa_penalty_grace_days ?? 0) ||
@@ -3067,6 +3077,7 @@ export const deleteLotProjectListingPayment = async (req, res) => {
       if (existingPayment.lot_project_payment_status !== 'Verified') {
         throw createHttpError(409, 'This payment is no longer verified and cannot be voided again.');
       }
+      await assertPaymentAfterSoaRestructuring(connection, listing, existingPayment);
       const correctionAuthorization = await requirePaymentCorrectionVerification(connection, req, {
         action: 'void',
         listing,

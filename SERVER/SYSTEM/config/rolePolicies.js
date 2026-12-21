@@ -8,6 +8,7 @@ import {
   ROLE_DEFAULT_EDITABLE_ROLES,
   SYSTEM_ADMIN_MANAGEABLE_ROLES,
   getAuditorEnforcedPermissions,
+  roleHasPermission,
 } from './permissions.js';
 import { RECOMMENDED_ROLE_PERMISSIONS } from './recommendedRolePermissions.js';
 
@@ -25,7 +26,8 @@ const headRequired = Object.freeze([
 ]);
 
 // Permission model (2026-10-06):
-// - Super Admin and System Admin are owner-level accounts with every permission.
+// - Super Admin and system_admin are owner-level. SOA Restructuring approval
+//   and audit follow the independent Accounting Head and Auditor assignments.
 // - Every other role (Auditor, Staff, Head) uses the same model: any permission
 //   can be granted, the role default is only the pre-filled starting point, and
 //   anything beyond the default is shown as a warning, never blocked.
@@ -37,7 +39,7 @@ const headRequired = Object.freeze([
 const staffBaseline = [];
 
 const recommendedForRole = (role) => {
-  if (role === 'system_admin') return [...allPermissionKeys];
+  if (OWNER_ROLES.includes(role)) return allPermissionKeys.filter((key) => roleHasPermission(role, key));
   if (role === 'auditor') return [...getAuditorEnforcedPermissions(), ...(RECOMMENDED_ROLE_PERMISSIONS.auditor || [])];
   if (DEPARTMENT_STAFF_ROLES.includes(role)) return [...staffBaseline, ...(RECOMMENDED_ROLE_PERMISSIONS[role] || [])];
   if (DEPARTMENT_HEAD_ROLES.includes(role)) {
@@ -68,7 +70,7 @@ export const getStaticRolePolicy = (role) => {
     parentRole: null,
     // Nothing is locked or restricted for any role any more.
     ceiling: known || fullAccess ? [...allPermissionKeys] : [],
-    required: fullAccess ? [...allPermissionKeys] : [],
+    required: fullAccess ? recommendedForRole(normalizedRole) : [],
     recommended: unique(recommendedForRole(normalizedRole)).filter((key) => allPermissionSet.has(key)),
     ownerLevel: fullAccess ? [] : [...ownerLevelPermissions],
     fullAccess,

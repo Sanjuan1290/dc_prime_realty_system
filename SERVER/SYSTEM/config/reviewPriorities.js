@@ -3,6 +3,7 @@ export const AUDIT_CASE_SEVERITIES = Object.freeze(['low', 'moderate', 'high']);
 
 // Classify transaction risk independently of required approvals or workflow status.
 export const REVIEW_ACTION_PRIORITIES = Object.freeze({
+  'soa.restructure': 'high',
   'payment.create': 'normal',
   'payment.create_with_penalty_waiver': 'high',
   'payment.full_settlement_charge_review': 'high',

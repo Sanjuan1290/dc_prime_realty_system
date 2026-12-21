@@ -12,10 +12,11 @@ import { getStaticRolePolicy } from '../config/rolePolicies.js';
 // 2026-10-06 policy change: System Admin is owner-level (full access). Auditor
 // uses the same adjustable model as every other non-owner role: its default is
 // the core read-only + audit workflow set, and anything else is a flagged grant.
-test('System Admin is owner-level with every permission', () => {
+test('System Admin is owner-level with independent restructuring approval and audit', () => {
   const policy = getStaticRolePolicy('system_admin');
   assert.equal(policy.fullAccess, true);
-  for (const key of Object.values(PERMISSIONS)) assert.ok(policy.required.includes(key), key);
+  const independent = [PERMISSIONS.SOA_RESTRUCTURING_APPROVE, PERMISSIONS.SOA_RESTRUCTURING_AUDIT];
+  for (const key of Object.values(PERMISSIONS)) assert.equal(policy.required.includes(key), !independent.includes(key), key);
 });
 
 test('Auditor default is the core read-only and audit workflow set; every permission is adjustable', () => {
@@ -25,7 +26,8 @@ test('Auditor default is the core read-only and audit workflow set; every permis
   assert.ok(core.has(PERMISSIONS.LOT_PAYMENTS_VIEW));
   assert.ok(core.has(PERMISSIONS.WORKFLOW_AUDIT_CASE_CREATE));
   assert.ok(optional.has(PERMISSIONS.SYSTEM_REPORTS_EXPORT));
-  assert.deepEqual(new Set(policy.recommended), core);
+  assert.deepEqual(new Set(policy.recommended), new Set([...core,
+    PERMISSIONS.SOA_RESTRUCTURING_HISTORY, PERMISSIONS.SOA_RESTRUCTURING_AUDIT]));
   assert.equal(policy.required.length, 0);
   assert.deepEqual(new Set(policy.ceiling), new Set(Object.values(PERMISSIONS)));
   assert.equal(policy.recommended.includes(PERMISSIONS.LOT_PAYMENTS_EDIT), false);

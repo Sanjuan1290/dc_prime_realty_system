@@ -220,6 +220,9 @@ const getCorrectionSafety = async (connection, bundle) => {
   if (String(bundle.account_status || '') !== 'active') {
     hardReasons.push('Only an active buyer account can use Administrative Reservation Correction.')
   }
+  if (Number(bundle.soa_restructuring_version)) {
+    hardReasons.push('This account has an authorized SOA revision and cannot use a reservation correction that replaces its schedule.')
+  }
   if (String(bundle.lot_project_client_profile_status || '') !== 'active') {
     hardReasons.push('The current buyer profile is not active.')
   }

@@ -19,7 +19,10 @@ const keptKeys = (role) => {
 
 test('cleanup never removes a key from the Auditor default, and Batch 10 later drops the System Admin template', () => {
   const kept = keptKeys('auditor');
-  for (const key of getStaticRolePolicy('auditor').recommended) assert.ok(kept.has(key), `auditor keeps ${key}`);
+  const laterGrants = [PERMISSIONS.SOA_RESTRUCTURING_HISTORY, PERMISSIONS.SOA_RESTRUCTURING_AUDIT];
+  for (const key of getStaticRolePolicy('auditor').recommended.filter((key) => !laterGrants.includes(key))) {
+    assert.ok(kept.has(key), `auditor keeps ${key}`);
+  }
   const batch10 = read('migrations/20261006_batch10_single_permission_model.sql');
   assert.match(batch10, /DELETE FROM role_permission_defaults WHERE role = 'system_admin';/);
 });

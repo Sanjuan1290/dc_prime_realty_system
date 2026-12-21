@@ -472,6 +472,8 @@ export const getLotProjectDashboard = async (req, res) => {
       && await columnExists(connection, 'lot_project_client_profiles', 'soa_dp_discount_amount');
     const hasStoredScheduleDiscount = hasExactDownpaymentDiscount && hasSchedules
       && await columnExists(connection, 'lot_project_payment_schedules', 'discount_amount');
+    const hasRevisedScheduleDiscount = hasStoredScheduleDiscount
+      && await columnExists(connection, 'lot_project_payment_schedules', 'soa_created_in_version');
     const hasScheduleAccountId = hasSchedules
       && await columnExists(connection, 'lot_project_payment_schedules', 'lot_project_account_id');
     const hasPaymentAccountId = hasPayments
@@ -752,12 +754,14 @@ export const getLotProjectDashboard = async (req, res) => {
     const expectedDownpaymentDiscountSql = `ROUND(${expectedDownpaymentGrossSql} * (COALESCE(cp.soa_dp_discount_percentage, 0) / 100), 2)`;
     const expectedDownpaymentNetSql = `ROUND(${expectedDownpaymentGrossSql} - ${expectedDownpaymentDiscountSql}, 2)`;
     const dueDiscountExpr = `CASE
+      ${hasRevisedScheduleDiscount ? 'WHEN s.soa_created_in_version IS NOT NULL THEN COALESCE(s.discount_amount, 0)' : ''}
       ${hasStoredScheduleDiscount ? `WHEN ${downpaymentRowSql} AND cp.soa_dp_discount_amount IS NOT NULL THEN COALESCE(s.discount_amount, 0)` : ''}
       WHEN ${downpaymentRowSql} AND COALESCE(cp.soa_dp_discount_percentage, 0) > 0
         THEN ${expectedDownpaymentDiscountSql}
       ELSE 0
     END`;
     const dueCashRequiredExpr = `CASE
+      ${hasRevisedScheduleDiscount ? 'WHEN s.soa_created_in_version IS NOT NULL THEN GREATEST(s.due_amount - COALESCE(s.discount_amount, 0), 0) + s.penalty_amount' : ''}
       ${hasStoredScheduleDiscount ? `WHEN ${downpaymentRowSql} AND cp.soa_dp_discount_amount IS NOT NULL
         THEN GREATEST(s.due_amount - COALESCE(s.discount_amount, 0), 0) + s.penalty_amount` : ''}
       WHEN ${downpaymentRowSql} AND COALESCE(cp.soa_dp_discount_percentage, 0) > 0
@@ -1254,6 +1258,7 @@ export const getLotProjectDashboard = async (req, res) => {
     END`;
     const recentDpGrossPerRowExpr = `ROUND(GREATEST(${recentDpTargetExpr} - (${recentReservationDpCreditExpr}), 0) / GREATEST(COALESCE(cp2.soa_downpayment_terms, 0), 1), 2)`;
     const recentScheduleOutstandingExpr = `GREATEST((CASE
+      ${hasRevisedScheduleDiscount ? 'WHEN s.soa_created_in_version IS NOT NULL THEN GREATEST(s.due_amount - COALESCE(s.discount_amount, 0), 0) + s.penalty_amount' : ''}
       ${hasStoredScheduleDiscount ? `WHEN ${downpaymentRowSql} AND cp2.soa_dp_discount_amount IS NOT NULL
         THEN GREATEST(s.due_amount - COALESCE(s.discount_amount, 0), 0) + s.penalty_amount` : ''}
       WHEN (LOWER(s.description) LIKE '%downpayment%' OR LOWER(s.description) LIKE '%down payment%')

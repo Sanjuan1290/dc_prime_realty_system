@@ -24,6 +24,7 @@ import {
 } from 'react-icons/fi'
 import StatusAlert from '../../components/Shared/StatusAlert'
 import ReviewFormComparison from '../../components/Shared/ReviewFormComparison'
+import SoaRestructuringComparison, { SoaRestructuringEvidence, SoaRestructuringSchedule } from '../../components/Shared/SoaRestructuringComparison'
 import ReviewVersionedSpecial from '../../components/Shared/ReviewVersionedSpecial'
 import ReviewSensitiveActionSummary from '../../components/Shared/ReviewSensitiveActionSummary'
 import PaymentProofReviewFiles from '../../components/Shared/PaymentProofReviewFiles'
@@ -406,7 +407,7 @@ export const ReviewDetails = ({ reviewId, onClose, onChanged }) => {
   const reviewSnapshotHidden = (key) => isTechnicalSnapshotField(key)
     || (reviewActionKey === 'payment.create' && ['paymentId', 'listingId'].includes(key))
     || (reviewActionKey === 'payment_proof.verify' && ['paymentId', 'listingId', 'proofId', 'proofSequence', 'proofStatus', 'malwareScanStatus'].includes(key))
-  const recordActionLabel = review?.entity_type === 'lot_project_payment'
+  const recordActionLabel = reviewActionKey === 'soa.restructure' ? 'Open Buyer SOA' : review?.entity_type === 'lot_project_payment'
     ? 'Open Payment for Controlled Correction'
     : review?.entity_type === 'lot_project_reservation'
       ? 'Open Reservation Correction'
@@ -502,7 +503,12 @@ export const ReviewDetails = ({ reviewId, onClose, onChanged }) => {
         {!canAct ? <StatusAlert type="info" title="View only" message={review.status==='pending_auditor_recheck' ? 'This case is awaiting Auditor verification. The Auditor can close it or return it if more work is needed.' : review.status === 'closed' || review.status === 'auditor_verified' ? 'This review is complete. Nothing else is needed from anyone.' : `This review is now at "${reviewStatusLabel(review.status)}". Nothing is waiting on your account, so it is shown for reference only.`} /> : null}
         {review.entityExists === false ? <StatusAlert type="info" title="Current record unavailable" message="We could not open the current record. The saved review details below are still available. This does not necessarily mean the record was deleted." /> : null}
         {review.status === 'returned_for_correction' ? <section className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-950"><div className="flex items-start gap-3"><FiAlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" /><div className="min-w-0 flex-1"><p className="font-black">Correction required — action needed</p><p className="mt-1 text-sm font-semibold leading-6 text-amber-900">Your Department Head returned this record for correction. The record remains editable by authorized users. The original Staff member should correct the issue, then resubmit this Review to the Head. If the original operation cannot be edited in place, use a permitted follow-up action and record what you changed. Changes are tracked in Audit Logs.</p>{latestCorrectionRequest?.message ? <div className="mt-3 rounded-xl border border-amber-200 bg-white/80 p-3"><p className="text-xs font-black uppercase tracking-wide text-amber-700">What needs to be corrected</p><p className="mt-1 whitespace-pre-wrap text-sm font-semibold text-amber-950">{latestCorrectionRequest.message}</p><p className="mt-2 text-xs font-semibold text-amber-700">Returned by {latestCorrectionRequest.actor_name || ROLE_LABELS[latestCorrectionRequest.actor_role] || 'Department Head'} · {fmtDate(latestCorrectionRequest.created_at)}</p></div> : null}</div></div></section> : null}
-        <div id="review-changes" className="scroll-mt-24">{isNetworkImportReview && Number(review.revision || 1) <= 1 ? <ReviewVersionedSpecial beforeValue={review.before_snapshot_json} afterValue={review.after_snapshot_json} events={review.events || []} revision={review.revision} actionKey={reviewActionKey}>
+        <div id="review-changes" className="scroll-mt-24">{reviewActionKey === 'soa.restructure' ? <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4">
+          <h3 className="font-black">SOA Version {after.version} · {after.requestNumber}</h3>
+          <SoaRestructuringComparison before={before} after={after}/>
+          <SoaRestructuringEvidence proposal={after.proposal}/>
+          <SoaRestructuringSchedule review={after}/>
+        </section> : isNetworkImportReview && Number(review.revision || 1) <= 1 ? <ReviewVersionedSpecial beforeValue={review.before_snapshot_json} afterValue={review.after_snapshot_json} events={review.events || []} revision={review.revision} actionKey={reviewActionKey}>
           {() => <section className="rounded-2xl border border-slate-200 bg-white p-4"><h3 className="mb-3 font-black">Before &amp; After</h3><NetworkImportReviewSummary before={before} after={after}/></section>}
         </ReviewVersionedSpecial> : ['seller.manager_replace','commission.assigned_seller_change'].includes(reviewActionKey) || isNetworkImportReview ? <ReviewVersionedSpecial
           beforeValue={review.before_snapshot_json} afterValue={review.after_snapshot_json}

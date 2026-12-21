@@ -11,13 +11,14 @@ import {
 
 const admin = { role: 'system_admin', permissions: [] };
 const superAdmin = { role: 'super_admin', permissions: [] };
+const independent = new Set([PERMISSIONS.SOA_RESTRUCTURING_APPROVE, PERMISSIONS.SOA_RESTRUCTURING_AUDIT]);
 
 // 2026-10-06 rule change: System Admin is owner-level (same access as Super Admin)
 // and only differs in which accounts it may create or manage.
-test('System Admin is owner-level and holds every permission regardless of stored rows', () => {
+test('Owners hold their permissions independently of stored rows', () => {
   for (const permission of Object.values(PERMISSIONS)) {
-    assert.equal(roleHasPermission(admin, permission), true, permission);
-    assert.equal(roleHasPermission(superAdmin, permission), true, permission);
+    assert.equal(roleHasPermission(admin, permission), !independent.has(permission), permission);
+    assert.equal(roleHasPermission(superAdmin, permission), !independent.has(permission), permission);
   }
   assert.equal(isFullAccessAdministrator(admin), true);
   assert.equal(isFullAccessAdministrator(superAdmin), true);
@@ -50,9 +51,9 @@ test('System Admin manages every non-owner account but never Super Admin or Syst
   assert.equal(canActorChangeUserRole(manager, 'sales_agent', 'unit_manager'), true);
 });
 
-test('Super Admin retains every permission and owner-only account authority', () => {
+test('Super Admin retains owner permissions and owner-only account authority', () => {
   for (const permission of Object.values(PERMISSIONS)) {
-    assert.equal(roleHasPermission(superAdmin, permission), true, permission);
+    assert.equal(roleHasPermission(superAdmin, permission), !independent.has(permission), permission);
   }
 
   assert.equal(isFullAccessAdministrator(superAdmin), true);

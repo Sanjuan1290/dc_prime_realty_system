@@ -78,6 +78,7 @@ import {
 import { writeAuditLog } from '../../System/auditLogs.controller.js';
 import { PERMISSIONS, roleHasPermission } from '../../../config/permissions.js';
 import { buildAccountFinancialSnapshot } from '../../../services/accountFinancialSnapshot.service.js';
+import { hasFinalizedSoaContract } from '../../../services/soaRestructuring.service.js';
 import { buildAccountContext } from '../../../services/accountContext.service.js';
 import { loadNetworkCompanyProfitSummary } from '../../../services/networkCompanyProfit.service.js';
 import {
@@ -233,7 +234,9 @@ const applyActualPaymentStateToListing = (listing = {}, soaRows = []) => {
   if (!soaRows.length) return listing;
 
   const lastRow = soaRows[soaRows.length - 1] || {};
-  const actualRemainingBalance = roundMoneyValue(Number(lastRow.endingBalance || 0));
+  const actualRemainingBalance = roundMoneyValue(soaRows.some((row) => row.principalOutstanding !== undefined)
+    ? soaRows.filter((row) => row.status !== 'Cancelled').reduce((sum, row) => sum + Number(row.principalOutstanding || 0), 0)
+    : Number(lastRow.endingBalance || 0));
   const unpaidScheduledDue = roundMoneyValue(
     soaRows.reduce((sum, row) => sum + getRowUnpaidAmount(row), 0)
   );
@@ -932,6 +935,10 @@ export const getLotProjectListingProfile = async (req, res) => {
       mapProfileListing(row, project, documents),
       soaRows
     );
+    if (canViewPayments && selectedAccountId && !readOnly) {
+      mappedListing.soaStructureLocked = Boolean(Number(row.soa_restructuring_version) ||
+        await hasFinalizedSoaContract(connection, row));
+    }
 
     if (readOnly) {
       const accountStatusLabel = getBuyerAccountStatusLabel(row.account_status);

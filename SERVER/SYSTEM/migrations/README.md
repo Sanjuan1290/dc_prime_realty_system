@@ -6,6 +6,12 @@ These files are historical schema/data migrations for existing D&C Prime Realty 
 
 Apply unapplied migrations in filename/date order. Always back up the database first and read each migration header before running it.
 
+## SOA Restructuring (2026-12-21)
+
+Apply [20261221_soa_restructuring.sql](20261221_soa_restructuring.sql) before enabling the updated System client and server. It adds versioned SOA records and markers for revised installments, and seeds the new Payments & SOA permissions. Existing custom permission keys stay in place. Accounting Staff and Accounting Heads start with request access disabled.
+
+Each revision stores the approved proposal and both schedules under the existing buyer account. Old installments that the revision replaces stay in the database. Revised installments share the existing generation so payment servicing, dashboards and statements read them alongside retained installments. The saved revision is the starting point for later payment allocation replay.
+
 ## Lot listing classification (2026-11-30)
 
 Apply `20261130_lot_listing_classification.sql` before deploying lot classification. It adds a nullable classification column for manual listings, Excel imports, bulk edits, and Offer to Buy printouts. Existing lots start with a blank classification.

@@ -1,6 +1,6 @@
 import { isOwnerAdministrator } from '../config/permissions.js';
 import crypto from 'node:crypto';
-import { DEPARTMENT_HEAD_ROLE, DEPARTMENT_STAFF_ROLES, getRoleDepartment } from '../config/permissions.js';
+import { DEPARTMENT_HEAD_ROLE, DEPARTMENT_STAFF_ROLES, getRoleDepartment, PERMISSIONS } from '../config/permissions.js';
 import { createInternalNotifications, notifyAuditors, notifyDepartmentHeads, settleReviewNotifications } from './internalNotification.service.js';
 import { assertRegisteredReviewAction, getReviewActionLabel } from '../config/reviewActions.js';
 import { capturePaymentSchedule } from './paymentReviewSchedule.service.js';
@@ -138,14 +138,14 @@ export const createOperationalReview = async (connection, {
 
   const isEmergency = isOwnerAdministrator(actor);
   const isDepartmentHead = actor.role === expectedHeadRole;
-  const preApprovedHeadId = isEmergency ? 0 : Number(headPreApprovedByUserId || 0);
+  const preApprovedHeadId = isEmergency && !reviewAction.honorLinkedHeadApproval ? 0 : Number(headPreApprovedByUserId || 0);
 
   // One completed individual operation creates one individual review. Explicit
   // returned/case corrections use their existing review and append a version.
   // Super Admin direct entries skip Department Head self-review and go straight
   // to independent audit. The persisted approval_type value is retained for
   // backward compatibility with existing Audit Case responder logic.
-  const approvalType = isEmergency
+  const approvalType = isEmergency && !preApprovedHeadId
     ? REVIEW_APPROVAL_TYPES.EMERGENCY_SUPER_ADMIN
     : isDepartmentHead
       ? REVIEW_APPROVAL_TYPES.HEAD_SELF
@@ -182,7 +182,8 @@ export const createOperationalReview = async (connection, {
       [REVIEW_APPROVAL_TYPES.HEAD_SELF]: `${number} was completed by the ${expectedHeadRole.replaceAll('_',' ')} and is queued for independent audit.`,
       [REVIEW_APPROVAL_TYPES.DIRECT_AUDIT]: `${number} was completed and is queued for independent audit.`,
     }[approvalType];
-    await notifyAuditors(connection, { reviewId, title: `Post-action audit queued · ${entityLabel || entityType}`, message });
+    await notifyAuditors(connection, { reviewId, title: `Post-action audit queued · ${entityLabel || entityType}`, message,
+      permissionKey: actionKey === 'soa.restructure' ? PERMISSIONS.SOA_RESTRUCTURING_AUDIT : undefined });
   } else {
     const recipients = await notifyDepartmentHeads(connection, { department, projectId, reviewId, title: `Post-action department check queued · ${entityLabel || entityType}`, message: `${number} is already completed and is waiting for the ${department} Head's post-action check.` });
     if (!recipients.length) {

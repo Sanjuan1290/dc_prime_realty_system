@@ -12,6 +12,7 @@ import {
 } from '../config/rolePolicies.js';
 
 const validPermissionKeys = new Set(Object.values(PERMISSIONS));
+const ownerPermissionKeys = (role) => Object.values(PERMISSIONS).filter((key) => roleHasPermission(role, key));
 
 export const normalizePermissionKeys = (values = []) => [...new Set((Array.isArray(values) ? values : [])
   .map((value) => String(value || '').trim())
@@ -67,7 +68,7 @@ const getDirectUserPermissionKeys = async (userId, connection = db) => {
 // no runtime inheritance and nothing is force-added.
 export const getRoleDefaultPermissionKeys = async (role, connection = db) => {
   const normalizedRole = String(role || '');
-  if (OWNER_ROLES.includes(normalizedRole)) return Object.values(PERMISSIONS).sort();
+  if (OWNER_ROLES.includes(normalizedRole)) return ownerPermissionKeys(normalizedRole).sort();
   if (!CONFIGURABLE_SYSTEM_ROLES.includes(normalizedRole)) return [];
   const direct = await getDirectRoleDefaultPermissionKeys(normalizedRole, connection);
   return filterToRoleCeiling(normalizedRole, direct).sort();
@@ -78,7 +79,7 @@ export const getUserPermissionKeys = async (userId, connection = db) => {
   if (!id) return [];
   const identity = await loadUserRole(connection, id);
   if (!identity || identity.status !== 'active') return [];
-  if (OWNER_ROLES.includes(identity.role)) return Object.values(PERMISSIONS);
+  if (OWNER_ROLES.includes(identity.role)) return ownerPermissionKeys(identity.role);
   const direct = await getDirectUserPermissionKeys(id, connection);
   return filterToRoleCeiling(identity.role, direct).sort();
 };
@@ -96,7 +97,7 @@ export const replaceUserPermissions = async (connection, {
   if (OWNER_ROLES.includes(identity.role)) {
     // Owner accounts have full access; no per-account rows are kept.
     await connection.query('DELETE FROM user_permissions WHERE user_id = ?', [id]);
-    return Object.values(PERMISSIONS);
+    return ownerPermissionKeys(identity.role);
   }
   if (!CONFIGURABLE_SYSTEM_ROLES.includes(identity.role)) {
     throw Object.assign(new Error('This account does not use configurable system permissions.'), { statusCode: 400 });
@@ -168,7 +169,7 @@ export const getRolePolicyForAccessControl = async (role, connection = db) => {
 
 export const hydrateUserPermissions = async (user, connection = db) => {
   if (!user) return user;
-  if (OWNER_ROLES.includes(String(user.role))) return { ...user, permissions: Object.values(PERMISSIONS) };
+  if (OWNER_ROLES.includes(String(user.role))) return { ...user, permissions: ownerPermissionKeys(user.role) };
   return { ...user, permissions: await getUserPermissionKeys(user.id, connection) };
 };
 

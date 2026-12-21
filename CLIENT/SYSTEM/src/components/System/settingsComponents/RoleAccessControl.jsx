@@ -101,7 +101,7 @@ const RoleAccessControl = () => {
 
   return <section className="rounded-3xl border border-slate-200 bg-white p-5 pb-0 shadow-sm">
     {/* The page card above already carries the "Role & Access Control" title (plan item 31). */}
-    <p className="text-sm font-semibold text-slate-500">Role defaults are the starting permissions for new accounts. Any permission, including permissions from other departments, can be added to any role; anything beyond the role default is flagged as Outside normal role. Super Admin and System Admin always have full access.</p>
+    <p className="text-sm font-semibold text-slate-500">Role defaults are the starting permissions for new accounts. General permissions, including permissions from other departments, can be added to any role with configurable access. Additional grants appear as Outside normal role. Super Admin and System Admin always have full access to owner actions. SOA Restructuring follows the role assignments listed under Payments &amp; SOA.</p>
     {alert ? <div className="mt-4"><StatusAlert type={alert.type} message={alert.message} onClose={alert.type === 'loading' ? undefined : () => setAlert(null)} /></div> : null}
     {isLoading ? <div className="mt-4"><StatusAlert type="loading" message="Loading role defaults..." /></div> : null}
     {isError ? <div className="mt-4"><StatusAlert type="error" message={error?.message || 'Failed to load role defaults.'} /></div> : null}
@@ -117,7 +117,11 @@ const RoleAccessControl = () => {
         <span className="flex gap-2"><button type="button" onClick={() => setPendingRole(null)} className="h-10 rounded-xl border border-amber-300 bg-white px-4 font-black">Keep editing</button><button type="button" onClick={discardAndSwitch} className="h-10 rounded-xl bg-amber-600 px-4 font-black text-white">Discard and switch</button></span>
       </div> : null}
 
-      {OWNER_ROLES.includes(role) ? <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-emerald-900"><p className="text-lg font-black">Full System Access</p><p className="mt-1 text-sm font-semibold">{role === 'super_admin' ? 'Super Admin is the owner account and has every permission in the system.' : 'System Admin runs the system on the owner\'s behalf and has every permission in the system. Only Super Admin can create or manage System Admin accounts.'}</p></div> : <>
+      {OWNER_ROLES.includes(role) ? <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-emerald-900"><p className="text-lg font-black">Full System Access</p>
+        <p className="mt-1 text-sm font-semibold">Owners can view restructuring history, submit requests, authorize them by email, and apply approved revisions.</p>
+        <p className="mt-1 text-sm font-semibold">Accounting Heads decide APR requests. Auditors review applied revisions.</p>
+        {role === 'system_admin' && <p className="mt-1 text-sm font-semibold">Only Super Admin can create or manage System Admin accounts.</p>}
+      </div> : <>
         <div className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200 pb-4">
           <div>
             <p className="text-xs font-black uppercase tracking-wide text-slate-400">{editable ? 'Editing' : 'Viewing'}</p>

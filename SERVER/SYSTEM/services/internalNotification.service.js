@@ -140,7 +140,7 @@ export const createInternalNotifications = async (connection, {
   return ids;
 };
 
-export const getEligibleRoleUserIds = async (connection, { role, projectId = null }) => {
+export const getEligibleRoleUserIds = async (connection, { role, projectId = null, permissionKey = null }) => {
   const pid = Number(projectId || 0);
   const params = [role];
   const projectClause = pid ? `AND (
@@ -149,22 +149,25 @@ export const getEligibleRoleUserIds = async (connection, { role, projectId = nul
     OR EXISTS (SELECT 1 FROM user_project_access upa WHERE upa.user_id = u.id AND upa.lot_project_id = ?)
   )` : '';
   if (pid) params.push(pid);
+  const permissionClause = permissionKey
+    ? 'AND EXISTS (SELECT 1 FROM user_permissions perm WHERE perm.user_id=u.id AND perm.permission_key=? AND perm.allowed=1)' : '';
+  if (permissionKey) params.push(permissionKey);
   const [rows] = await connection.query(
-    `SELECT u.id FROM users u WHERE u.role = ? AND u.status = 'active' AND COALESCE(u.can_login,1) = 1 ${projectClause} ORDER BY u.id`,
+    `SELECT u.id FROM users u WHERE u.role = ? AND u.status = 'active' AND COALESCE(u.can_login,1) = 1 ${projectClause} ${permissionClause} ORDER BY u.id`,
     params
   );
   return rows.map((row) => Number(row.id)).filter(Boolean);
 };
 
-export const notifyDepartmentHeads = async (connection, { department, projectId, reviewId, title, message }) => {
+export const notifyDepartmentHeads = async (connection, { department, projectId, reviewId, title, message, permissionKey, excludeUserIds = [] }) => {
   const role = DEPARTMENT_HEAD_ROLE[department];
   if (!role) return [];
-  const userIds = await getEligibleRoleUserIds(connection, { role, projectId });
-  return createInternalNotifications(connection, { userIds, type: 'department_review_required', title, message, reviewId });
+  const userIds = await getEligibleRoleUserIds(connection, { role, projectId, permissionKey });
+  return createInternalNotifications(connection, { userIds: userIds.filter(id => !excludeUserIds.includes(id)), type: 'department_review_required', title, message, reviewId });
 };
 
-export const notifyAuditors = async (connection, { reviewId, auditCaseId = null, type = 'audit_review_required', title, message, excludeUserIds = [] }) => {
-  const userIds = await getEligibleRoleUserIds(connection, { role: 'auditor' });
+export const notifyAuditors = async (connection, { reviewId, auditCaseId = null, type = 'audit_review_required', title, message, excludeUserIds = [], permissionKey }) => {
+  const userIds = await getEligibleRoleUserIds(connection, { role: 'auditor', permissionKey });
   return createInternalNotifications(connection, { userIds: userIds.filter(id => !excludeUserIds.includes(Number(id))), type, title, message, reviewId, auditCaseId });
 };
 

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { DEPARTMENT_HEAD_ROLE, DEPARTMENT_STAFF_ROLES, getRoleDepartment } from '../config/permissions.js';
+import { DEPARTMENT_HEAD_ROLE, DEPARTMENT_STAFF_ROLES, getRoleDepartment, PERMISSIONS, roleHasPermission } from '../config/permissions.js';
 import {
   createOperationalReview, resubmitReturnedOperationalReview,
   assertEntityNotReviewLocked, getOperationalReviewForUpdate,
@@ -17,7 +17,8 @@ const loadHandlers = (db, auditWrites = []) => {
     .replace(/^import[\s\S]*?from\s+['"][^'"]+['"];?\s*/gm, '\n')
     .replace(/^export const /gm, 'const ');
   const names = {
-    db, DEPARTMENT_HEAD_ROLE, DEPARTMENT_STAFF_ROLES, getRoleDepartment,
+    db, DEPARTMENT_HEAD_ROLE, DEPARTMENT_STAFF_ROLES, getRoleDepartment, PERMISSIONS, roleHasPermission,
+    SOA_RESTRUCTURING_ACTION: 'soa.restructure',
     getOperationalReviewForUpdate, appendReviewEvent, canActorSeeReview, confirmDepartmentHeadReview,
     createInternalNotifications, notifyAuditors, REVIEW_ACTION_NOTIFICATION_STAGES, activeNotificationSql,
     writeAuditLog: async (_db, _req, entry) => { auditWrites.push(entry); },

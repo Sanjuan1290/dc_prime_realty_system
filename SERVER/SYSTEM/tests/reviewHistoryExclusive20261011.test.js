@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import * as filters from '../services/reviewQueueFilters.service.js'
+import { PERMISSIONS, roleHasPermission } from '../config/permissions.js'
 
 const read = (relativePath) => readFileSync(new URL(`../../../${relativePath}`, import.meta.url), 'utf8')
 const source = read('SERVER/SYSTEM/controllers/System/workflow.controller.js')
@@ -19,7 +20,7 @@ const roles = {
   marketing_staff: { id: 49, role: 'marketing_staff' },
   sales_staff: { id: 50, role: 'sales_staff' },
   accounting_staff: { id: 51, role: 'accounting_staff' },
-  auditor: { id: 43, role: 'auditor' },
+  auditor: { id: 43, role: 'auditor', permissions: [PERMISSIONS.SOA_RESTRUCTURING_HISTORY, PERMISSIONS.SOA_RESTRUCTURING_AUDIT] },
   system_admin: { id: 44, role: 'system_admin' },
   super_admin: { id: 45, role: 'super_admin' },
 }
@@ -33,7 +34,8 @@ function extractBlock(start, end) {
   return source.slice(a, b)
 }
 
-const makeFunctions = new Function('DEPARTMENT_STAFF_ROLES', 'DEPARTMENT_HEAD_ROLE', 'getRoleDepartment', 'db', 'pageValues', 'getReviewActionLabel', 'errorMessage', ...Object.keys(filters), `
+const makeFunctions = new Function('DEPARTMENT_STAFF_ROLES', 'DEPARTMENT_HEAD_ROLE', 'getRoleDepartment', 'db', 'pageValues', 'getReviewActionLabel', 'errorMessage', 'PERMISSIONS', 'roleHasPermission', 'SOA_RESTRUCTURING_ACTION', ...Object.keys(filters), `
+  ${extractBlock('const hideRestrictedAudit =', 'const pageValues =')}
   ${extractBlock('const reviewQueueWhere =', 'const canActorOpenReview =')}
   ${extractBlock('const AUDIT_STAGE_STATUSES =', '// Internal Notifications shown')}
   ${extractBlock('const affectedRecordsSql =', 'export const getReviewCenterSummary =').replace('export const listOperationalReviews =', 'const listOperationalReviews =')}
@@ -49,7 +51,7 @@ function setup() {
     if (/SELECT COUNT\(\*\) total,.* FROM operational_reviews/.test(sql)) return [[{ total: 2 }]]
     return [[{ operational_review_id: 1, action_key: 'network.create', needs_my_action: 0 }]]
   } }
-  const fns = makeFunctions(['operations_staff', 'marketing_staff', 'sales_staff', 'accounting_staff'], departmentHeads, getRoleDepartment, db, pageValues, (action) => action, (e) => e.message, ...Object.values(filters))
+  const fns = makeFunctions(['operations_staff', 'marketing_staff', 'sales_staff', 'accounting_staff'], departmentHeads, getRoleDepartment, db, pageValues, (action) => action, (e) => e.message, PERMISSIONS, roleHasPermission, 'soa.restructure', ...Object.values(filters))
   const respond = () => {
     let status = 200
     let body
