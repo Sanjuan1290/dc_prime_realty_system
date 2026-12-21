@@ -30,9 +30,7 @@ const SOAPrintPage = () => {
   const tcp = cleanMoney(getValue(listing, ['tcpAmount', 'tcp'], 0))
   const legalMisc = cleanMoney(getValue(listing, ['lmfAmount', 'legalMiscAmount'], 0))
   const totalAmount = tcp
-  const latestBalance = cleanMoney(listing.soaRestructuringVersion
-    ? listing.balanceAmount ?? listing.balance
-    : rows[rows.length - 1]?.remainingBalance || 0)
+  const latestBalance = cleanMoney(rows[rows.length - 1]?.remainingBalance || 0)
 
   return (
     <PrintPageShell title="Statement of Account">
@@ -80,7 +78,6 @@ const SOAPrintPage = () => {
                 label="Unit No:"
                 value={unitNo}
               />
-              {listing.soaRestructuringVersion > 0 && <SOAInfoRow label="SOA Version" value={listing.soaRestructuringVersion} />}
 
               <h3 className="border-b-2 border-black py-1 text-center text-base font-black">
                 AMOUNT DETAILS

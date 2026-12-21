@@ -38,15 +38,13 @@ const SENSITIVE_PATTERN = /delete|purge|archive|deactivate|import_undo|cancellat
 
 export const getPermissionType = (key = '') => {
   const value = String(key)
-  if (value === PERMISSIONS.SOA_RESTRUCTURING_HISTORY) return 'View'
   if (/delete|purge|archive|void|deactivate|import_undo/.test(value)) return 'Delete'
   if (/export|print|printouts/.test(value)) return 'Export / Print'
   if (/\.view$|\.view\.|history\.view|_view$/.test(value) || value.endsWith('.view')) return 'View'
   return 'Edit'
 }
 
-export const isSensitivePermission = (key = '') => SENSITIVE_PATTERN.test(String(key)) ||
-  (String(key).startsWith('lot_project.soa_restructuring.') && key !== PERMISSIONS.SOA_RESTRUCTURING_HISTORY)
+export const isSensitivePermission = (key = '') => SENSITIVE_PATTERN.test(String(key))
 
 export const getPermissionApprovalLabel = (key, role, granted) => {
   if (!Object.hasOwn(APPROVAL_DEPARTMENT, key) || OWNER_ROLES.includes(role)) return null
@@ -68,7 +66,7 @@ export const cleanPermissionLabel = (label = '') => String(label).replace(/\s*\(
 export const DEPARTMENT_PRIORITY_GROUPS = Object.freeze({
   marketing: ['Accredited Sellers & Networks', 'Reports', 'Dashboard', 'Documents'],
   sales: ['Listings / Units', 'Reservations', 'Buyer / Profile', 'Project Dashboard & Reports', 'Accredited Sellers & Networks', 'Reports'],
-  accounting: ['Company Finances', 'Payments & SOA', 'Commissions', 'Employee Salary', 'Buyer / Profile', 'Reports'],
+  accounting: ['Company Finances', 'Payments', 'Commissions', 'Employee Salary', 'Buyer / Profile', 'Reports'],
   operations: ['Projects', 'Listings / Units', 'Reservations', 'Project Settings', 'Documents', 'Document Templates', 'Employees', 'Attendance'],
 })
 

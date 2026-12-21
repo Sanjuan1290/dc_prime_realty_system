@@ -1,3 +1,4 @@
+-- Historical migration only. SOA restructuring is withdrawn and this file must not be applied.
 CREATE TABLE IF NOT EXISTS lot_project_soa_restructurings (
   lot_project_account_id BIGINT UNSIGNED NOT NULL,
   version INT UNSIGNED NOT NULL,

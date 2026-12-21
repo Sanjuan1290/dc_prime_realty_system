@@ -2,20 +2,11 @@ import DoubleCheckShell from './core/DoubleCheckShell'
 import DoubleCheckSection from './core/DoubleCheckSection'
 import DoubleCheckFields from './core/DoubleCheckFields'
 import { formatDate, money, percent, pick, titleCase } from './core/doubleCheckFormatters'
-import SoaRestructuringComparison, { SoaRestructuringEvidence } from '../SoaRestructuringComparison'
 
 const SoaTermsDoubleCheck = ({ request, onConfirm, onCancel }) => {
   const data = request.data || {}
   const account = data.account || request.meta?.account || {}
   const terms = data.soaTerms || data
-  if (data.restructuring) {
-    const { review, proposal } = data.restructuring
-    return <DoubleCheckShell title={request.title} summary={request.summary} confirmLabel={request.confirmLabel}
-      steps={[
-        { key: 'terms', title: 'Before and After', content: <SoaRestructuringComparison before={review.before} after={review.after} /> },
-        { key: 'consent', title: 'Reason and Consent', content: <SoaRestructuringEvidence proposal={proposal} /> },
-      ]} onConfirm={onConfirm} onCancel={onCancel} />
-  }
   const steps = [
     { key: 'account', title: 'Account', content: <DoubleCheckSection title="Account" helper="Verify which buyer account will receive these SOA terms." tone="blue"><DoubleCheckFields fields={[
       { label: 'Project', value: pick(account, 'project', 'projectName') || request.meta?.project },

@@ -24,7 +24,6 @@ import AddSOAPaymentModal from './AddSOAPaymentModal'
 import { getUnpaidScheduledInterest } from './paymentAmountUtils'
 import PenaltyReliefModal from './PenaltyReliefModal'
 import PaymentProofModal from './PaymentProofModal'
-import SoaRestructuringModal from './SoaRestructuringModal'
 import { hasPermission, PERMISSIONS } from '../../../../config/permissions'
 import { DAILY_PENALTY_RATE_OPTIONS, DEFAULT_DAILY_PENALTY_RATE, formatDailyPenaltyRateOption } from '../../../../config/paymentTerms'
 
@@ -531,7 +530,7 @@ const todayManila = () => new Intl.DateTimeFormat('en-CA', {
 }).format(new Date())
 const penaltyGraceDayOptions = Array.from({ length: 32 }, (_, index) => index)
 
-const SoaTermsModal = ({ listing = {}, payments = [], isSaving = false, serverAlert, onClose, onSave, onRestructure, onRestructuringHistory }) => {
+const SoaTermsModal = ({ listing = {}, payments = [], isSaving = false, serverAlert, onClose, onSave }) => {
   const fixedDpDiscount = listing.soaDpDiscountFixedAmount
   const initialDailyPenaltyRate = String(getListingValue(listing, ['soaPenaltyRatePercent'], DEFAULT_DAILY_PENALTY_RATE))
   const [step, setStep] = useState(1)
@@ -553,9 +552,7 @@ const SoaTermsModal = ({ listing = {}, payments = [], isSaving = false, serverAl
   )
   const [modalAlert, setModalAlert] = useState({
     type: 'info',
-    message: listing.soaStructureLocked
-      ? 'Use SOA Restructuring to change the authorized installment schedule. Penalty settings can be edited here.'
-      : 'First Due Date stays editable after reservation and locks once a downpayment or installment payment is recorded. Other payment terms lock after any payment. Penalty settings stay editable.',
+    message: 'First Due Date stays editable after reservation and locks once a downpayment or installment payment is recorded. Other payment terms lock after any payment. Penalty settings stay editable.',
   })
 
   useEffect(() => {
@@ -573,9 +570,8 @@ const SoaTermsModal = ({ listing = {}, payments = [], isSaving = false, serverAl
   const listingStartingDate = String(getListingValue(listing, ['soaStartingDate', 'starting_date'], '') || '')
   const soaInterestRate = Number(getListingValue(listing, ['soaAnnualInterestRate', 'annualInterestRate'], 0))
   const interestRateSource = listing.soaInterestRateOverridden ? 'custom' : 'listing'
-  const hasAuthorizedRevision = Number(listing.soaRestructuringVersion) > 0
-  const hasRecordedPayments = listing.soaStructureLocked || hasAuthorizedRevision || Number(getListingValue(listing, ['payment_count'], 0)) > 0
-  const firstDueDateLocked = listing.soaStructureLocked || hasAuthorizedRevision || payments.some(locksSoaFirstDueDate)
+  const hasRecordedPayments = Number(getListingValue(listing, ['payment_count'], 0)) > 0
+  const firstDueDateLocked = payments.some(locksSoaFirstDueDate)
   const firstDueMinimum = listingStartingDate || undefined
   const selectedPenaltyRateOption = penaltyRateMode === 'custom'
     ? 'custom'
@@ -600,8 +596,7 @@ const SoaTermsModal = ({ listing = {}, payments = [], isSaving = false, serverAl
       setModalAlert({ type: 'error', message: 'Downpayment terms must be zero or greater.' })
       return null
     }
-    const zeroTermRevision = hasAuthorizedRevision && Number(listing.soaMonthlyTerms) === 0 && monthlyTerms === 0
-    if (!Number.isInteger(monthlyTerms) || (monthlyTerms < 1 && !zeroTermRevision)) {
+    if (!Number.isInteger(monthlyTerms) || monthlyTerms < 1) {
       setModalAlert({ type: 'error', message: 'Monthly terms must be at least 1.' })
       return null
     }
@@ -707,10 +702,6 @@ const SoaTermsModal = ({ listing = {}, payments = [], isSaving = false, serverAl
               <FiX className="h-4 w-4" />
             </button>
           </div>
-          {(onRestructure || onRestructuringHistory) && <div className="mt-4 flex flex-wrap gap-2">
-            {onRestructure && <button type="button" disabled={isSaving} onClick={onRestructure} className="rounded-lg bg-blue-50 px-3 py-2 text-sm font-bold text-blue-800">Request SOA Restructuring</button>}
-            {onRestructuringHistory && <button type="button" disabled={isSaving} onClick={onRestructuringHistory} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold">Restructuring History</button>}
-          </div>}
           <div className="mt-4 grid grid-cols-2 gap-2">
             <div className={`rounded-xl border px-3 py-2 ${step === 1 ? 'border-blue-300 bg-blue-50' : 'border-emerald-200 bg-emerald-50'}`}>
               <p className={`text-[10px] font-black uppercase tracking-wide ${step === 1 ? 'text-blue-700' : 'text-emerald-700'}`}>Step 1</p>
@@ -787,7 +778,7 @@ const SoaTermsModal = ({ listing = {}, payments = [], isSaving = false, serverAl
                 value={form.firstDueDate && form.firstDueDate !== '-' ? form.firstDueDate : ''}
                 onChange={(value) => updateForm('firstDueDate', value)}
                 min={firstDueMinimum}
-                helper={listing.soaStructureLocked || hasAuthorizedRevision ? 'Saved First Due Date for this contract.' : firstDueDateLocked ? 'Locked because a downpayment or installment payment has been recorded.' : 'Must be on or after the saved Starting Date. Past or future dates are allowed. Reservation payments do not lock this date.'}
+                helper={firstDueDateLocked ? 'Locked because a downpayment or installment payment has been recorded.' : 'Must be on or after the saved Starting Date. Past or future dates are allowed. Reservation payments do not lock this date.'}
                 disabled={firstDueDateLocked}
               />
               <label className="flex flex-col gap-1.5">
@@ -859,7 +850,6 @@ const PaymentsSOA = ({
   soaRows = [],
   payments = [],
   readOnly = false,
-  canView = true,
   canCreate = false,
   canEdit = false,
   canDelete = false,
@@ -891,7 +881,6 @@ const PaymentsSOA = ({
   const lotAreaSqm = Number(getListingValue(listing, ['lotAreaSqm', 'area', 'lot_project_listing_area_sqm'], 0))
   const selectedPricePerSqm = cleanMoney(getListingValue(listing, ['pricePerSqm', 'soa_selected_price_per_sqm', 'price_per_sqm'], 0))
   const isCashPricing = String(getListingValue(listing, ['soaModeOfPayment', 'selectedPricingMode', 'modeOfPayment', 'soa_mode_of_payment'], 'installment')).trim().toLowerCase() === 'cash'
-  const canViewRestructuringHistory = hasPermission(currentUser, PERMISSIONS.SOA_RESTRUCTURING_HISTORY)
   const pricingModeLabel = isCashPricing ? 'Cash' : 'Installment'
   const packageMembers = listing.combinationMembers || []
   const lmfPaymentTreatment = String(getListingValue(listing, ['soaLegalMiscFeeMode', 'soa_legal_misc_fee_mode', 'legalMiscFeeMode'], 'include_in_monthly')).trim().toLowerCase() === 'separate_soa_row'
@@ -924,9 +913,6 @@ const PaymentsSOA = ({
       listing?.lot_project_client_profile_id ||
       (buyerName && buyerName !== '-')
   )
-  const canRequestRestructuring = !readOnly && !isCashPricing && hasClientProfile && listingStatusKey === 'sold' &&
-    hasPermission(currentUser, PERMISSIONS.SOA_RESTRUCTURING_REQUEST) &&
-    (!listing.accountStatus || listing.accountStatus === 'active') && listing.soldSubstatus !== 'fully_paid'
 
   const canUsePayments = Boolean(
     listing?.canUsePayments ??
@@ -944,9 +930,6 @@ const PaymentsSOA = ({
   const [alert, setAlert] = useState(null)
   const [showPaymentModal, setShowPaymentModal] = useState(false)
   const [showSoaTermsModal, setShowSoaTermsModal] = useState(false)
-  const [selectedRestructuringTab, setRestructuringTab] = useState()
-  const restructuringTab = selectedRestructuringTab === undefined && canRequestRestructuring && workflowAction === 'soa_restructuring'
-    ? 'requests' : selectedRestructuringTab
   const [editingPayment, setEditingPayment] = useState(null)
   const [paymentAccountCheck, setPaymentAccountCheck] = useState(null)
   const [paymentAccountAcknowledged, setPaymentAccountAcknowledged] = useState(false)
@@ -1512,42 +1495,6 @@ const PaymentsSOA = ({
     deletePaymentMutation.mutate({ paymentId, ...governedFields })
   }
 
-  const restructuringModal = restructuringTab && (canRequestRestructuring || canViewRestructuringHistory) && <SoaRestructuringModal
-    endpoint={`/projects/lot-projects/${projectSlug}/listings/${listingId}/soa-restructuring`}
-    accountId={accountId}
-    listing={listing}
-    rows={rows}
-    initialTab={restructuringTab}
-    canRequest={canRequestRestructuring}
-    canAuthorize={!readOnly && hasPermission(currentUser, PERMISSIONS.SOA_RESTRUCTURING_AUTHORIZE)}
-    canApply={!readOnly && hasPermission(currentUser, PERMISSIONS.SOA_RESTRUCTURING_APPLY)}
-    canHistory={canViewRestructuringHistory}
-    onBack={showSoaTermsModal ? () => setRestructuringTab(null) : null}
-    onClose={() => { setRestructuringTab(null); setShowSoaTermsModal(false) }}
-    onApplied={async (result) => {
-      setRestructuringTab(null)
-      setShowSoaTermsModal(false)
-      setAlert({ type: 'success', message: result.message })
-      await refreshProfile()
-      void queryClient.invalidateQueries({ queryKey: ['workflow-reviews'] })
-      void queryClient.invalidateQueries({ queryKey: ['workflow-summary'] })
-      void queryClient.invalidateQueries({ queryKey: ['soa-restructuring-history'] })
-      void queryClient.invalidateQueries({ queryKey: ['soa-restructuring-requests'] })
-    }}
-  />
-
-  if (!canView && canUsePayments) {
-    return <section className="space-y-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
-      <h2 className="text-2xl font-black text-slate-950">SOA Restructuring</h2>
-      {alert && <StatusAlert type={alert.type} message={alert.message} onClose={() => setAlert(null)}/>}
-      <div className="flex flex-wrap gap-2">
-        {canRequestRestructuring && <button type="button" onClick={() => setRestructuringTab('new')} className="rounded-xl bg-blue-700 px-4 py-2 text-sm font-bold text-white">Request SOA Restructuring</button>}
-        {canViewRestructuringHistory && <button type="button" onClick={() => setRestructuringTab('history')} className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700">Restructuring History</button>}
-      </div>
-      {restructuringModal}
-    </section>
-  }
-
   if (!canUsePayments) {
     return (
       <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
@@ -1632,13 +1579,13 @@ const PaymentsSOA = ({
         <div className="flex flex-wrap gap-2">
           {!readOnly ? (
             <>
-              {canEdit || canRequestRestructuring ? <button
+              {canEdit ? <button
                 type="button"
-                onClick={() => canEdit ? setShowSoaTermsModal(true) : setRestructuringTab('new')}
+                onClick={() => setShowSoaTermsModal(true)}
                 className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 text-sm font-black text-slate-700 shadow-sm transition hover:bg-slate-50 active:scale-[0.98]"
               >
                 <FiSettings className="h-4 w-4" />
-                {canEdit ? 'Edit SOA Terms' : 'Request SOA Restructuring'}
+                Edit SOA Terms
               </button> : null}
               {canCreate ? <button
                 type="button"
@@ -1653,8 +1600,6 @@ const PaymentsSOA = ({
           ) : (
             <span className="inline-flex h-11 items-center rounded-xl border border-blue-200 bg-blue-50 px-5 text-sm font-black text-blue-700">Historical record</span>
           )}
-          {canViewRestructuringHistory && (readOnly || !canEdit) && <button type="button" onClick={() => setRestructuringTab('history')}
-            className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700">Restructuring History</button>}
         </div>
       </div>
 
@@ -2140,7 +2085,7 @@ const PaymentsSOA = ({
         </div>
       </section>
 
-      {!readOnly && canEdit && showSoaTermsModal && !restructuringTab ? (
+      {!readOnly && canEdit && showSoaTermsModal ? (
         <SoaTermsModal
           listing={listing}
           payments={paymentRecords}
@@ -2151,12 +2096,8 @@ const PaymentsSOA = ({
             setShowSoaTermsModal(false)
           }}
           onSave={handleSaveSoaTerms}
-          onRestructure={canRequestRestructuring ? () => setRestructuringTab('new') : null}
-          onRestructuringHistory={canViewRestructuringHistory ? () => setRestructuringTab('history') : null}
         />
       ) : null}
-
-      {restructuringModal}
 
       {!readOnly && (canCreate || canEdit) && showPaymentModal ? (
         <AddSOAPaymentModal

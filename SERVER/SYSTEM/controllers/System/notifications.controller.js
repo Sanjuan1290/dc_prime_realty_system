@@ -327,7 +327,6 @@ const mapNotificationRow = (row = {}) => {
   return {
     id: row.lot_project_payment_schedule_id,
     scheduleId: row.lot_project_payment_schedule_id,
-    soaVersion: Number(row.soa_created_in_version || 0),
     notificationType,
     statusLabel: notificationType === 'overdue' ? 'Overdue' : 'Due Soon',
     projectId: row.lot_project_id,
@@ -372,10 +371,9 @@ const getScheduleDiscountExpression = async (connection, alias = 's', clientAlia
   END`;
 
   const hasDiscountAmount = await columnExists(connection, 'lot_project_payment_schedules', 'discount_amount');
-  if (!hasDiscountAmount) return downpaymentDiscountFallback;
-  const legacyDiscount = `GREATEST(COALESCE(${alias}.discount_amount, 0), ${downpaymentDiscountFallback})`;
-  if (!(await columnExists(connection, 'lot_project_payment_schedules', 'soa_created_in_version'))) return legacyDiscount;
-  return `CASE WHEN ${alias}.soa_created_in_version IS NOT NULL THEN COALESCE(${alias}.discount_amount, 0) ELSE ${legacyDiscount} END`;
+  return hasDiscountAmount
+    ? `GREATEST(COALESCE(${alias}.discount_amount, 0), ${downpaymentDiscountFallback})`
+    : downpaymentDiscountFallback;
 };
 
 const getContractSnapshotExpressions = async (connection, listingAlias = 'l', clientAlias = 'cp') => {
@@ -441,7 +439,6 @@ const getScheduleNotificationRow = async (connection, scheduleId) => {
       LEFT JOIN lot_project_settings st
         ON st.lot_project_id = p.lot_project_id
       WHERE s.lot_project_payment_schedule_id = ?
-        AND ${getLatestActiveScheduleGenerationPredicate('s')}
       LIMIT 1
     `,
     [scheduleId]
@@ -455,7 +452,6 @@ const prepareSoaStatement = async (connection, notification, userId) => {
   const snapshot = {
     statementDate,
     scheduleId: notification.scheduleId,
-    ...(notification.soaVersion ? { soaVersion: notification.soaVersion } : {}),
     projectId: notification.projectId,
     projectName: notification.projectName,
     listingId: notification.listingId,

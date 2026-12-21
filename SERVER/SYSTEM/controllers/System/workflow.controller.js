@@ -8,8 +8,6 @@ import { AUDIT_CASE_SEVERITIES } from '../../config/reviewPriorities.js';
 import { priorityActionsFor, protectedRequestAccess, validatePriorityChange } from '../../services/reviewPriority.service.js';
 import { priorityCountColumns, priorityCountsFrom, reviewActionOptions, reviewQueueFilters, reviewSubmissionOrder } from '../../services/reviewQueueFilters.service.js';
 import { approveProtectedChange } from '../../services/protectedChange.service.js';
-import { decideSoaRestructuringApr } from '../Lot_Projects/ListingProfile/SoaRestructuring.controller.js';
-import { SOA_RESTRUCTURING_ACTION } from '../../services/soaRestructuring.service.js';
 import { notifyCorrectionOwners, resolveAuditCaseWithNotes, findNoEditAuditResolution } from '../../services/auditCaseWorkflow.service.js';
 import { getAuditCorrectionRole, canApplyAuditCaseCorrection } from '../../services/auditCaseAuthorization.service.js';
 import { getReviewActionLabel, REVIEW_ACTIONS } from '../../config/reviewActions.js';
@@ -23,13 +21,6 @@ import { sendAuthenticatedAssetContent } from '../../services/secureCloudinary.s
 import {assertBulkReviewComplete} from '../../services/bulkListingReview.service.js';
 
 const errorMessage = (error) => error?.message || 'Workflow operation failed.';
-const canAuditAction = (actor, review) => review?.action_key !== SOA_RESTRUCTURING_ACTION ||
-  roleHasPermission(actor, PERMISSIONS.SOA_RESTRUCTURING_AUDIT);
-const requireAuditAction = (actor, review) => {
-  if (!canAuditAction(actor, review)) throw Object.assign(new Error('SOA Restructuring audit permission is required.'), { statusCode: 403 });
-};
-const hideRestrictedAudit = (actor, alias) => roleHasPermission(actor, PERMISSIONS.SOA_RESTRUCTURING_AUDIT)
-  ? '' : ` AND ${alias}.action_key<>'${SOA_RESTRUCTURING_ACTION}'`;
 const pageValues = (query = {}) => ({ page: Math.max(Number(query.page || 1),1), limit: Math.min(Math.max(Number(query.limit || 25),1),100) });
 // Keep diagnostic information server-side. Never expose SQL or database error
 // messages in API responses (the browser does not need database internals).
@@ -46,7 +37,7 @@ const reviewQueueWhere = (actor, { alias = 'r' } = {}) => {
   const role = String(actor?.role || '');
   const actorId = Number(actor?.id || 0);
   if (role === 'auditor') return {
-    sql: `${alias}.status IN ('pending_auditor_review','pending_auditor_recheck')${hideRestrictedAudit(actor, alias)} AND ${alias}.initiated_by_user_id<>?
+    sql: `${alias}.status IN ('pending_auditor_review','pending_auditor_recheck') AND ${alias}.initiated_by_user_id<>?
       AND COALESCE(${alias}.head_reviewed_by_user_id,0)<>?
       AND NOT EXISTS (SELECT 1 FROM audit_cases own_correction WHERE own_correction.operational_review_id=${alias}.operational_review_id
         AND own_correction.status='pending_auditor_recheck' AND own_correction.system_admin_user_id=?)`,
@@ -68,7 +59,7 @@ const reviewQueueWhere = (actor, { alias = 'r' } = {}) => {
 const canActorOpenReview = async (connection, actor, review) => {
   if (!actor || !review) return false;
   if (actor.role === 'auditor') {
-    if (!canAuditAction(actor, review) || !['pending_auditor_review','pending_auditor_recheck'].includes(review.status)
+    if (!['pending_auditor_review','pending_auditor_recheck'].includes(review.status)
       || [review.initiated_by_user_id, review.head_reviewed_by_user_id].map(Number).includes(Number(actor.id))
       || !roleHasPermission(actor,review.status==='pending_auditor_recheck'?PERMISSIONS.WORKFLOW_AUDIT_CORRECTION_VERIFY:PERMISSIONS.WORKFLOW_AUDIT_REVIEW)) return false;
     if (review.status !== 'pending_auditor_recheck') return true;
@@ -97,7 +88,6 @@ const canActorOpenReview = async (connection, actor, review) => {
 // still limited by canActorOpenReview() and by each action endpoint.
 const canActorViewReview = async (connection, actor, review) => {
   if (!actor || !review) return false;
-  if (actor.role === 'auditor' && !roleHasPermission(actor, PERMISSIONS.SOA_RESTRUCTURING_HISTORY) && !canAuditAction(actor, review)) return false;
   // Same visibility rules as the History list, so anything listed there opens.
   const history = reviewHistoryWhere(actor);
   const [historyRows] = await connection.query(
@@ -127,9 +117,8 @@ const reviewHistoryWhere = (actor, { alias = 'r' } = {}) => {
   const role = String(actor?.role || '');
   const actorId = Number(actor?.id || 0);
   if (role === 'auditor') {
-    const visibility = roleHasPermission(actor, PERMISSIONS.SOA_RESTRUCTURING_HISTORY) ? '' : hideRestrictedAudit(actor, alias);
     return {
-      sql: `((${alias}.head_reviewed_at IS NOT NULL AND ${alias}.status NOT IN ('pending_head_review','returned_for_correction')) OR ${alias}.status IN (${AUDIT_STAGE_STATUSES.map((status) => `'${status}'`).join(',')}))${visibility}`,
+      sql: `((${alias}.head_reviewed_at IS NOT NULL AND ${alias}.status NOT IN ('pending_head_review','returned_for_correction')) OR ${alias}.status IN (${AUDIT_STAGE_STATUSES.map((status) => `'${status}'`).join(',')}))`,
       params: [],
     };
   }
@@ -312,10 +301,6 @@ export const getReviewCenterSummary = async (req, res) => {
     } else if (actorDepartment && DEPARTMENT_HEAD_ROLE[actorDepartment] === actor.role) {
       protectedSql = `p.department = ? AND p.status = 'pending' AND (p.lot_project_id IS NULL OR COALESCE(?,0)=1 OR EXISTS(SELECT 1 FROM user_project_access upa WHERE upa.user_id=? AND upa.lot_project_id=p.lot_project_id))`;
       protectedParams = [actorDepartment, Number(actor.all_projects_access || actor.admin_all_projects || 0), actor.id];
-      if (actorDepartment === 'accounting') {
-        protectedSql += ' AND (p.action_key<>? OR (?=1 AND p.requested_by_user_id<>? AND p.expires_at>NOW()))';
-        protectedParams.push(SOA_RESTRUCTURING_ACTION, Number(roleHasPermission(actor, PERMISSIONS.SOA_RESTRUCTURING_APPROVE)), actor.id);
-      }
     } else if (['super_admin','system_admin','auditor'].includes(actor.role)) {
       protectedSql = '1=0';
       protectedParams = [];
@@ -767,7 +752,6 @@ export const returnCorrectedAuditCase = async (req,res) => {
   await connection.beginTransaction();
   const review=await getOperationalReviewForUpdate(connection,req.params.id);
   if(!review||review.status!=='pending_auditor_recheck')throw Object.assign(new Error('This review is not awaiting correction verification.'),{statusCode:409});
-  requireAuditAction(req.authUser, review);
   const [cases]=await connection.query("SELECT * FROM audit_cases WHERE operational_review_id=? AND status='pending_auditor_recheck' ORDER BY audit_case_id DESC LIMIT 1 FOR UPDATE",[review.operational_review_id]);
   const item=cases[0];if(!item)throw Object.assign(new Error('Correction case not found.'),{statusCode:409});
   if([review.initiated_by_user_id,review.head_reviewed_by_user_id,item.system_admin_user_id].map(Number).includes(Number(req.authUser.id)))throw Object.assign(new Error('You cannot verify your own record or correction.'),{statusCode:403});
@@ -789,7 +773,6 @@ export const auditorVerifyReview = async (req, res) => {
     const review = await getOperationalReviewForUpdate(connection, req.params.id);
     if (!review) throw Object.assign(new Error('Review not found.'), { statusCode: 404 });
     if (!['pending_auditor_review','pending_auditor_recheck'].includes(review.status)) throw Object.assign(new Error('This review is not awaiting Auditor verification.'), { statusCode: 409 });
-    requireAuditAction(req.authUser, review);
     if([review.initiated_by_user_id,review.head_reviewed_by_user_id].map(Number).includes(Number(req.authUser.id)))throw Object.assign(new Error('An independent Auditor must verify this record.'),{statusCode:403});
     if(review.status==='pending_auditor_recheck'){
       if(!roleHasPermission(req.authUser,PERMISSIONS.WORKFLOW_AUDIT_CORRECTION_VERIFY))throw Object.assign(new Error('You do not have permission to verify controlled corrections.'),{statusCode:403});
@@ -859,7 +842,6 @@ export const openAuditCase = async (req,res) => {
     const review=await getOperationalReviewForUpdate(connection,req.params.id);
     if(!review) throw Object.assign(new Error('Review not found.'),{statusCode:404});
     if(review.status!=='pending_auditor_review') throw Object.assign(new Error('An Audit Case can be opened only while the review is pending Auditor review.'),{statusCode:409});
-    requireAuditAction(req.authUser, review);
     if(review.entity_type==='lot_project_listing_bulk_batch')throw Object.assign(new Error('Report the issue against its affected listing inside the batch.'),{statusCode:400});
     if([review.initiated_by_user_id,review.head_reviewed_by_user_id].map(Number).includes(Number(req.authUser.id)))throw Object.assign(new Error('An independent Auditor must review this record.'),{statusCode:403});
     const [eligibleAdmins]=await connection.query("SELECT id FROM users WHERE role IN ('system_admin','super_admin') AND status='active' AND COALESCE(can_login,1)=1 ORDER BY CASE WHEN role='system_admin' THEN 0 ELSE 1 END,id");
@@ -960,7 +942,6 @@ export const changeOperationalReviewPriority = async (req, res) => {
     await connection.beginTransaction();
     const actor = req.authUser;
     const review = await getOperationalReviewForUpdate(connection, req.params.id);
-    if (actor.role === 'auditor') requireAuditAction(actor, review);
     const head = DEPARTMENT_HEAD_ROLE[getRoleDepartment(actor)] === actor.role;
     const visible = review && (head ? await canActorSeeReview(connection, actor, review)
       : await canActorOpenReview(connection, actor, review) || await canActorViewReview(connection, actor, review));
@@ -1027,9 +1008,7 @@ export const reviewProtectedChangeRequest = async (req,res) => {
   const connection=await db.getConnection();
   try{
     const decision=String(req.body?.decision||'').trim().toLowerCase(); if(!['approve','reject','return'].includes(decision))return res.status(400).json({message:'Decision must be approve, reject or return.'});
-    await connection.beginTransaction();
-    const options = {requestId:req.params.requestId,actor:req.authUser,approve:decision==='approve',decision,note:req.body?.note};
-    const row = await decideSoaRestructuringApr(connection, options) || await approveProtectedChange(connection, options);
+    await connection.beginTransaction(); const row=await approveProtectedChange(connection,{requestId:req.params.requestId,actor:req.authUser,approve:decision==='approve',decision,note:req.body?.note});
     await connection.commit(); return res.json({message:`Protected change ${row.status}.`,data:{requestId:row.protected_change_request_id,requestNumber:row.request_number,status:row.status}});
   }catch(error){try{await connection.rollback()}catch{}return res.status(error.statusCode||500).json({code:error.code,message:errorMessage(error)});}finally{connection.release();}
 };

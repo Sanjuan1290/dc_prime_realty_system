@@ -68,8 +68,7 @@ export const getReviewRecordLink = ({
         lot_project_reservation:'unit', lot_project_cancellation:'unit',
         lot_project_account:'unit',
       }
-      const tab=review.action_key==='listing.documents.update'?'documents'
-        : review.action_key==='soa.restructure'?'payments':tabByType[type]
+      const tab=review.action_key==='listing.documents.update'?'documents':tabByType[type]
       if(tab){params.set('reviewTab',tab);params.set('tab',tab)}
     }
     if (headEdit && review.action_key === 'listing.documents.update') {

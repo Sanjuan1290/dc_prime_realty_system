@@ -19,10 +19,6 @@ import {
 } from '../../middleware/auth.middleware.js';
 import { PERMISSIONS, roleHasPermission } from '../../config/permissions.js';
 import { cancellationPermissionForAction } from '../../services/cancellationVerification.service.js';
-import {
-  applySoaRestructuring, listSoaRestructuringHistory, listSoaRestructuringRequests,
-  previewSoaRestructuring, requestSoaRestructuring, sendSoaRestructuringCode,
-} from '../../controllers/Lot_Projects/ListingProfile/SoaRestructuring.controller.js';
 
 import {
   getSystemDashboardSummary,
@@ -303,13 +299,6 @@ router.patch('/lot-projects/:projectSlug/listings/:listingId/documents/:document
 router.patch('/lot-projects/:projectSlug/listings/:listingId/documents/:documentId/resubmission', requirePermission(PERMISSIONS.LOT_BUYER_DOCUMENTS_UPDATE), requestLotProjectListingDocumentResubmission);
 router.patch('/lot-projects/:projectSlug/listings/:listingId/documents/:documentId/clear', requirePermission(PERMISSIONS.LOT_BUYER_DOCUMENTS_UPDATE), clearLotProjectListingDocument);
 router.put('/lot-projects/:projectSlug/listings/:listingId/soa-terms', requirePermission(PERMISSIONS.LOT_PAYMENTS_EDIT), updateLotProjectListingSoaTerms);
-const soaRestructuringPath = '/lot-projects/:projectSlug/listings/:listingId/soa-restructuring';
-router.get(soaRestructuringPath, requirePermission(PERMISSIONS.SOA_RESTRUCTURING_REQUEST), listSoaRestructuringRequests);
-router.get(`${soaRestructuringPath}/history`, requirePermission(PERMISSIONS.SOA_RESTRUCTURING_HISTORY), listSoaRestructuringHistory);
-router.post(`${soaRestructuringPath}/preview`, requirePermission(PERMISSIONS.SOA_RESTRUCTURING_REQUEST), previewSoaRestructuring);
-router.post(soaRestructuringPath, requirePermission(PERMISSIONS.SOA_RESTRUCTURING_REQUEST), requestSoaRestructuring);
-router.post(`${soaRestructuringPath}/code`, requirePermission(PERMISSIONS.SOA_RESTRUCTURING_AUTHORIZE), sendSoaRestructuringCode);
-router.post(`${soaRestructuringPath}/apply`, requirePermission(PERMISSIONS.SOA_RESTRUCTURING_APPLY), applySoaRestructuring);
 router.post('/lot-projects/:projectSlug/listings/:listingId/payments/preflight', requirePermission(PERMISSIONS.LOT_PAYMENTS_CREATE), getLotProjectListingPaymentPreflight);
 router.post('/lot-projects/:projectSlug/listings/:listingId/payments/preview', requirePermission(PERMISSIONS.LOT_PAYMENTS_CREATE), previewLotProjectListingPayment);
 router.post('/lot-projects/:projectSlug/listings/:listingId/payments', requirePermission(PERMISSIONS.LOT_PAYMENTS_CREATE), createLotProjectListingPayment);

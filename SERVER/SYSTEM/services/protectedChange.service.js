@@ -1,13 +1,13 @@
 import { buildReviewPayloadHash } from './operationalReview.service.js';
 import { createInternalNotifications, notifyDepartmentHeads } from './internalNotification.service.js';
-import { DEPARTMENT_HEAD_ROLE, isOwnerAdministrator, PERMISSIONS, roleHasPermission } from '../config/permissions.js';
+import { DEPARTMENT_HEAD_ROLE } from '../config/permissions.js';
 import {writeAuditLog} from '../controllers/System/auditLogs.controller.js';
 import { automaticReviewPriority } from '../config/reviewPriorities.js';
 
 const requestNumber=(id)=>`APR-${String(id).padStart(8,'0')}`;
 const json=(value)=>JSON.stringify(value ?? null);
 
-export const createProtectedChangeRequest=async(connection,{actor,actionKey,department,projectId=null,entityType,entityId,entityLabel=null,payload,reason,expiresHours=24,reuseEntityRequest=false,requireIndependentHead=false,exclusiveEntityRequest=false,ownerDirect=false})=>{
+export const createProtectedChangeRequest=async(connection,{actor,actionKey,department,projectId=null,entityType,entityId,entityLabel=null,payload,reason,expiresHours=24,reuseEntityRequest=false,requireIndependentHead=false,exclusiveEntityRequest=false})=>{
   if(!actor?.id)throw Object.assign(new Error('Authenticated requester is required.'),{statusCode:401});
   const expectedHead=DEPARTMENT_HEAD_ROLE[department]; if(!expectedHead)throw Object.assign(new Error('Invalid approval department.'),{statusCode:400});
   if(actor.role===expectedHead&&!requireIndependentHead)return {directHeadApproval:true,status:'approved',reviewedByHeadUserId:actor.id};
@@ -54,12 +54,7 @@ export const createProtectedChangeRequest=async(connection,{actor,actionKey,depa
   const id=Number(result.insertId),number=requestNumber(id); await connection.query('UPDATE protected_change_requests SET request_number=? WHERE protected_change_request_id=?',[number,id]);
   const [[expiry]] = await connection.query('SELECT expires_at AS expiresAt FROM protected_change_requests WHERE protected_change_request_id=?',[id]);
   const expiresAt = expiry?.expiresAt || null;
-  if (ownerDirect && actionKey === 'soa.restructure' && isOwnerAdministrator(actor)) {
-    await connection.query("UPDATE protected_change_requests SET status='approved' WHERE protected_change_request_id=?", [id]);
-    return {requestId:id,requestNumber:number,status:'approved',expiresAt};
-  }
-  const recipients=await notifyDepartmentHeads(connection,{department,projectId,reviewId:null,title:`Protected change approval · ${entityLabel||entityType}`,message:`${number} requires ${department} Head approval before it can be applied.`,
-    ...(actionKey==='soa.restructure' ? { permissionKey:PERMISSIONS.SOA_RESTRUCTURING_APPROVE, excludeUserIds:[Number(actor.id)] } : {})});
+  const recipients=await notifyDepartmentHeads(connection,{department,projectId,reviewId:null,title:`Protected change approval · ${entityLabel||entityType}`,message:`${number} requires ${department} Head approval before it can be applied.`});
   if(!recipients.length){const [admins]=await connection.query("SELECT id FROM users WHERE role='system_admin' AND status='active'");await createInternalNotifications(connection,{userIds:admins.map(r=>r.id),type:'approval_has_no_head',title:`No ${department} Head available`,message:`${number} is waiting for a Head but none has project coverage.`});}
   return {requestId:id,requestNumber:number,status:'pending',expiresAt};
 };
@@ -72,9 +67,6 @@ export const approveProtectedChange=async(connection,{requestId,actor,approve=tr
   const [[expiry]] = await connection.query('SELECT (expires_at <= NOW()) AS expired FROM protected_change_requests WHERE protected_change_request_id=?',[row.protected_change_request_id]);
   if(Number(expiry?.expired)===1){await connection.query("UPDATE protected_change_requests SET status='expired' WHERE protected_change_request_id=?",[row.protected_change_request_id]);throw Object.assign(new Error('This approval request has expired.'),{statusCode:409});}
   if(actor?.role!==DEPARTMENT_HEAD_ROLE[row.department])throw Object.assign(new Error(`Only the ${row.department} Head can review this request.`),{statusCode:403});
-  if (row.action_key === 'soa.restructure' && !roleHasPermission(actor, PERMISSIONS.SOA_RESTRUCTURING_APPROVE)) {
-    throw Object.assign(new Error('SOA Restructuring approval permission is required.'), {statusCode:403});
-  }
     if(Number(actor.id)===Number(row.requested_by_user_id))throw Object.assign(new Error('An independent Head must review this request.'),{statusCode:403});
   if(row.lot_project_id && !Number(actor.all_projects_access||actor.admin_all_projects||0)){const [scope]=await connection.query('SELECT 1 FROM user_project_access WHERE user_id=? AND lot_project_id=? LIMIT 1',[actor.id,row.lot_project_id]);if(!scope.length)throw Object.assign(new Error('This approval request is outside your project scope.'),{statusCode:403});}
   const next=decision==='return'?'returned':approve?'approved':'rejected';
@@ -85,12 +77,10 @@ export const approveProtectedChange=async(connection,{requestId,actor,approve=tr
   return {...row,status:next,reviewed_by_head_user_id:actor.id};
 };
 
-export const consumeProtectedChange=async(connection,{requestId,actor,actionKey,entityType,entityId,payload,allowOwnerHandoff=false})=>{
+export const consumeProtectedChange=async(connection,{requestId,actor,actionKey,entityType,entityId,payload})=>{
   const row=await getProtectedChangeForUpdate(connection,requestId); if(!row)throw Object.assign(new Error('Approval request not found.'),{statusCode:404});
   if(row.status!=='approved')throw Object.assign(new Error('Department Head approval is required before this change can be applied.'),{statusCode:409,code:'HEAD_APPROVAL_REQUIRED'});
-  const ownerHandoff = allowOwnerHandoff && row.action_key === 'soa.restructure' && actionKey === row.action_key
-    && roleHasPermission(actor, PERMISSIONS.SOA_RESTRUCTURING_APPLY);
-  if(!ownerHandoff && Number(row.requested_by_user_id)!==Number(actor?.id))throw Object.assign(new Error('This approval belongs to a different requester.'),{statusCode:403});
+  if(Number(row.requested_by_user_id)!==Number(actor?.id))throw Object.assign(new Error('This approval belongs to a different requester.'),{statusCode:403});
   if(Number(row.reviewed_by_head_user_id)===Number(actor.id))throw Object.assign(new Error('This request requires independent Head approval.'),{statusCode:403});
   if(row.action_key!==actionKey||row.entity_type!==entityType||String(row.entity_id)!==String(entityId))throw Object.assign(new Error('This approval does not match the requested record/action.'),{statusCode:409});
   const hash=buildReviewPayloadHash(payload); if(hash!==row.request_payload_hash)throw Object.assign(new Error('The proposed change no longer matches what the Head approved. Request approval again.'),{statusCode:409,code:'APPROVED_PAYLOAD_CHANGED'});

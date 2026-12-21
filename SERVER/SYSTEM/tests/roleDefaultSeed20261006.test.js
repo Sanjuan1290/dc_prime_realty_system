@@ -47,14 +47,11 @@ const readAdditiveDefaultGrants = (source, fileName) => {
 
   for (const statement of uncommented.split(';')) {
     if (!/\bINSERT\s+(?:IGNORE\s+)?INTO\s+`?role_permission_defaults`?/i.test(statement)) continue;
-    const insert = statement.match(/\bINSERT\s+(?:IGNORE\s+)?INTO\s+`?role_permission_defaults`?\s*\(([^)]+)\)\s*(VALUES|SELECT)\s*([\s\S]*)/i);
+    const insert = statement.match(/\bINSERT\s+(?:IGNORE\s+)?INTO\s+`?role_permission_defaults`?\s*\(([^)]+)\)\s*VALUES\s*([\s\S]*)/i);
     assert.ok(insert, `${fileName}: unsupported role-default INSERT. Update the migration test parser instead of ignoring this grant.`);
     const columns = insert[1].replace(/`/g, '').split(',').map((value) => value.trim().toLowerCase());
-    const union = insert[2].toUpperCase() === 'SELECT';
-    assert.deepEqual(columns, union ? ['role', 'permission_key', 'allowed'] : ['role', 'permission_key', 'allowed', 'updated_by_user_id'], `${fileName}: changed role-default column order`);
-    const rows = union
-      ? [...insert[3].matchAll(/\bSELECT\s+'([a-z_]+)'(?:\s+AS\s+role)?\s*,\s*'([a-z0-9_.]+)'/gi)]
-      : [...insert[3].matchAll(/\(\s*'([a-z_]+)'\s*,\s*'([a-z0-9_.]+)'\s*,\s*1\s*,\s*NULL\s*\)/gi)];
+    assert.deepEqual(columns, ['role', 'permission_key', 'allowed', 'updated_by_user_id'], `${fileName}: changed role-default column order`);
+    const rows = [...insert[2].matchAll(/\(\s*'([a-z_]+)'\s*,\s*'([a-z0-9_.]+)'\s*,\s*1\s*,\s*NULL\s*\)/gi)];
     assert.ok(rows.length, `${fileName}: role-default INSERT has no recognized enabled permission rows`);
     grants.push(...rows.map(([, role, key]) => [role, key]));
   }
@@ -81,9 +78,9 @@ test('role defaults including later additive migrations match every non-owner cu
   assert.match(batch13, /INSERT INTO `role_permission_defaults`[\s\S]*workflow\.review_center\.view/);
   assert.match(batch13, /INSERT INTO `user_permissions`[\s\S]*marketing_staff/);
   assert.deepEqual(addedDefaultGrants.get('accounting_staff'), ['lot_project.commissions.change_seller', 'company_finances.view', 'company_finances.record', 'company_finances.edit_manual']);
-  assert.deepEqual(addedDefaultGrants.get('accounting_head'), ['lot_project.commissions.change_seller', 'company_finances.view', 'company_finances.record', 'company_finances.edit_manual', 'company_finances.categories.manage', 'company_finances.opening_balance.manage', 'lot_project.soa_restructuring.history', 'lot_project.soa_restructuring.approve']);
+  assert.deepEqual(addedDefaultGrants.get('accounting_head'), ['lot_project.commissions.change_seller', 'company_finances.view', 'company_finances.record', 'company_finances.edit_manual', 'company_finances.categories.manage', 'company_finances.opening_balance.manage']);
   assert.deepEqual(addedDefaultGrants.get('marketing_staff'), ['system.seller_groups.members.deactivate_empty_manager']);
-  assert.deepEqual(addedDefaultGrants.get('marketing_head'), ['system.seller_groups.members.deactivate_empty_manager', 'lot_project.soa_restructuring.history']);
+  assert.deepEqual(addedDefaultGrants.get('marketing_head'), ['system.seller_groups.members.deactivate_empty_manager']);
   for (const role of CONFIGURABLE_SYSTEM_ROLES.filter((r) => r !== 'system_admin')) {
     const actual = [...new Set([...afterCurrentMigrations(role), ...(addedDefaultGrants.get(role) || [])])].sort();
     assert.deepEqual(actual, [...getStaticRolePolicy(role).recommended].sort(), `${role}: migration defaults must match the current recommended permissions`);

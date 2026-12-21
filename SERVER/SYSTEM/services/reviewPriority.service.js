@@ -15,22 +15,15 @@ export function priorityActionsFor(actor, priority, { approval = false } = {}) {
 export function protectedRequestAccess(actor) {
   const department = getRoleDepartment(actor);
   if (actor?.role && DEPARTMENT_HEAD_ROLE[department] === actor.role) {
-    const canInspectRestructuring = roleHasPermission(actor, PERMISSIONS.SOA_RESTRUCTURING_APPROVE) ||
-      roleHasPermission(actor, PERMISSIONS.SOA_RESTRUCTURING_HISTORY);
     return {
-      sql: `p.department=? AND (p.lot_project_id IS NULL OR COALESCE(?,0)=1 OR EXISTS (SELECT 1 FROM user_project_access upa WHERE upa.user_id=? AND upa.lot_project_id=p.lot_project_id))${canInspectRestructuring ? '' : " AND (p.action_key<>'soa.restructure' OR p.requested_by_user_id=?)"}`,
-      params: [department, Number(actor.all_projects_access || actor.admin_all_projects || 0), actor.id,
-        ...(canInspectRestructuring ? [] : [actor.id])],
+      sql: 'p.department=? AND (p.lot_project_id IS NULL OR COALESCE(?,0)=1 OR EXISTS (SELECT 1 FROM user_project_access upa WHERE upa.user_id=? AND upa.lot_project_id=p.lot_project_id))',
+      params: [department, Number(actor.all_projects_access || actor.admin_all_projects || 0), actor.id],
       decisionQueue: true,
     };
   }
   if (DEPARTMENT_STAFF_ROLES.includes(actor?.role)) return { sql: 'p.requested_by_user_id=?', params: [actor.id], decisionQueue: false };
-  if (actor?.role === 'super_admin') {
+  if (actor?.role === 'super_admin' || (actor?.role === 'auditor' && roleHasPermission(actor, PERMISSIONS.WORKFLOW_AUDIT_REVIEW))) {
     return { sql: '1=1', params: [], decisionQueue: false };
-  }
-  if (actor?.role === 'auditor' && roleHasPermission(actor, PERMISSIONS.WORKFLOW_AUDIT_REVIEW)) {
-    const viewRestructuring = roleHasPermission(actor, PERMISSIONS.SOA_RESTRUCTURING_HISTORY);
-    return { sql: viewRestructuring ? '1=1' : "p.action_key<>'soa.restructure'", params: [], decisionQueue: false };
   }
   return { sql: '1=0', params: [], decisionQueue: false };
 }

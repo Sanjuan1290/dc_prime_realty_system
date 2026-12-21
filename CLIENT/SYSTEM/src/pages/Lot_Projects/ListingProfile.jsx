@@ -123,8 +123,6 @@ const ListingProfile = () => {
   const canReservePermission = hasPermission(user, PERMISSIONS.LOT_RESERVATIONS_CREATE)
   const canEditBuyerProfile = hasPermission(user, PERMISSIONS.LOT_BUYER_PROFILE_EDIT)
   const canViewPayments = hasPermission(user, PERMISSIONS.LOT_PAYMENTS_VIEW)
-  const canOpenRestructuring = hasPermission(user, PERMISSIONS.SOA_RESTRUCTURING_HISTORY) ||
-    hasPermission(user, PERMISSIONS.SOA_RESTRUCTURING_REQUEST)
   const canCreatePayment = hasPermission(user, PERMISSIONS.LOT_PAYMENTS_CREATE)
   const canEditPayment = hasPermission(user, PERMISSIONS.LOT_PAYMENTS_EDIT)
   const canDeletePayment = hasPermission(user, PERMISSIONS.LOT_PAYMENT_DELETE)
@@ -175,12 +173,12 @@ const ListingProfile = () => {
   const [alert, setAlert] = useState(null)
 
   const visibleTabs = useMemo(() => tabs.filter((tab) => {
-    if (tab.key === 'payments') return canViewPayments || canOpenRestructuring
+    if (tab.key === 'payments') return canViewPayments
     if (tab.key === 'documents') return canViewBuyerDocuments
     if (tab.key === 'accounts') return canViewAccountHistory
     if (tab.key === 'printouts') return canUsePrintouts
     return true
-  }), [canUsePrintouts, canViewAccountHistory, canViewBuyerDocuments, canViewPayments, canOpenRestructuring])
+  }), [canUsePrintouts, canViewAccountHistory, canViewBuyerDocuments, canViewPayments])
 
   useEffect(() => {
     if (!visibleTabs.some((tab) => tab.key === activeTab)) setActiveTab('unit')
@@ -1055,7 +1053,6 @@ const ListingProfile = () => {
           soaRows={soaRows}
           payments={payments}
           readOnly={readOnly}
-          canView={canViewPayments}
           canCreate={canCreatePayment}
           canEdit={canEditPayment}
           canDelete={canDeletePayment}

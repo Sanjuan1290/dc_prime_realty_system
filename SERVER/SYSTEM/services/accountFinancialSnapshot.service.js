@@ -51,8 +51,6 @@ export const summarizeSoaFinancials = ({ soaRows = [], payments = [], asOfDate =
   const activeRows = soaRows.filter((row) => rowStatus(row) !== 'cancelled');
   const outstandingRows = activeRows.map((row) => ({ row, outstanding: rowOutstanding(row) }));
   const finalBalanceRow = [...activeRows].reverse().find((row) => Number.isFinite(Number(row.endingBalance ?? row.ending_balance)));
-  const principalFromSchedule = activeRows.some((row) => row.principalOutstanding !== undefined)
-    ? activeRows.reduce((sum, row) => sum + toNumber(row.principalOutstanding), 0) : null;
 
   let overdueExcludingPenalty = 0;
   let overduePenalty = 0;
@@ -86,9 +84,9 @@ export const summarizeSoaFinancials = ({ soaRows = [], payments = [], asOfDate =
   return {
     verifiedCollections,
     remainingLotPrincipal: roundFinancialMoney(
-      principalFromSchedule ?? (finalBalanceRow
+      finalBalanceRow
         ? pickNumber(finalBalanceRow, ['endingBalance', 'ending_balance'])
-        : fallbackRemainingPrincipal)
+        : fallbackRemainingPrincipal
     ),
     outstandingLmf: roundFinancialMoney(outstandingLmf),
     totalAccountOutstanding: roundFinancialMoney(outstandingRows.reduce((sum, item) => sum + item.outstanding, 0)),

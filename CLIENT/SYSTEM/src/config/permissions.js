@@ -95,12 +95,6 @@ export const PERMISSIONS = Object.freeze({
   LOT_PAYMENTS_VIEW: 'lot_project.payments.view',
   LOT_PAYMENTS_CREATE: 'lot_project.payments.create',
   LOT_PAYMENTS_EDIT: 'lot_project.payments.edit',
-  SOA_RESTRUCTURING_HISTORY: 'lot_project.soa_restructuring.history',
-  SOA_RESTRUCTURING_REQUEST: 'lot_project.soa_restructuring.request',
-  SOA_RESTRUCTURING_APPROVE: 'lot_project.soa_restructuring.approve',
-  SOA_RESTRUCTURING_AUTHORIZE: 'lot_project.soa_restructuring.authorize',
-  SOA_RESTRUCTURING_APPLY: 'lot_project.soa_restructuring.apply',
-  SOA_RESTRUCTURING_AUDIT: 'lot_project.soa_restructuring.audit',
   LOT_PAYMENT_DELETE: 'lot_project.payments.delete',
   LOT_BUYER_DOCUMENTS_VIEW: 'lot_project.buyer_documents.view',
   LOT_BUYER_DOCUMENTS_UPDATE: 'lot_project.buyer_documents.update',
@@ -295,18 +289,9 @@ export const getRoleDepartment = (userOrRole) => ROLE_DEPARTMENT[normalizeActor(
 export const isFullAccessAdministrator = (userOrRole = {}) => OWNER_ROLES.includes(normalizeActor(userOrRole).role);
 export const isOwnerAdministrator = isFullAccessAdministrator;
 
-const restructuringRoles = {
-  [PERMISSIONS.SOA_RESTRUCTURING_REQUEST]: [...OWNER_ROLES, 'accounting_staff', 'accounting_head'],
-  [PERMISSIONS.SOA_RESTRUCTURING_APPROVE]: ['accounting_head'],
-  [PERMISSIONS.SOA_RESTRUCTURING_AUTHORIZE]: OWNER_ROLES,
-  [PERMISSIONS.SOA_RESTRUCTURING_APPLY]: OWNER_ROLES,
-  [PERMISSIONS.SOA_RESTRUCTURING_AUDIT]: ['auditor'],
-};
-
 export const roleHasPermission = (userOrRole, permission) => {
   if (!permission) return false;
   const actor = normalizeActor(userOrRole);
-  if (restructuringRoles[permission] && !restructuringRoles[permission].includes(actor.role)) return false;
   if (OWNER_ROLES.includes(actor.role)) return allPermissions.has(permission);
   return normalizedPermissionSet(actor).has(permission);
 };
