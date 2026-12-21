@@ -5,6 +5,7 @@ import { getListingPricingForMode, roundPricingMoney } from './listingPricing.js
 export const combinationConflict = message => Object.assign(new Error(message), { statusCode: 409 });
 export const combinationReference = id => `COMB-${String(id).padStart(6, '0')}`;
 export const combinationAvailable = connection => tableExists(connection, 'lot_project_active_combination_members');
+const readSnapshot = (value) => typeof value === 'string' ? JSON.parse(value) : value;
 
 export function formatCombinationUnitLabel(group, projectCode) {
   const unitIds = group.members.map(member => member.unitId).filter(Boolean)
@@ -22,17 +23,24 @@ export async function loadProjectCombinationUnits(connection, projectId, project
     || !(await tableExists(connection, 'lot_project_listing_combinations'))) return new Map();
 
   const [rows] = await connection.query(
-    `SELECT link.account_id, g.primary_listing_id, g.members
+    `SELECT link.account_id, g.id, g.primary_listing_id, g.members, link.reservation_snapshot,
+            a.account_status, l.current_account_id
        FROM lot_project_listing_combinations g
        JOIN lot_project_combination_accounts link ON link.combination_id = g.id
+       JOIN lot_project_accounts a ON a.lot_project_account_id=link.account_id
+       JOIN lot_project_listings l ON l.lot_project_listing_id=a.lot_project_listing_id
       WHERE g.project_id = ?`, [projectId]
   );
   return new Map(rows.map(row => {
-    const members = typeof row.members === 'string' ? JSON.parse(row.members) : row.members;
+    const historical = String(row.account_id) !== String(row.current_account_id) ||
+      ['cancelled', 'deletion_pending'].includes(row.account_status);
+    const snapshot = historical ? readSnapshot(row.reservation_snapshot) : null;
+    const members = snapshot?.members || readSnapshot(row.members);
+    const reference = snapshot?.combinationReference || combinationReference(row.id);
     return [String(row.account_id), {
-      members,
-      label: formatCombinationUnitLabel({ members }, projectCode),
-      primaryListingId: row.primary_listing_id,
+      members, reference,
+      label: formatCombinationUnitLabel({ members, reference }, projectCode),
+      primaryListingId: snapshot?.primaryListingId || row.primary_listing_id,
     }];
   }));
 }
@@ -131,6 +139,17 @@ export async function canEditCombinationMembers(connection, group, { lock = fals
   return !form;
 }
 
+export async function preserveExistingCombinationAccounts(connection, combinationId) {
+  await connection.query(
+    `UPDATE lot_project_combination_accounts link
+     JOIN lot_project_listing_combinations g ON g.id=link.combination_id
+     SET link.reservation_snapshot=JSON_SET(link.reservation_snapshot,
+       '$.members',g.members,'$.primaryListingId',g.primary_listing_id,'$.combinationReference',?)
+     WHERE link.combination_id=? AND JSON_EXTRACT(link.reservation_snapshot,'$.members') IS NULL`,
+    [combinationReference(combinationId), combinationId],
+  );
+}
+
 export async function refreshCombinationMember(connection, group, listingId, cadastralLots, { inventoryFieldsLocked = false } = {}) {
   const [[row]] = await connection.query('SELECT * FROM lot_project_listings WHERE lot_project_listing_id = ?', [listingId]);
   const { lotType, classification, oldUnitIds, ...inventoryDetails } = combinationMemberDetails(row);
@@ -145,6 +164,7 @@ export async function refreshCombinationMember(connection, group, listingId, cad
     });
   }
   const members = group.members.map(member => member.id === Number(listingId) ? { ...member, ...changes } : member);
+  await preserveExistingCombinationAccounts(connection, group.id);
   await connection.query('UPDATE lot_project_listing_combinations SET members = ? WHERE id = ?', [JSON.stringify(members), group.id]);
 }
 
@@ -163,13 +183,22 @@ export async function loadActiveCombination(connection, listingId, { lock = fals
 export async function loadAccountCombination(connection, projectId, accountId) {
   if (!(await combinationAvailable(connection))) return null;
   const [[row]] = await connection.query(
-    `SELECT g.*, link.documents, link.reservation_snapshot, a.account_status AS status, a.lot_project_account_id AS account_id
+    `SELECT g.*, link.documents, link.reservation_snapshot, a.account_status AS status, a.lot_project_account_id AS account_id,
+            l.current_account_id
        FROM lot_project_combination_accounts link
        JOIN lot_project_listing_combinations g ON g.id = link.combination_id
        JOIN lot_project_accounts a ON a.lot_project_account_id = link.account_id
+       JOIN lot_project_listings l ON l.lot_project_listing_id=a.lot_project_listing_id
       WHERE g.project_id = ? AND a.lot_project_id = ? AND link.account_id = ?`, [projectId, projectId, accountId]
   );
-  return row ? describeCombination(row) : null;
+  if (!row) return null;
+  const historical = String(row.account_id) !== String(row.current_account_id) ||
+    ['cancelled', 'deletion_pending'].includes(row.status);
+  const snapshot = historical ? readSnapshot(row.reservation_snapshot) : null;
+  return describeCombination({
+    ...row, members: snapshot?.members || row.members,
+    primary_listing_id: snapshot?.primaryListingId || row.primary_listing_id,
+  });
 }
 
 export async function assertIndividualListing(connection, listingId, { lock = true } = {}) {

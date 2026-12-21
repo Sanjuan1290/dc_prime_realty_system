@@ -26,10 +26,12 @@ test('only the exact saved account + network recipients are allowed',()=>{
 test('released stages are skipped, on-hold stages are not eligible',()=>{
   assert.equal(isLiveBulkStageEligible('Eligible'),true)
   assert.equal(isLiveBulkStageEligible('Released'),true)
-  for(const value of ['Pending','On Hold','Cancelled','Earned on Cancellation']) assert.equal(isLiveBulkStageEligible(value),false)
+  for(const value of ['Pending','On Hold','Cancelled']) assert.equal(isLiveBulkStageEligible(value),false)
+  assert.equal(isLiveBulkStageEligible('Earned on Cancellation'), true)
   assert.equal(countPendingBulkRecipients('Pending',['Released','Eligible','Released','Eligible']),3)
   assert.equal(countPendingBulkRecipients('Released',['Released','Released']),0)
   assert.equal(countPendingBulkRecipients(undefined, ['Released', 'Eligible']), 1)
+  assert.equal(countPendingBulkRecipients('Earned on Cancellation', ['Released', 'Forfeited on Cancellation']), 1)
 })
 test('calendar uses configured Philippine release days for entire batch',()=>{
   assert.equal(getNetworkProfitReleaseCalendar('2026-10-25',{release_day_one:7,release_day_two:22}).isReleaseDate,false)

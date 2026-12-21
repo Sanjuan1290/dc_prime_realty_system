@@ -160,6 +160,7 @@ const emptySummary = {
   cashCollected: 0,
   grossCashCollectibles: 0,
   discountApplied: 0,
+  currentCollectiblesDiscount: 0,
   netCashCollectibles: 0,
   penaltyPaid: 0,
   penaltyOutstanding: 0,
@@ -173,6 +174,7 @@ const emptySummary = {
   eligibleCommission: 0,
   releasedCommission: 0,
   netRemainingCommission: 0,
+  forfeitedCommission: 0,
   listedInventory: 0,
   availableInventory: 0,
   soldInventory: 0,
@@ -195,6 +197,7 @@ const aggregateProjects = (projects = []) => projects.reduce((total, project) =>
   total.cashCollected += Number(stats.totalCashCollected ?? stats.totalCollected ?? 0)
   total.grossCashCollectibles += Number(stats.grossCashCollectibles ?? stats.cashCollectibles ?? 0)
   total.discountApplied += Number(stats.discountApplied || 0)
+  total.currentCollectiblesDiscount += Number(stats.currentCollectiblesDiscount || 0)
   total.netCashCollectibles += Number(stats.netCashCollectibles || 0)
   total.penaltyPaid += Number(stats.totalPenaltyPaid || 0)
   total.penaltyOutstanding += Number(stats.totalPenaltyOutstanding || 0)
@@ -208,6 +211,7 @@ const aggregateProjects = (projects = []) => projects.reduce((total, project) =>
   total.eligibleCommission += Number(stats.eligibleCommission || 0)
   total.releasedCommission += Number(stats.releasedCommission || 0)
   total.netRemainingCommission += Number(stats.netRemainingCommission || 0)
+  total.forfeitedCommission += Number(stats.forfeitedCommission || 0)
   total.listedInventory += Number(stats.listedLotValue || 0)
   total.availableInventory += Number(stats.availableLotValue || 0)
   total.soldInventory += Number(stats.soldLotValue || 0)
@@ -256,7 +260,7 @@ const ReportsPrintPage = () => {
           slug: payload.slug || payload.lot_project_slug || project.slug || project.lot_project_slug,
           name: payload.name || payload.lot_project_name || project.name || project.lot_project_name || 'Project',
           location: payload.location || payload.lot_project_location || project.location || project.lot_project_location || '',
-          stats: { ...dashboard.stats, totalGrossSales: grossSalesWithFees(pricing), totalNetSales: pricing?.net || 0 },
+          stats: { ...dashboard.stats, totalGrossSales: dashboard.stats?.totalGrossSales ?? grossSalesWithFees(pricing), totalNetSales: pricing?.net || 0 },
         }
       })
 
@@ -264,7 +268,6 @@ const ReportsPrintPage = () => {
         projects: projectReports,
         summary: {
           ...aggregateProjects(projectReports),
-          totalGrossSales: grossSalesWithFees(sales.total),
           totalNetSales: sales.total.net,
           totalContractPrice: sales.total.tcp,
           unverifiedPricing: sales.total.unverifiedPricing,
@@ -308,7 +311,7 @@ const ReportsPrintPage = () => {
           <MetricCard label="Total Gross Sales" value={money(summary.totalGrossSales)} helper="Saved Base Selling Price + Legal / Misc. Fees." emphasis />
           <MetricCard label="Total Net Sales" value={money(summary.totalNetSales)} helper="Saved Net Selling Price, after sale discounts and before legal / misc. fees." />
           <MetricCard label="Cash Collected" value={money(summary.cashCollected)} helper="Verified collections included in the selected period." />
-          <MetricCard label="Net Cash Collectibles" value={money(summary.netCashCollectibles)} helper="Gross cash collectibles less applied discounts." />
+          <MetricCard label="Net Cash Collectibles" value={money(summary.netCashCollectibles)} helper="Current gross cash collectibles less earned downpayment discounts." />
           <MetricCard label="Total Reservations" value={number(summary.reservationCount)} helper="Reservation activity included in the selected period." />
           <MetricCard label="Finalized Cancellations" value={number(summary.cancelledCount)} helper={money(summary.cancelledValue)} />
         </div>
@@ -318,7 +321,7 @@ const ReportsPrintPage = () => {
           <SectionCard title="Sales & Collections" description="High-level sales and collection position for the selected reporting period.">
             <SummaryRow label="Gross Cash Collectibles" value={money(summary.grossCashCollectibles)} />
             <SummaryRow label="Total Contract Price" value={money(summary.totalContractPrice)} />
-            <SummaryRow label="Earned Downpayment Discount" value={money(summary.discountApplied)} />
+            <SummaryRow label="Current Collectibles Discount" value={money(summary.currentCollectiblesDiscount)} />
             <SummaryRow label="Net Cash Collectibles" value={money(summary.netCashCollectibles)} strong />
             <SummaryRow label="Paid Penalties" value={money(summary.penaltyPaid)} />
             <SummaryRow label="Outstanding Penalties" value={money(summary.penaltyOutstanding)} />
@@ -379,7 +382,8 @@ const ReportsPrintPage = () => {
               <SummaryRow label="Gross Commission" value={money(summary.totalCommission)} />
               <SummaryRow label="Eligible Commission" value={money(summary.eligibleCommission)} />
               <SummaryRow label="Released Commission" value={money(summary.releasedCommission)} />
-              <SummaryRow label="Remaining Commission" value={money(summary.netRemainingCommission)} strong />
+              <SummaryRow label="Forfeited on Cancellation" value={money(summary.forfeitedCommission)} />
+              <SummaryRow label="Remaining Payable" value={money(summary.netRemainingCommission)} strong />
             </SectionCard>
           </div>
 

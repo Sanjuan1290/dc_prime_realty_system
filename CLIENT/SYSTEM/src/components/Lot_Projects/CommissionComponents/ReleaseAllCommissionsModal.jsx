@@ -18,11 +18,13 @@ export const getBatchReleaseRecipients = (profit, sellers, stageName) =>
   getReleaseAllRecipients(profit, sellers, stageName).filter(row =>
     row.type !== 'company' || !row.stage || row.stage.status === 'Released' || Number(row.stage.amount) > 0)
 
+export const isForfeitedMilestone = (row) => ['Forfeited on Cancellation', 'Cancelled'].includes(row.stage?.status)
+
 export const releaseAllBlockedReason = (rows, releaseDay) => {
   if (!releaseDay) return 'Wait until the next scheduled commission release date.'
   if (rows.some(r=>!r.stage)) return 'At least one recipient has no matching milestone.'
-  const bad=rows.find(r=>r.stage?.status !== 'Released' &&
-    !(r.type==='company' ? r.stage?.canRelease : r.stage?.status==='Eligible'))
+  const bad=rows.find(r=>r.stage?.status !== 'Released' && !isForfeitedMilestone(r) &&
+    !(r.type==='company' ? r.stage?.canRelease : ['Eligible', 'Earned on Cancellation'].includes(r.stage?.status)))
   if (bad) return `${bad.name}: milestone is not eligible or is on hold.`
   return ''
 }
@@ -35,7 +37,7 @@ export default function ReleaseAllCommissionsModal({
   const queryClient = useQueryClient()
   const recipients = useMemo(() => getBatchReleaseRecipients(profit, sellers, stageName), [profit, sellers, stageName])
   const [forms, setForms] = useState(() => Object.fromEntries(recipients
-    .filter(row => row.stage?.status !== 'Released')
+    .filter(row => row.stage?.status !== 'Released' && !isForfeitedMilestone(row))
     .map(row => [row.key, {
       paymentMethod: 'bank_transfer',
       receiptDetails: historical ? { ...emptyReleaseReceipt(), receiptDate: '' } : emptyReleaseReceipt(),
@@ -64,7 +66,7 @@ export default function ReleaseAllCommissionsModal({
   const checked = historical && checkedDate === actualDate && !preview.isFetching && !preview.isError
     && preview.data?.data?.actualDate === actualDate ? preview.data.data : null
   const alreadyReleased = row => row.stage?.status === 'Released' || checked?.releasedKeys.includes(row.key)
-  const pending = recipients.filter(row => !alreadyReleased(row))
+  const pending = recipients.filter(row => !alreadyReleased(row) && !isForfeitedMilestone(row))
   const chosen = pending.find(row => row.key === selected) || pending[0]
   const currentForm = chosen && forms[chosen.key]
   const blocked = historical
@@ -211,9 +213,9 @@ export default function ReleaseAllCommissionsModal({
                     <td className="p-2 text-right">{money(row.stage?.deductionAmount)}</td>
                     <td className="p-2 text-right font-bold">{money(row.stage?.netAmount ?? row.stage?.amount)}</td>
                     <td className="max-w-52 p-2 text-xs">
-                      {alreadyReleased(row) ? 'Already Released' : historical
+                      {alreadyReleased(row) ? 'Completed' : isForfeitedMilestone(row) ? 'Forfeited on Cancellation' : historical
                         ? checked ? checked.blockers[row.key] || 'Eligible on selected date' : 'Check release date'
-                        : row.stage?.displayStatus || (row.type === 'company' && row.stage?.canRelease ? 'Eligible' : row.stage?.status) || 'Missing'}
+                        : row.stage?.displayStatus || row.stage?.status || 'Missing'}
                     </td>
                   </tr>
                 ))}

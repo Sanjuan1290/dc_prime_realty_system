@@ -88,13 +88,15 @@ test('commission page and modal expose account-safe Company & Seller Commission 
   ]);
 
   assert.match(pageSource, /One row per unit and buyer/);
-  assert.match(pageSource, /\['Unit', 'Client', 'Sellers', 'Network Name', 'Commission Base \(Before Discount\)', 'Total Gross \(incl\. Profit\)'/);
+  assert.match(pageSource, /\['Unit', 'Client', 'Account Reference', 'Account Status', 'Sellers', 'Network Name', 'Commission Base \(Before Discount\)', 'Total Gross \(incl\. Profit\)'/);
   assert.match(pageSource, /commissionGroup=\{selected\}/);
   assert.match(modalSource, /Company & Seller Commission/);
   assert.match(modalSource, /Select company or seller commission/);
   assert.match(modalSource, /commissionGroup\?\.unit/);
   assert.match(controllerSource, /return every commission recipient for the/);
-  assert.match(controllerSource, /searchCommission\.lot_project_listing_id = c\.lot_project_listing_id/);
+  assert.match(controllerSource, /searchCommission\.lot_project_account_id = c\.lot_project_account_id/);
+  assert.match(pageSource, /Filter by buyer account status/);
+  assert.match(controllerSource, /account\.account_reference/);
 });
 
 

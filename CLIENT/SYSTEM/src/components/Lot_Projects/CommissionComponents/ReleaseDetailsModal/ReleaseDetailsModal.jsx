@@ -532,7 +532,7 @@ const ReleaseDetailsModal = ({ commissionGroup, projectSlug, onClose, onAction, 
                     <tbody className="divide-y divide-slate-100">
                       {unitMembers.map(unit => (
                         <tr key={unit.listingId || unit.unitId}>
-                          <td className="p-3 font-bold"><CommissionUnitLink unit={unit} projectSlug={projectSlug} accountId={commissionGroup.accountId} canViewProfile={canViewProfile} /></td>
+                          <td className="p-3 font-bold"><CommissionUnitLink unit={unit} projectSlug={projectSlug} accountId={commissionGroup.accountId} historicalAccount={commissionGroup.historicalAccount} canViewProfile={canViewProfile} /></td>
                           <td className="p-3">{unit.lotType || '—'}</td>
                           <td className="p-3">{unit.classification || '—'}</td>
                           <td className="p-3">{unit.area ? `${unit.area.toLocaleString('en-PH')} sqm` : '—'}</td>

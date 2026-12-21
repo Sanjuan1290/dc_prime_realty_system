@@ -11,6 +11,7 @@ import { groupCommissionRecords, includeCompanyProfitInCommissionGroups } from '
 import { useFetch as fetchJson, useFetchPatch as patchJson } from '../../utils/useFetch'
 import useCurrentUser from '../../utils/useCurrentUser'
 import { hasPermission, PERMISSIONS } from '../../config/permissions'
+import { buyerAccountListingPath, buyerAccountStatuses } from '../../utils/buyerAccountLinks'
 
 const money = (value) => new Intl.NumberFormat('en-PH', {
   style: 'currency',
@@ -21,13 +22,14 @@ const money = (value) => new Intl.NumberFormat('en-PH', {
 const pageSizeOptions = [10, 25, 50]
 
 const CommissionUnit = ({ record, projectSlug, canViewProfile }) => {
-  if (!canViewProfile || !projectSlug || !Number.isSafeInteger(record.listingId) || record.listingId <= 0) {
+  const link = buyerAccountListingPath(projectSlug, record.listingId, record.historicalAccount ? record.accountId : null)
+  if (!canViewProfile || !link) {
     return record.unit
   }
 
   return (
     <Link
-      to={`/portal/lot-projects/${encodeURIComponent(projectSlug)}/listings/${record.listingId}?tab=unit`}
+      to={link}
       className="rounded-sm underline underline-offset-2 hover:text-blue-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
     >
       {record.unit}
@@ -128,6 +130,7 @@ const Commission = () => {
   const [search, setSearch] = useState('')
   const [commissionTypeFilter, setCommissionTypeFilter] = useState('all')
   const [eligibilityFilter, setEligibilityFilter] = useState('all')
+  const [accountStatusFilter, setAccountStatusFilter] = useState('all')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
   const [alert, setAlert] = useState(null)
@@ -301,8 +304,10 @@ const Commission = () => {
   const returnToReview = () => navigate(`/portal/${user?.role || 'super_admin'}/review-center/reviews/${reviewId}`)
 
   const filteredRecords = useMemo(
-    () => (totalsError ? [] : groupedRecords.filter((group) => matchesGroupFilters(group, commissionTypeFilter, eligibilityFilter))),
-    [groupedRecords, commissionTypeFilter, eligibilityFilter, totalsError]
+    () => (totalsError ? [] : groupedRecords.filter((group) =>
+      (accountStatusFilter === 'all' || group.accountStatus === accountStatusFilter) &&
+      matchesGroupFilters(group, commissionTypeFilter, eligibilityFilter))),
+    [groupedRecords, commissionTypeFilter, eligibilityFilter, accountStatusFilter, totalsError]
   )
 
   const displayStats = useMemo(
@@ -327,6 +332,7 @@ const Commission = () => {
   const paginatedRecords = filteredRecords.slice(startIndex, endIndex)
 
   const resetFilters = () => {
+    setAccountStatusFilter('all')
     setSearch('')
     setCommissionTypeFilter('all')
     setEligibilityFilter('all')
@@ -385,7 +391,7 @@ const Commission = () => {
         </p>
       ) : null}
       <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-[1fr_220px_220px_auto]">
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-[1fr_auto_auto_auto_auto]">
           <label className="relative">
             <FiSearch className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
@@ -394,7 +400,7 @@ const Commission = () => {
                 setSearch(event.target.value)
                 setPage(1)
               }}
-              placeholder="Search unit, client, seller, Network, role, or type..."
+              placeholder="Search unit, account reference, buyer, or seller"
               className="h-11 w-full rounded-xl border border-slate-300 bg-white pl-11 pr-3 text-sm font-semibold text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-blue-400 focus:ring-4 focus:ring-blue-50"
             />
           </label>
@@ -428,6 +434,14 @@ const Commission = () => {
             <option value="not_eligible">Has Not Eligible Seller</option>
           </select>
 
+          <select aria-label="Filter by buyer account status" value={accountStatusFilter}
+            onChange={(event) => { setAccountStatusFilter(event.target.value); setPage(1) }}
+            className="h-11 rounded-xl border border-slate-300 bg-white px-4 text-sm font-black text-slate-700">
+            <option value="all">All Account Statuses</option>
+            {Object.entries(buyerAccountStatuses).map(([status, label]) =>
+              <option key={status} value={status}>{label}</option>)}
+          </select>
+
           <button type="button" onClick={resetFilters} className="h-11 rounded-xl border border-slate-300 bg-white px-5 text-sm font-black text-slate-700 transition hover:bg-slate-50">
             Reset Filters
           </button>
@@ -444,19 +458,21 @@ const Commission = () => {
           <table className="min-w-[1080px] w-full divide-y divide-slate-200 text-sm">
             <thead className="bg-slate-50">
               <tr>
-                {['Unit', 'Client', 'Sellers', 'Network Name', 'Commission Base (Before Discount)', 'Total Gross (incl. Profit)', 'Released', 'Net Remaining', 'Payment %', 'Actions'].map((head) => (
+                {['Unit', 'Client', 'Account Reference', 'Account Status', 'Sellers', 'Network Name', 'Commission Base (Before Discount)', 'Total Gross (incl. Profit)', 'Released', 'Net Remaining', 'Payment %', 'Actions'].map((head) => (
                   <th key={head} className="px-4 py-3 text-left text-xs font-black uppercase tracking-wide text-slate-500">{head}</th>
                 ))}
               </tr>
             </thead>
 
             <tbody className="divide-y divide-slate-100">
-              {totalsLoading ? <tr><td colSpan={10} className="px-4 py-10 text-center text-sm font-semibold text-slate-500">Loading commission accounts...</td></tr> : null}
+              {totalsLoading ? <tr><td colSpan={12} className="px-4 py-10 text-center text-sm font-semibold text-slate-500">Loading commission accounts...</td></tr> : null}
 
               {!totalsLoading && !totalsError && paginatedRecords.map((record) => (
                 <tr key={record.id} className="transition hover:bg-slate-50">
                   <td className="px-4 py-4 font-black text-blue-700"><CommissionUnit record={record} projectSlug={projectSlug} canViewProfile={canViewProfile} /></td>
                   <td className="px-4 py-4 font-black text-slate-950">{record.client}</td>
+                  <td className="px-4 py-4 font-semibold text-slate-700">{record.accountReference || '—'}</td>
+                  <td className="px-4 py-4 font-semibold text-slate-700">{buyerAccountStatuses[record.accountStatus] || '—'}</td>
                   <td className="px-4 py-4">
                     <div className="inline-flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1 text-xs font-black text-slate-700">
                       <FiUsers className="h-3.5 w-3.5" />
@@ -483,7 +499,7 @@ const Commission = () => {
 
               {!totalsLoading && !totalsError && !filteredRecords.length ? (
                 <tr>
-                  <td colSpan={10} className="px-4 py-10 text-center">
+                  <td colSpan={12} className="px-4 py-10 text-center">
                     <FiDollarSign className="mx-auto h-8 w-8 text-slate-300" />
                     <p className="mt-3 text-sm font-black text-slate-700">No commission records found</p>
                     <p className="mt-1 text-sm font-semibold text-slate-500">Try changing your search or filters.</p>
@@ -502,6 +518,7 @@ const Commission = () => {
                 <div>
                   <p className="text-sm font-black text-blue-700"><CommissionUnit record={record} projectSlug={projectSlug} canViewProfile={canViewProfile} /></p>
                   <p className="mt-1 text-base font-black text-slate-950">{record.client}</p>
+                  <p className="mt-1 text-xs font-semibold text-slate-600">{record.accountReference || '—'} · {buyerAccountStatuses[record.accountStatus] || '—'}</p>
                   <p className="mt-1 text-xs font-semibold text-slate-500">{record.sellerCount} seller{record.sellerCount === 1 ? '' : 's'} · {record.sellerGroupLabel}{record.hasCompanyProfit ? ' · + Company Profit' : ''}</p>
                 </div>
                 <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-black text-slate-700">{Number(record.paymentPercent || 0).toFixed(2)}%</span>

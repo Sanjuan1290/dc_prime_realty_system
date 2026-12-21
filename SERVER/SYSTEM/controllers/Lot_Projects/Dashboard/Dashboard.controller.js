@@ -17,7 +17,8 @@ import { respondToReportError } from '../../../utils/requestErrors.js';
 import { writeAuditLog } from '../../System/auditLogs.controller.js';
 import { loadProjectPerformance } from './reportPerformance.service.js';
 import { reservationHistoryDateSql } from './salesAnalytics.service.js';
-import { combinationAvailable, groupSaleableListings, loadProjectCombinations } from '../_shared/listingCombinations.js';
+import { combinationAvailable, groupSaleableListings, loadProjectCombinations, loadProjectCombinationUnits } from '../_shared/listingCombinations.js';
+import { buildAccountReportLedger, loadProjectAccountReportLedger, loadProjectCommissionBalances } from './accountReportLedger.js';
 
 const toNumber = (value) => Number(value || 0);
 const roundMoney = (value) => Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
@@ -189,7 +190,7 @@ const makeEmptyTrendBuckets = (dateRange) => {
   return buckets;
 };
 
-const mergeTrendRows = (dateRange, salesRows = [], collectionRows = [], discountRows = [], commissionRows = []) => {
+const mergeTrendRows = (dateRange, salesRows = [], collectionRows = [], discountRows = [], commissionRows = [], balanceRows = []) => {
   const baseBuckets = shouldBackfillTrendBuckets(dateRange) ? makeEmptyTrendBuckets(dateRange) : [];
 
   const makeBucket = (period, label = formatPeriodLabel(period, dateRange.groupBy)) => ({
@@ -215,6 +216,7 @@ const mergeTrendRows = (dateRange, salesRows = [], collectionRows = [], discount
     const current = byPeriod.get(period) || makeBucket(period);
     current.saleCount += toNumber(row.sale_count);
     current.totalSales += toNumber(row.total_sales);
+    if (row.gross_total != null) current.totalGrossSales = toNumber(current.totalGrossSales) + toNumber(row.gross_total);
     byPeriod.set(period, current);
   }
 
@@ -239,6 +241,11 @@ const mergeTrendRows = (dateRange, salesRows = [], collectionRows = [], discount
     current.payableCommission += toNumber(row.payable_commission ?? row.payableCommission);
     byPeriod.set(period, current);
   }
+  for (const row of balanceRows) {
+    const current = byPeriod.get(row.period) || makeBucket(row.period);
+    current.outstandingValue = row.outstandingValue;
+    byPeriod.set(row.period, current);
+  }
 
   return [...byPeriod.values()]
     .sort((a, b) => String(a.period).localeCompare(String(b.period)))
@@ -248,10 +255,10 @@ const mergeTrendRows = (dateRange, salesRows = [], collectionRows = [], discount
       collected: roundMoney(item.collected),
       discountApplied: roundMoney(item.discountApplied),
       cashCollectibles: roundMoney(Math.max(item.totalSales - item.collected, 0)),
-      netCashCollectibles: roundMoney(Math.max(item.totalSales - item.collected - item.discountApplied, 0)),
+      netCashCollectibles: item.outstandingValue ?? roundMoney(Math.max(item.totalSales - item.collected - item.discountApplied, 0)),
       netSales: roundMoney(Math.max(item.totalSales - item.discountApplied, 0)),
       settledValue: roundMoney(item.collected + item.discountApplied),
-      outstandingValue: roundMoney(Math.max(item.totalSales - item.collected - item.discountApplied, 0)),
+      outstandingValue: item.outstandingValue ?? roundMoney(Math.max(item.totalSales - item.collected - item.discountApplied, 0)),
       payableCommission: roundMoney(item.payableCommission),
     }));
 };
@@ -638,9 +645,10 @@ export const getLotProjectDashboard = async (req, res) => {
         LEFT JOIN (
           SELECT
             lot_project_commission_id,
-            COALESCE(SUM(CASE WHEN release_status = 'Eligible' THEN net_release_amount ELSE 0 END), 0) AS eligible_amount,
+            COALESCE(SUM(CASE WHEN release_status IN ('Eligible','Earned on Cancellation') THEN net_release_amount ELSE 0 END), 0) AS eligible_amount,
             COALESCE(SUM(CASE WHEN release_status = 'Released' THEN net_release_amount ELSE 0 END), 0) AS released_amount,
-            COALESCE(SUM(deduction_amount), 0) AS deduction_amount
+            COALESCE(SUM(deduction_amount), 0) AS deduction_amount,
+            COALESCE(SUM(CASE WHEN release_status NOT IN ('Released','Cancelled','Forfeited on Cancellation') THEN net_release_amount ELSE 0 END), 0) AS remaining_amount
           FROM lot_project_commission_releases
           GROUP BY lot_project_commission_id
         ) release_summary ON release_summary.lot_project_commission_id = c.lot_project_commission_id
@@ -653,7 +661,9 @@ export const getLotProjectDashboard = async (req, res) => {
     const releaseReleasedExpr = hasCommissionReleases
       ? 'COALESCE(release_summary.released_amount, 0)'
       : 'c.released_commission_amount';
-    const releaseDeductionExpr = '0';
+    const releaseDeductionExpr = hasCommissionReleases ? 'COALESCE(release_summary.deduction_amount, 0)' : '0';
+    const releaseRemainingExpr = hasCommissionReleases
+      ? 'COALESCE(release_summary.remaining_amount, c.net_remaining_commission_amount)' : 'c.net_remaining_commission_amount';
 
     const hasCombinations = await combinationAvailable(connection);
     const listingTcpExpr = hasSelectedContractTcp
@@ -698,50 +708,39 @@ export const getLotProjectDashboard = async (req, res) => {
     );
 
     operation = 'projectDashboard.collections';
-    const [moneyRows] = await connection.query(
+    const today = todayDateOnly();
+    const sourceLedger = canScopeCurrentAccount && hasClientProfiles && hasPayments && hasReservationHistory
+      ? await loadProjectAccountReportLedger(connection, project.lot_project_id, today) : null;
+    const balanceCutoffs = sourceLedger ? makeEmptyTrendBuckets(dateRange).map(({ period }) => {
+      const end = dateRange.groupBy === 'month' ? toDateOnly(endOfMonth(parseDateOnly(`${period}-01`))) : period;
+      return { period, date: end > today ? today : end };
+    }) : [];
+    const accountLedger = sourceLedger && buildAccountReportLedger(
+      sourceLedger.accounts, sourceLedger.payments, dateRange, balanceCutoffs, today,
+    );
+    const [moneyRows] = accountLedger ? [[]] : await connection.query(
       `
         SELECT
           COALESCE(SUM(${effectiveTcpExpr}), 0) AS totalSales,
           COALESCE(SUM(${rangePaymentSummarySelect}), 0) AS totalCashCollected,
           COALESCE(SUM(${rangeEarnedDiscountExpr}), 0) AS discountApplied,
           COALESCE(SUM(${rangeSettledValueExpr}), 0) AS settledValue,
-          COALESCE(SUM(GREATEST(${effectiveTcpExpr} - ${rangePaymentSummarySelect}, 0)), 0) AS cashCollectibles,
-          COALESCE(SUM(GREATEST(${effectiveTcpExpr} - ${rangePaymentSummarySelect} - (${rangeEarnedDiscountExpr}), 0)), 0) AS netCashCollectibles,
+          COALESCE(SUM(GREATEST(${effectiveTcpExpr} - ${paymentSummarySelect}, 0)), 0) AS cashCollectibles,
+          COALESCE(SUM(GREATEST(${effectiveTcpExpr} - ${paymentSummarySelect} - (${earnedDiscountExpr}), 0)), 0) AS netCashCollectibles,
           COALESCE(SUM(GREATEST(${effectiveTcpExpr} - (${rangeEarnedDiscountExpr}), 0)), 0) AS totalNetSales,
-          COALESCE(SUM(GREATEST(${effectiveTcpExpr} - ${rangePaymentSummarySelect} - (${rangeEarnedDiscountExpr}), 0)), 0) AS pendingSales
+          COALESCE(SUM(GREATEST(${effectiveTcpExpr} - ${paymentSummarySelect} - (${earnedDiscountExpr}), 0)), 0) AS pendingSales
         FROM lot_project_listings l
         ${getCurrentClientJoin()}
         WHERE l.lot_project_id = ?
           AND l.lot_project_listing_status IN ('sold', 'pending_for_cancellation')
-          AND ${reservationRangeScope}
       `,
       [project.lot_project_id]
     );
 
     operation = 'projectDashboard.commissions';
-    const [commissionRows] = hasCommissions
-      ? await connection.query(
-          `
-            SELECT
-              COALESCE(SUM(c.gross_commission_amount), 0) AS totalCommission,
-              COALESCE(SUM(${releaseEligibleExpr}), 0) AS eligibleCommission,
-              COALESCE(SUM(${releaseReleasedExpr}), 0) AS releasedCommission,
-              COALESCE(SUM(${releaseDeductionExpr}), 0) AS cashAdvanceDeductions,
-              COALESCE(SUM(GREATEST(c.gross_commission_amount - ${releaseReleasedExpr} - ${releaseDeductionExpr}, 0)), 0) AS netRemainingCommission
-            FROM lot_project_commissions c
-            ${releaseSummaryJoin}
-            WHERE c.lot_project_id = ?
-              AND DATE(c.created_at) BETWEEN ? AND ?
-          `,
-          [project.lot_project_id, dateRange.from, dateRange.to]
-        )
-      : [[{
-          totalCommission: 0,
-          eligibleCommission: 0,
-          releasedCommission: 0,
-          cashAdvanceDeductions: 0,
-          netRemainingCommission: 0,
-        }]];
+    const commissionSummary = hasCommissions ? await loadProjectCommissionBalances(
+      connection, project.lot_project_id, { hasReleases: hasCommissionReleases },
+    ) : {};
 
     const downpaymentRowSql = `(LOWER(s.description) LIKE '%downpayment%' OR LOWER(s.description) LIKE '%down payment%')`;
     const expectedDownpaymentTargetSql = `ROUND((${effectiveTcpExpr}) * (COALESCE(cp.soa_downpayment_percentage, 0) / 100), 2)`;
@@ -848,19 +847,23 @@ export const getLotProjectDashboard = async (req, res) => {
       ? 'DATE(COALESCE(cp.lot_project_client_profile_created_at, l.lot_project_listing_updated_at))'
       : 'DATE(l.lot_project_listing_updated_at)';
     const saleClientJoin = getCurrentClientJoin();
+    const hasReservationDates = hasReservationHistory
+      && await tableExists(connection, 'lot_project_reservation_demographics');
+    const contractDate = reservationHistoryDateSql(hasReservationDates);
 
     operation = 'projectDashboard.trends';
     const [salesTrendRows] = hasReservationHistory
       ? await connection.query(
           `
             SELECT
-              ${getPeriodSql('DATE(reserved_at)', dateRange.groupBy)} AS period,
+              ${getPeriodSql(contractDate, dateRange.groupBy)} AS period,
               COUNT(*) AS sale_count,
-              COALESCE(SUM(tcp_snapshot), 0) AS total_sales
-            FROM lot_project_reservation_history
-            WHERE lot_project_id = ?
-              AND reservation_status IN ('active', 'pending_for_cancellation')
-              AND DATE(reserved_at) BETWEEN ? AND ?
+              COALESCE(SUM(h.tcp_snapshot), 0) AS total_sales,
+              COALESCE(SUM(COALESCE(NULLIF(h.base_selling_price_snapshot,0) + h.lmf_amount_snapshot, h.tcp_snapshot)), 0) AS gross_total
+            FROM lot_project_reservation_history h
+            ${hasReservationDates ? 'LEFT JOIN lot_project_reservation_demographics d ON d.reservation_history_id=h.lot_project_reservation_history_id' : ''}
+            WHERE h.lot_project_id = ?
+              AND ${contractDate} BETWEEN ? AND ?
             GROUP BY period
             ORDER BY period ASC
           `,
@@ -889,7 +892,7 @@ export const getLotProjectDashboard = async (req, res) => {
           [project.lot_project_id, dateRange.from, dateRange.to]
         );
 
-    const [collectionTrendRows] = hasPayments
+    const [collectionTrendRows] = accountLedger ? [accountLedger.collectionRows] : hasPayments
       ? await connection.query(
           `
             SELECT
@@ -913,7 +916,7 @@ export const getLotProjectDashboard = async (req, res) => {
         )
       : [[]];
 
-    const [discountPaymentRows] = hasPayments && hasClientProfiles
+    const [discountPaymentRows] = !accountLedger && hasPayments && hasClientProfiles
       ? await connection.query(
           `
             SELECT
@@ -948,7 +951,7 @@ export const getLotProjectDashboard = async (req, res) => {
           [project.lot_project_id, dateRange.from, dateRange.to]
         )
       : [[]];
-    const discountTrendRows = buildEarnedDiscountTrendRows(discountPaymentRows, dateRange);
+    const discountTrendRows = accountLedger?.discountRows ?? buildEarnedDiscountTrendRows(discountPaymentRows, dateRange);
 
     const [commissionTrendRows] = hasCommissions
       ? await connection.query(
@@ -968,8 +971,6 @@ export const getLotProjectDashboard = async (req, res) => {
       : [[]];
 
     operation = 'projectDashboard.reservations';
-    const hasReservationDates = hasReservationHistory
-      && await tableExists(connection, 'lot_project_reservation_demographics');
     const [reservationSummaryRows] = hasReservationHistory
       ? await connection.query(
           `
@@ -1078,7 +1079,7 @@ export const getLotProjectDashboard = async (req, res) => {
           COALESCE(SUM(${releaseEligibleExpr}), 0) AS eligible_commission,
           COALESCE(SUM(${releaseReleasedExpr}), 0) AS released_commission,
           COALESCE(SUM(${releaseDeductionExpr}), 0) AS deduction_amount,
-          COALESCE(SUM(GREATEST(c.gross_commission_amount - ${releaseReleasedExpr} - ${releaseDeductionExpr}, 0)), 0) AS remaining_commission
+          COALESCE(SUM(${releaseRemainingExpr}), 0) AS remaining_commission
         FROM lot_project_commissions c
         LEFT JOIN accredited_sellers acs
           ON acs.accredited_seller_id = c.accredited_seller_id
@@ -1116,7 +1117,7 @@ export const getLotProjectDashboard = async (req, res) => {
             SUM(${releaseEligibleExpr}) AS eligible_commission,
             SUM(${releaseReleasedExpr}) AS released_commission,
             SUM(${releaseDeductionExpr}) AS deduction_amount,
-            SUM(GREATEST(c.gross_commission_amount - ${releaseReleasedExpr} - ${releaseDeductionExpr}, 0)) AS remaining_commission
+            SUM(${releaseRemainingExpr}) AS remaining_commission
           FROM lot_project_commissions c
           LEFT JOIN accredited_sellers acs
             ON acs.accredited_seller_id = c.accredited_seller_id
@@ -1230,9 +1231,13 @@ export const getLotProjectDashboard = async (req, res) => {
                 ELSE NULL
               END) AS completed_required_document_count
             FROM lot_project_listing_documents lpd
+            ${hasClientDocuments && canScopeCurrentAccount ? `JOIN lot_project_listings document_listing
+              ON document_listing.lot_project_listing_id=lpd.lot_project_listing_id
+              LEFT JOIN lot_project_accounts document_account ON document_account.lot_project_account_id=document_listing.current_account_id` : ''}
             ${hasClientDocuments ? `LEFT JOIN lot_project_client_documents lcd
               ON lcd.lot_project_listing_id = lpd.lot_project_listing_id
-              AND lcd.document_id = lpd.document_id` : `LEFT JOIN (
+              AND lcd.document_id = lpd.document_id
+              ${canScopeCurrentAccount ? 'AND lcd.lot_project_client_profile_id=document_account.lot_project_client_profile_id' : ''}` : `LEFT JOIN (
                 SELECT NULL AS lot_project_listing_id, NULL AS document_id, NULL AS lot_project_client_document_status
               ) lcd ON 1 = 0`}
             WHERE lpd.lot_project_listing_document_status = 'active'
@@ -1329,6 +1334,7 @@ export const getLotProjectDashboard = async (req, res) => {
           ${cadastralSelect}
           cp.lot_project_client_profile_id,
           cp.buyer_full_name,
+          ${canScopeCurrentAccount ? 'current_account.account_reference, current_account.account_status,' : ''}
           ${paymentSummarySelect} AS total_paid,
           ${earnedDiscountExpr} AS discount_applied,
           ${settledValueExpr} AS settled_value,
@@ -1362,15 +1368,21 @@ export const getLotProjectDashboard = async (req, res) => {
 
     const summary = summaryRows[0] || {};
     const moneySummary = moneyRows[0] || {};
-    const commissionSummary = commissionRows[0] || {};
     const scheduleSummary = scheduleRows[0] || {};
-    const totalSales = toNumber(moneySummary.totalSales);
-    const totalCashCollected = toNumber(moneySummary.totalCashCollected);
-    const discountApplied = toNumber(moneySummary.discountApplied);
-    const settledValue = toNumber(moneySummary.settledValue);
-    const cashCollectibles = Math.max(toNumber(moneySummary.cashCollectibles), 0);
-    const netCashCollectibles = Math.max(toNumber(moneySummary.netCashCollectibles), 0);
-    const totalNetSales = Math.max(toNumber(moneySummary.totalNetSales), 0);
+    const totalSales = accountLedger ? salesTrendRows.reduce((sum, row) => sum + toNumber(row.total_sales), 0) : toNumber(moneySummary.totalSales);
+    const totalCashCollected = accountLedger
+      ? accountLedger.collectionRows.reduce((sum, row) => sum + row.collected_amount, 0) : toNumber(moneySummary.totalCashCollected);
+    const discountApplied = accountLedger
+      ? accountLedger.discountRows.reduce((sum, row) => sum + row.discount_amount, 0) : toNumber(moneySummary.discountApplied);
+    const settledValue = accountLedger ? totalCashCollected + discountApplied : toNumber(moneySummary.settledValue);
+    const cashCollectibles = accountLedger?.gross ?? Math.max(toNumber(moneySummary.cashCollectibles), 0);
+    const netCashCollectibles = accountLedger?.net ?? Math.max(toNumber(moneySummary.netCashCollectibles), 0);
+    const totalNetSales = Math.max(accountLedger ? totalSales - discountApplied : toNumber(moneySummary.totalNetSales), 0);
+    const packageByAccount = sourceLedger
+      ? await loadProjectCombinationUnits(connection, project.lot_project_id, project.lot_project_location_code) : new Map();
+    const cancelledAccounts = (sourceLedger?.accounts || []).filter((row) =>
+      row.account_status === 'cancelled' || (row.account_status === 'deletion_pending' && (row.cancellation_date || row.cancelled_at)));
+    const cancelledIds = new Set(cancelledAccounts.map((row) => String(row.account_id)));
     const reservationSummary = reservationSummaryRows[0] || {};
     const fallbackReservationCount = toNumber(summary.soldActive)
       + toNumber(summary.fullyPaid)
@@ -1394,7 +1406,7 @@ export const getLotProjectDashboard = async (req, res) => {
       data: {
         project: projectPayload,
         dateRange,
-        salesTrend: mergeTrendRows(dateRange, salesTrendRows, collectionTrendRows, discountTrendRows, commissionTrendRows),
+        salesTrend: mergeTrendRows(dateRange, salesTrendRows, collectionTrendRows, discountTrendRows, commissionTrendRows, accountLedger?.balanceRows),
         cancellationTrend: mergeCancellationTrendRows(dateRange, cancellationTrendRows),
         performanceRankings,
         sellerSalesTrend: mapBreakdownTrend(sellerTrendRows, 'seller'),
@@ -1410,10 +1422,11 @@ export const getLotProjectDashboard = async (req, res) => {
           cancelled: toNumber(summary.cancelled),
           totalContractPrice: toNumber(summary.totalContractPrice),
           totalSales,
-          totalGrossSales: totalSales,
+          totalGrossSales: hasReservationHistory ? roundMoney(salesTrendRows.reduce((sum, row) => sum + toNumber(row.gross_total), 0)) : totalSales,
           totalCollected: totalCashCollected,
           totalCashCollected,
           discountApplied,
+          currentCollectiblesDiscount: accountLedger?.currentDiscount ?? Math.max(cashCollectibles - netCashCollectibles, 0),
           settledValue,
           cashCollectibles,
           grossCashCollectibles: cashCollectibles,
@@ -1424,13 +1437,13 @@ export const getLotProjectDashboard = async (req, res) => {
             : toNumber(reservationSummary.reservationCount),
           cancelledCount: toNumber(reservationSummary.cancelledCount),
           cancelledValue: toNumber(reservationSummary.cancelledValue),
-          totalRefundedAmount: toNumber(reservationSummary.totalRefundedAmount),
+          totalRefundedAmount: accountLedger?.refunds ?? toNumber(reservationSummary.totalRefundedAmount),
           totalDiscontinuedAmount: toNumber(reservationSummary.totalDiscontinuedAmount),
           cancellationCashCollected: toNumber(reservationSummary.cancellationCashCollected),
           pendingCancellationValue: toNumber(summary.pendingCancellationValue),
           cancelledInventoryValue: toNumber(summary.cancelledInventoryValue),
-          pendingSales: Math.max(toNumber(moneySummary.pendingSales), 0),
-          outstandingBalance: Math.max(toNumber(moneySummary.pendingSales), 0),
+          pendingSales: netCashCollectibles,
+          outstandingBalance: netCashCollectibles,
           collectionProgress: totalSales > 0 ? Math.min((totalCashCollected / totalSales) * 100, 100) : 0,
           cashCollectionProgress: totalSales > 0 ? Math.min((totalCashCollected / totalSales) * 100, 100) : 0,
           settlementProgress: totalSales > 0 ? Math.min((settledValue / totalSales) * 100, 100) : 0,
@@ -1443,6 +1456,8 @@ export const getLotProjectDashboard = async (req, res) => {
           releasedCommission: toNumber(commissionSummary.releasedCommission),
           cashAdvanceDeductions: toNumber(commissionSummary.cashAdvanceDeductions),
           netRemainingCommission: toNumber(commissionSummary.netRemainingCommission),
+          forfeitedCommission: toNumber(commissionSummary.forfeitedCommission),
+          earnedOnCancellation: toNumber(commissionSummary.earnedOnCancellation),
           totalPenaltyAccumulated: toNumber(scheduleSummary.totalPenaltyAccumulated),
           totalPenaltyPaid: toNumber(scheduleSummary.totalPenaltyPaid),
           totalPenaltyOutstanding: toNumber(scheduleSummary.totalPenaltyOutstanding),
@@ -1486,7 +1501,7 @@ export const getLotProjectDashboard = async (req, res) => {
           cashAdvanceDeductions: toNumber(row.deduction_amount),
           remainingCommission: toNumber(row.remaining_commission),
         })),
-        recentUnits: recentRows.map((row) => {
+        recentUnits: recentRows.filter((row) => !cancelledIds.has(String(row.current_account_id))).map((row) => {
           const tcp = toNumber(row.lot_project_listing_tcp);
           const cashCollected = toNumber(row.total_paid);
           const unitDiscountApplied = toNumber(row.discount_applied);
@@ -1513,6 +1528,16 @@ export const getLotProjectDashboard = async (req, res) => {
 
           return {
             ...mapListingRow(row),
+            activityAt: row.lot_project_listing_updated_at,
+            listingId: Number(row.lot_project_listing_id),
+            accountId: Number(row.current_account_id) || null,
+            accountReference: row.account_reference || null,
+            accountStatus: row.account_status || null,
+            ...(packageByAccount.has(String(row.current_account_id)) ? {
+              unitCode: packageByAccount.get(String(row.current_account_id)).label,
+              combinationReference: packageByAccount.get(String(row.current_account_id)).reference,
+              unitMembers: packageByAccount.get(String(row.current_account_id)).members,
+            } : {}),
             collected: cashCollected,
             cashCollected,
             discountApplied: unitDiscountApplied,
@@ -1532,7 +1557,27 @@ export const getLotProjectDashboard = async (req, res) => {
             progress: `${progressPercent.toFixed(1)}%`,
             documents: formatDocumentsLabel(row),
           };
-        }),
+        }).concat(cancelledAccounts.map((row) => {
+          const unit = packageByAccount.get(String(row.account_id));
+          const settlement = accountLedger.history.get(String(row.account_id));
+          return {
+            id: `account-${row.account_id}`, accountId: Number(row.account_id),
+            listingId: Number(row.lot_project_listing_id), accountReference: row.account_reference,
+            accountStatus: row.account_status || 'cancelled',
+            status: row.account_status === 'deletion_pending' ? 'Deletion Pending' : 'Cancelled', historicalAccount: true,
+            unitCode: unit?.label || row.unit_id_snapshot || row.lot_project_listing_unit_id,
+            combinationReference: unit?.reference, unitMembers: unit?.members,
+            buyer: row.buyer_name_snapshot || row.buyer_full_name,
+            tcp: toNumber(row.lot_project_listing_tcp),
+            collected: toNumber(row.cash_collected_at_cancellation) || settlement?.cash || 0,
+            cashCollected: toNumber(row.cash_collected_at_cancellation) || settlement?.cash || 0,
+            discountApplied: settlement?.discount || 0,
+            progressValue: settlement?.progress || 0, progress: `${roundMoney(settlement?.progress || 0)}%`,
+            pendingBalance: null, overdueCount: null, overdueAmount: null, documents: 'Historical record',
+            activityAt: row.cancellation_date || row.cancelled_at || row.closed_at,
+            hasClientAccount: true,
+          };
+        })).sort((left, right) => String(right.activityAt || '').localeCompare(String(left.activityAt || ''))),
       },
     });
   } catch (error) {

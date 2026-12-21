@@ -4,14 +4,14 @@ import { useFetch } from '../../../utils/useFetch'
 import StatusAlert from '../../Shared/StatusAlert'
 import { buildNetworkProfitAcknowledgment } from './NetworkCompanyProfitPanel'
 import BulkAcknowledgmentPreview from './BulkAcknowledgmentPreview'
-import ReleaseAllCommissionsModal, { getBatchReleaseRecipients } from './ReleaseAllCommissionsModal'
+import ReleaseAllCommissionsModal, { getBatchReleaseRecipients, isForfeitedMilestone } from './ReleaseAllCommissionsModal'
 import CommissionReleaseStatusPill from './CommissionReleaseStatusPill'
 
 const stageNames = ['1st Release', '2nd Release', '3rd Release', '4th Release', 'Retention']
 
-function getMilestoneStatus(pending, earlierMilestones, { historical, releaseDay, profitUnavailable }) {
+function getMilestoneStatus(pending, earlierMilestones, { historical, releaseDay, profitUnavailable, forfeited }) {
   if (profitUnavailable) return { status: 'Unavailable', reason: 'Refresh Company Profit before continuing.' }
-  if (!pending.length) return { status: 'Released', reason: '' }
+  if (!pending.length) return { status: forfeited ? 'Forfeited on Cancellation' : 'Released', reason: '' }
   if (pending.some(row => !row.stage)) {
     return { status: 'Unavailable', reason: 'At least one recipient has no matching milestone.' }
   }
@@ -19,7 +19,7 @@ function getMilestoneStatus(pending, earlierMilestones, { historical, releaseDay
   if (held) return { status: 'On Hold', reason: `${held.name}: this milestone is on hold.` }
 
   const ineligible = pending.find(({ type, stage }) => {
-    if (type !== 'company') return stage.status !== 'Eligible'
+    if (type !== 'company') return !['Eligible', 'Earned on Cancellation'].includes(stage.status)
     if (historical) return stage.status !== 'Pending'
     return !stage.canRelease && (releaseDay || !stage.awaitingReleaseDate)
   })
@@ -33,7 +33,7 @@ function getMilestoneStatus(pending, earlierMilestones, { historical, releaseDay
   } else if (!releaseDay) {
     return { status: 'Awaiting Release Date', reason: 'Wait until the next scheduled commission release date.' }
   }
-  return { status: 'Eligible', reason: '' }
+  return { status: pending.some(({ stage }) => stage.status === 'Earned on Cancellation') ? 'Earned on Cancellation' : 'Eligible', reason: '' }
 }
 
 function getNetworkBatches(sellers, profits) {
@@ -99,7 +99,7 @@ export default function CommissionBatchActionsPanel({ commissionGroup, sellers, 
       {notice && <StatusAlert type={notice.type} message={notice.message} onClose={() => setNotice(null)} />}
       {batches.map(batch => {
         const releaseDay = (batch.profit?.releaseDateInfo ?? batch.sellers[0]?.releaseDateInfo)?.isReleaseDate
-        const historical = commissionGroup.isHistoricalAccount
+        const historical = commissionGroup.isHistoricalAccount && commissionGroup.accountStatus !== 'cancelled'
         const milestones = stageNames.map(stageName => ({
           stageName,
           recipients: getBatchReleaseRecipients(batch.profit, batch.sellers, stageName),
@@ -119,21 +119,22 @@ export default function CommissionBatchActionsPanel({ commissionGroup, sellers, 
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {milestones.map(({ stageName, recipients }, index) => {
-                    const pending = recipients.filter(row => row.stage?.status !== 'Released')
-                    const released = recipients.length - pending.length
+                    const forfeited = recipients.filter(isForfeitedMilestone).length
+                    const pending = recipients.filter(row => row.stage?.status !== 'Released' && !isForfeitedMilestone(row))
+                    const released = recipients.filter(row => row.stage?.status === 'Released').length
                     const { status, reason: blocked } = getMilestoneStatus(pending, milestones.slice(0, index), {
-                      historical, releaseDay, profitUnavailable,
+                      historical, releaseDay, profitUnavailable, forfeited,
                     })
                     return (
                       <tr key={stageName}>
                         <th scope="row" className="p-3 font-bold text-slate-950">{stageName}</th>
-                        <td className="p-3 text-slate-600">{released} of {recipients.length}</td>
+                        <td className="p-3 text-slate-600">{released} of {recipients.length}{forfeited > 0 && <p>{forfeited} forfeited on cancellation</p>}</td>
                         <td className="p-3"><CommissionReleaseStatusPill status={status} /></td>
                         <td className="p-3">
                           <div className="flex flex-wrap gap-2">
                             {canRelease && pending.length > 0 && (
                               <button type="button" disabled={Boolean(blocked)} title={blocked || undefined}
-                                onClick={() => setReleaseChoice({ batch, stageName, releaseDay })}
+                                onClick={() => setReleaseChoice({ batch, stageName, releaseDay, historical })}
                                 className="rounded-lg bg-emerald-700 px-3 py-1.5 font-black text-white disabled:cursor-not-allowed disabled:bg-slate-300">
                                 {historical ? 'Record Historical Release All' : 'Release All'}
                               </button>
@@ -153,14 +154,14 @@ export default function CommissionBatchActionsPanel({ commissionGroup, sellers, 
                 </tbody>
               </table>
             </div>
-          </section>  
+          </section>
         )
       })}
       {releaseChoice && (
         <ReleaseAllCommissionsModal key={releaseChoice.batch.key} stageName={releaseChoice.stageName}
           profit={releaseChoice.batch.profit} sellers={releaseChoice.batch.sellers}
           network={releaseChoice.batch.network} networkId={releaseChoice.batch.networkId}
-          releaseDay={releaseChoice.releaseDay} historical={commissionGroup.isHistoricalAccount}
+          releaseDay={releaseChoice.releaseDay} historical={releaseChoice.historical}
           projectSlug={projectSlug} accountId={commissionGroup.accountId}
           unit={unit} onClose={() => setReleaseChoice(null)}
           onSuccess={result => setNotice({ type: 'success', message: result.message || 'Commission batch recorded.' })} />

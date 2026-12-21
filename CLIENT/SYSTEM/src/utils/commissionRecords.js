@@ -45,6 +45,10 @@ export const groupCommissionRecords = (records = []) => {
         id: key,
         listingId,
         accountId,
+        accountReference: record.accountReference,
+        accountStatus: record.accountStatus,
+        historicalAccount: Boolean(record.historicalAccount),
+        combinationReference: record.combinationReference,
         clientProfileId,
         unit: record.unit || '-',
         unitMembers: record.unitMembers || [{ listingId, unitId: record.unit }],
@@ -123,11 +127,12 @@ export const includeCompanyProfitInCommissionGroups = (groups = [], profits = []
     if (!Number.isSafeInteger(accountId) || accountId <= 0
         || !Number.isSafeInteger(profitId) || profitId <= 0 || seenProfitIds.has(profitId)) continue
     seenProfitIds.add(profitId)
-    const current = byAccount.get(accountId) || { gross: 0, released: 0, eligible: 0 }
+    const current = byAccount.get(accountId) || { gross: 0, released: 0, eligible: 0, remaining: 0 }
     current.gross += cents(profit.totalProfit)
     current.released += cents(profit.released)
+    current.remaining += Math.max(0, cents(profit.totalProfit) - cents(profit.released) - cents(profit.forfeited))
     current.eligible += (Array.isArray(profit.stages) ? profit.stages : [])
-      .filter((stage) => stage.status === 'Pending' && stage.canRelease === true)
+      .filter((stage) => ['Pending', 'Earned on Cancellation'].includes(stage.status) && stage.canRelease === true)
       .reduce((total, stage) => total + cents(stage.amount), 0)
     byAccount.set(accountId, current)
   }
@@ -142,7 +147,7 @@ export const includeCompanyProfitInCommissionGroups = (groups = [], profits = []
     const companyGross = profit?.gross || 0
     const companyReleased = profit?.released || 0
     const companyEligible = profit?.eligible || 0
-    const companyRemaining = Math.max(0, companyGross - companyReleased)
+    const companyRemaining = profit?.remaining || 0
     return {
       ...group,
       // Preserve seller-only amounts for visible breakdown and audit checks.

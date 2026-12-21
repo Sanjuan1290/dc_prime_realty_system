@@ -22,9 +22,24 @@ export const validateExactBulkRecipients = ({ profitId, sellers = [], entries = 
   return { expected:[...expected], incoming };
 };
 
-export const isLiveBulkStageEligible = (computedStatus) => ['Eligible','Released'].includes(computedStatus);
+export const isLiveBulkStageEligible = (computedStatus) => ['Eligible','Released','Earned on Cancellation'].includes(computedStatus);
+export const isForfeitedRelease = (status) => ['Forfeited on Cancellation', 'Cancelled'].includes(status);
+export const isSettledRelease = (status) => status === 'Released' || isForfeitedRelease(status);
+export const isCompanyProfitSourcePayable = (accountStatus, sourceStatus) => accountStatus === 'cancelled'
+  ? ['Earned on Cancellation', 'Released'].includes(sourceStatus)
+  : ['Eligible', 'Released'].includes(sourceStatus);
+
+export const companyProfitStageStatus = (status, accountStatus, sourceStatus) => {
+  if (status === 'Released' || accountStatus !== 'cancelled') return status;
+  if (isForfeitedRelease(sourceStatus)) return 'Forfeited on Cancellation';
+  if (isCompanyProfitSourcePayable(accountStatus, sourceStatus)) {
+    return status === 'On Hold' ? 'On Hold' : 'Earned on Cancellation';
+  }
+  return 'Cancellation Review';
+};
+
 export const countPendingBulkRecipients = (companyStatus, sellerStatuses = []) =>
-  Number(companyStatus === 'Pending') + sellerStatuses.filter(status=>status!=='Released').length;
+  Number(['Pending', 'Earned on Cancellation'].includes(companyStatus)) + sellerStatuses.filter(status=>!isSettledRelease(status)).length;
 
 export const inHouseReleaseStages = ['1st Release', '2nd Release', '3rd Release', '4th Release', 'Retention'];
 

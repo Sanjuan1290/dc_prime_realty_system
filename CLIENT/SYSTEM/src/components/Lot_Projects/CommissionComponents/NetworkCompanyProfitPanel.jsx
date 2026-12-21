@@ -125,7 +125,7 @@ export default function NetworkCompanyProfitPanel({ projectSlug, canRelease = fa
                   <td className="px-4 py-3 font-black text-slate-900">{money(stage.amount)}</td>
                   <td className="px-4 py-3">
                     <span className={`inline-flex rounded-full border px-2.5 py-1 font-black ${stage.status === 'Released' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : stage.canRelease ? 'border-blue-200 bg-blue-50 text-blue-700' : 'border-amber-200 bg-amber-50 text-amber-700'}`}>
-                      {stage.status === 'Released' ? 'Completed' : stage.canRelease ? 'Eligible' : stage.status === 'On Hold' ? 'On Hold' : stage.awaitingReleaseDate ? 'Awaiting Release Date' : 'Not Eligible'}
+                      {stage.status === 'Released' ? 'Completed' : stage.status !== 'Pending' ? stage.status : stage.canRelease ? 'Eligible' : stage.awaitingReleaseDate ? 'Awaiting Release Date' : 'Pending'}
                     </span>
                     {stage.awaitingReleaseDate ? <p className="mt-1 text-[10px] font-bold text-amber-700">Next release date: {profitRecord.releaseDateInfo?.nextReleaseDate || '-'}</p> : null}
                     {stage.actualReleaseDate ? <p className="mt-1 text-[10px] font-semibold text-slate-500">{String(stage.actualReleaseDate).slice(0, 10)}</p> : null}
@@ -167,7 +167,7 @@ export default function NetworkCompanyProfitPanel({ projectSlug, canRelease = fa
           {profit.stages.map((stage) => <div key={stage.id} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
             <p className="text-sm font-black">{stage.stage}</p><p className="text-xs text-slate-500">{stage.releasePercent}% · {money(stage.amount)}</p>
             <p className={`mt-2 text-xs font-bold ${stage.status === 'Released' ? 'text-emerald-700' : stage.canRelease ? 'text-blue-700' : 'text-amber-700'}`}>
-              {stage.status === 'Released' ? 'Released' : stage.canRelease ? 'Eligible' : stage.awaitingReleaseDate ? 'Awaiting Release Date' : 'Not eligible / On hold'}
+              {stage.status === 'Released' ? 'Completed' : stage.status !== 'Pending' ? stage.status : stage.canRelease ? 'Eligible' : stage.awaitingReleaseDate ? 'Awaiting Release Date' : 'Pending'}
             </p>
             {stage.status === 'Released' ? <div className="mt-2 flex flex-wrap gap-1">
               <button type="button" onClick={() => setPrintChoice({ profit, stage })} className="rounded border bg-white px-2 py-1 text-xs font-bold"><FiPrinter className="mr-1 inline"/>Print</button>

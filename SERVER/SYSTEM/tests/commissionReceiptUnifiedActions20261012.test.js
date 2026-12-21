@@ -28,7 +28,8 @@ test('Company Profit release date respects project schedule, month transitions, 
 
 test('backend and frontend both enforce scheduled Company Profit release dates', () => {
   assert.match(profit, /releaseDateInfo = getNetworkProfitReleaseCalendar\(todayDateOnly\(\), releaseSettings/);
-  assert.match(profit, /stage\.canRelease && Boolean\(releaseDateInfo\?\.isReleaseDate\)/);
+  assert.match(profit, /const eligible = canReleaseForAccount && stage\.status === 'Pending'/);
+  assert.match(profit, /canRelease: eligible && Boolean\(releaseDateInfo\?\.isReleaseDate\)/);
   assert.match(profit, /awaitingReleaseDate:/);
   assert.match(profit, /if \(!releaseCalendar\.isReleaseDate\)/);
   assert.match(panel, /disabled=\{!stage\.canRelease\}/);

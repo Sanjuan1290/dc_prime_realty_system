@@ -61,7 +61,8 @@ test('current account routes stay editable while older accounts stay protected',
   const payments = read('CLIENT/SYSTEM/src/components/Lot_Projects/ListingProfileComponents/PaymentsSOA/Payments_SOA.jsx');
   const documents = read('CLIENT/SYSTEM/src/components/Lot_Projects/ListingProfileComponents/Documents/Documents.jsx');
 
-  assert.match(controller, /isAccountRoute && Number\(row\.current_account_id \|\| 0\) !== selectedAccountId/);
+  assert.match(controller, /isAccountRoute && \(Number\(row\.current_account_id \|\| 0\) !== selectedAccountId/);
+  assert.match(controller, /\['cancelled', 'deletion_pending'\]\.includes\(row\.account_status\)/);
   assert.match(profile, /const historicalAccount = Boolean\(profile\.readOnly\)/);
   assert.match(profile, /const readOnly = reviewView \|\| historicalAccount/);
   assert.doesNotMatch(profile, /Read-only historical account/);

@@ -57,7 +57,7 @@ test('Lot Project Business Snapshot matches the System Reports metric definition
     'Total Gross Sales',
     'Cash Collected',
     'Penalty Summary',
-    'Cash Collectibles − Discount',
+    'Net Cash Collectibles',
     'Total Number of Reservations',
     'Total Net Sales',
     'Pending Cancellations',

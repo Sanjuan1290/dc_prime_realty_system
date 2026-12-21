@@ -811,7 +811,8 @@ export const getLotProjectListingProfile = async (req, res) => {
       ? await loadAccountCombination(connection, project.lot_project_id, selectedAccountId)
       : null;
     const readOnly = Boolean(
-      isAccountRoute && Number(row.current_account_id || 0) !== selectedAccountId
+      isAccountRoute && (Number(row.current_account_id || 0) !== selectedAccountId ||
+        ['cancelled', 'deletion_pending'].includes(row.account_status))
     );
     if (combination && !readOnly) {
       [combination] = await withActiveMemberDetails(connection, project.lot_project_id, [combination]);

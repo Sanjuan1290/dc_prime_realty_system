@@ -2,7 +2,10 @@ import PerformanceLeaderboard from '../../components/Reports/PerformanceLeaderbo
 import SalesAnalytics from '../../components/Reports/SalesAnalytics'
 import { applyContractSalesToTrend, grossSalesWithFees } from '../../utils/reportPerformance'
 import { useMemo, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
+import useCurrentUser from '../../utils/useCurrentUser'
+import { hasPermission, PERMISSIONS } from '../../config/permissions'
+import { buyerAccountListingPath, buyerAccountStatuses } from '../../utils/buyerAccountLinks'
 import { useQuery } from '@tanstack/react-query'
 import {
   Area,
@@ -203,6 +206,7 @@ const Badge = ({ children, tone = 'blue' }) => {
 }
 
 const PendingBalanceCell = ({ row }) => {
+  if (row.historicalAccount) return <Badge tone="slate">N/A — Cancelled</Badge>
   if (!row.hasClientAccount || row.pendingBalance === null || row.pendingBalance === undefined) {
     return <Badge tone="slate">N/A</Badge>
   }
@@ -215,7 +219,7 @@ const PendingBalanceCell = ({ row }) => {
 }
 
 const OverdueCell = ({ row }) => {
-  if (!row.hasClientAccount) return <Badge tone="slate">N/A</Badge>
+  if (!row.hasClientAccount || row.historicalAccount) return <Badge tone="slate">N/A</Badge>
 
   const overdueCount = Number(row.overdueCount || 0)
   const overdueAmount = Number(row.overdueAmount || 0)
@@ -231,6 +235,7 @@ const OverdueCell = ({ row }) => {
 }
 
 const DocumentsCell = ({ row }) => {
+  if (row.historicalAccount) return <Badge tone="slate">Historical record</Badge>
   if (!row.hasClientAccount || row.documentsComplete === null || row.documentsComplete === undefined) {
     return <Badge tone="slate">N/A</Badge>
   }
@@ -360,6 +365,9 @@ const Reports = () => {
   const [dateFrom, setDateFrom] = useState(() => defaultDateRange().from)
   const [dateTo, setDateTo] = useState(() => defaultDateRange().to)
   const [recentUnitPage, setRecentUnitPage] = useState(1)
+  const [accountStatusFilter, setAccountStatusFilter] = useState('all')
+  const { data: currentUser } = useCurrentUser()
+  const canOpenAccount = hasPermission(currentUser?.user, PERMISSIONS.LOT_LISTING_PROFILE_VIEW)
   const [recentUnitPageSize, setRecentUnitPageSize] = useState(10)
   const hasInvalidDateRange = dateRange === 'custom' && (!dateFrom || !dateTo || dateFrom > dateTo)
   const canLoadDateRange = !hasInvalidDateRange
@@ -390,7 +398,8 @@ const Reports = () => {
     queryFn: () => useFetch(`/projects/lot-projects/${projectSlug}/sales-analytics?${dashboardQuery}`),
     enabled: Boolean(projectSlug) && canLoadDateRange,
   })
-  const recentUnits = data?.data?.recentUnits || []
+  const recentUnits = (data?.data?.recentUnits || []).filter((row) => row.hasClientAccount &&
+    (accountStatusFilter === 'all' || row.accountStatus === accountStatusFilter))
   const groupPerformance = data?.data?.groupPerformance || []
   const reportSales = analytics.data?.data
   const salesTrend = applyContractSalesToTrend(data?.data?.salesTrend, reportSales)
@@ -400,9 +409,9 @@ const Reports = () => {
 
 
   const primarySnapshotStats = [
-    { label: 'Total Gross Sales', value: salesValue(grossSalesWithFees(reportSales?.total)), formula: 'Saved Base Selling Price + Legal / Misc. Fees', helper: 'Before sale discounts.', tone: 'blue', icon: FiTrendingUp },
-    { label: 'Cash Collected', value: isLoading ? '...' : money(stats.totalCashCollected ?? stats.totalCollected), formula: 'Verified payments from current buyer accounts', helper: 'Includes active and pending-cancellation accounts only. Finalized cancelled-account cash stays in the cancellation totals.', tone: 'green', icon: FiActivity },
-    { label: 'Cash Collectibles − Discount', value: isLoading ? '...' : money(stats.netCashCollectibles), formula: 'Gross Cash Collectibles − Earned Downpayment Discount', helper: `${money(stats.grossCashCollectibles ?? stats.cashCollectibles)} gross collectibles less ${money(stats.discountApplied)} earned downpayment discount.`, tone: 'amber', icon: FiGrid },
+    { label: 'Total Gross Sales', value: isLoading ? '...' : money(stats.totalGrossSales ?? grossSalesWithFees(reportSales?.total)), formula: 'Saved Base Selling Price + Legal / Misc. Fees', helper: 'Contracted sales in the selected period, before discounts and cancellations.', tone: 'blue', icon: FiTrendingUp },
+    { label: 'Cash Collected', value: isLoading ? '...' : money(stats.totalCashCollected ?? stats.totalCollected), formula: 'Verified payments dated within the selected range', helper: 'Includes payments received from buyers who later cancelled.', tone: 'green', icon: FiActivity },
+    { label: 'Net Cash Collectibles', value: isLoading ? '...' : money(stats.netCashCollectibles), formula: 'Current gross collectibles less earned downpayment discounts', helper: `${money(stats.grossCashCollectibles ?? stats.cashCollectibles)} gross collectibles less ${money(stats.currentCollectiblesDiscount)} earned discount.`, tone: 'amber', icon: FiGrid },
     { label: 'Total Number of Reservations', value: isLoading ? '...' : number(stats.reservationCount), formula: 'Reservations by original date', helper: <>
       <span className="block font-black text-slate-700">Units sold {analytics.isLoading ? '…' : reportSales ? number(reportSales.total.units) : 'unavailable'}</span>
       <span>Reservation count includes finalized cancellations.</span>
@@ -418,10 +427,10 @@ const Reports = () => {
   ]
 
   const commissionChartData = [
-    { label: 'Total', value: Number(stats.totalCommission || 0), color: chartColors.blue },
-    { label: 'Eligible', value: Number(stats.eligibleCommission || 0), color: chartColors.amber },
+    { label: 'Original Gross', value: Number(stats.totalCommission || 0), color: chartColors.blue },
+    { label: 'Forfeited on Cancellation', value: Number(stats.forfeitedCommission || 0), color: chartColors.amber },
     { label: 'Released', value: Number(stats.releasedCommission || 0), color: chartColors.green },
-    { label: 'Remaining', value: Number(stats.netRemainingCommission || 0), color: chartColors.red },
+    { label: 'Remaining Payable', value: Number(stats.netRemainingCommission || 0), color: chartColors.red },
   ]
 
   const inventoryChartData = [
@@ -486,8 +495,13 @@ const Reports = () => {
         />
 
         <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
-          <div className="border-b border-slate-200 px-5 py-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
             <SectionHeader title="Recent Unit Records" description="Latest project activity with balances, overdue schedules, and document completion." />
+            <select aria-label="Filter by buyer account status" className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              value={accountStatusFilter} onChange={(event) => { setAccountStatusFilter(event.target.value); setRecentUnitPage(1) }}>
+              <option value="all">All Account Statuses</option>
+              {Object.entries(buyerAccountStatuses).map(([status, label]) => <option key={status} value={status}>{label}</option>)}
+            </select>
           </div>
           <div className="overflow-x-auto">
             <table className="min-w-[1480px] w-full divide-y divide-slate-200 text-sm">
@@ -495,10 +509,14 @@ const Reports = () => {
               <tbody className="divide-y divide-slate-100">
                 {isLoading ? <tr><td colSpan={10} className="px-5 py-8 text-center text-sm font-semibold text-slate-500">Loading recent units...</td></tr> : null}
                 {!isLoading && recentUnits.length === 0 ? <tr><td colSpan={10} className="px-5 py-8 text-center text-sm font-semibold text-slate-500">No recent unit records yet.</td></tr> : null}
-                {!isLoading && paginatedRecentUnits.map((row) => (
-                  <tr key={row.id || row.unitCode} className="align-top transition hover:bg-slate-50">
-                    <td className="px-5 py-4 font-black text-slate-950">{row.unitCode}</td>
-                    <td className="px-5 py-4 font-semibold text-slate-700">{row.buyer}</td>
+                {!isLoading && paginatedRecentUnits.map((row) => {
+                  const path = canOpenAccount && buyerAccountListingPath(projectSlug, row.listingId, row.historicalAccount ? row.accountId : null)
+                  return <tr key={row.accountId || row.id || row.unitCode} className="align-top transition hover:bg-slate-50">
+                    <td className="px-5 py-4 font-black text-slate-950">
+                      {path ? <Link to={path} className="text-blue-700 underline underline-offset-2">{row.unitCode}</Link> : row.unitCode}
+                      {row.combinationReference && <p className="pt-1 text-xs text-slate-500">{row.combinationReference} · {row.unitMembers?.map((unit) => unit.unitId).join(', ')}</p>}
+                    </td>
+                    <td className="px-5 py-4 font-semibold text-slate-700">{row.buyer}<p className="text-xs text-slate-500">{row.accountReference}</p></td>
                     <td className="px-5 py-4 font-black text-slate-900">{money(row.tcp)}</td>
                     <td className="px-5 py-4 font-semibold text-emerald-700">{money(row.cashCollected ?? row.collected)}</td>
                     <td className="px-5 py-4 font-semibold text-amber-700">{money(row.discountApplied)}</td>
@@ -508,7 +526,7 @@ const Reports = () => {
                     <td className="px-5 py-4"><DocumentsCell row={row} /></td>
                     <td className="px-5 py-4"><Badge tone={row.status === 'Fully Paid' ? 'green' : row.status?.includes('Pending') ? 'amber' : 'blue'}>{row.status}</Badge></td>
                   </tr>
-                ))}
+                })}
               </tbody>
             </table>
           </div>
@@ -542,7 +560,7 @@ const Reports = () => {
       </section>
 
       <section className="grid gap-6 xl:grid-cols-2">
-        <ChartCard title="Sales and Settlement Trend" description="Gross and net sales use the contract date. Collections, downpayment discounts and balances follow the existing settlement rules.">
+        <ChartCard title="Sales and Settlement Trend" description="Outstanding value is the balance at the end of each period, including earlier contracts and payments.">
           {salesTrend.length ? (
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart data={salesTrend} margin={{ top: 5, right: 20, left: 0, bottom: 5 }}>
@@ -563,7 +581,7 @@ const Reports = () => {
           ) : <EmptyChart />}
         </ChartCard>
 
-        <ChartCard title="Commission Comparison" description="Column chart for commission liability, eligible releases, released amount, and remaining balance.">
+        <ChartCard title="Commission Comparison" description="Original gross, released amounts, cancellation forfeitures, and current remaining liability.">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={commissionChartData} margin={{ top: 5, right: 20, left: 0, bottom: 5 }}>
               <CartesianGrid strokeDasharray="3 3" vertical={false} />

@@ -230,9 +230,9 @@ export async function loadSalesAnalytics(connection, { projectIds, from, to }) {
        ${savedLmf} AS lmf,
        COALESCE(NULLIF(h.tcp_snapshot, 0), p.soa_selected_tcp) AS tcp_value,
        l.lot_project_listing_area_sqm AS area, ${packages ? 'package.members' : 'NULL'} AS members,
-       CASE WHEN a.account_status <> 'cancelled' THEN (SELECT COALESCE(SUM(pay.lot_project_payment_amount), 0) FROM lot_project_payments pay
+       (SELECT COALESCE(SUM(pay.lot_project_payment_amount), 0) FROM lot_project_payments pay
           WHERE pay.lot_project_account_id = a.lot_project_account_id AND pay.lot_project_payment_status = 'Verified'
-            AND pay.lot_project_payment_date BETWEEN ? AND ?) ELSE 0 END AS collected
+            AND pay.lot_project_payment_date BETWEEN ? AND ?) AS collected
      FROM lot_project_accounts a
      JOIN lot_projects project ON project.lot_project_id = a.lot_project_id
      JOIN lot_project_listings l ON l.lot_project_listing_id = a.lot_project_listing_id

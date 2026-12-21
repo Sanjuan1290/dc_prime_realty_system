@@ -1,6 +1,6 @@
 import {createBulkListingReview} from '../../../services/bulkListingReview.service.js';
 import {createHash} from 'node:crypto';
-import { canEditCombinationMembers, combinationAvailable, loadActiveCombination } from '../_shared/listingCombinations.js';
+import { canEditCombinationMembers, combinationAvailable, loadActiveCombination, preserveExistingCombinationAccounts } from '../_shared/listingCombinations.js';
 import { normalizeListingClassification } from '../_shared/listingClassification.js';
 import {
   db, getProjectBySlug, getErrorMessage, mapListingRow, tableExists,
@@ -432,6 +432,7 @@ export const applyBulkListingEdit = async (req, res) => {
 
     }
     for (const { id, members } of plan.packageUpdates) {
+      await preserveExistingCombinationAccounts(connection, id);
       await connection.query('UPDATE lot_project_listing_combinations SET members = ? WHERE id = ?', [JSON.stringify(members), id]);
     }
     const parentReview=await createBulkListingReview(connection,{actor:req.authUser,project,batchId,reason,changedCount:plan.changed.length,

@@ -371,7 +371,9 @@ const getReleaseDateWarning = (settings = {}) => {
 
 const mapReleaseRow = (row = {}, paymentPercent = 0, releaseDateInfo = {}, commission = row) => {
   const retentionReady = isRetentionReady(commission);
-  const status = normalizeReleaseStatus(row, paymentPercent, { retentionReady });
+  const cancelled = commission.account_status === 'cancelled';
+  const status = cancelled && !['Released','Earned on Cancellation','Forfeited on Cancellation','Cancelled'].includes(row.release_status)
+    ? 'Cancellation Review' : normalizeReleaseStatus(row, paymentPercent, { retentionReady });
 
   return {
     id: row.lot_project_commission_release_id,
@@ -402,8 +404,8 @@ const mapReleaseRow = (row = {}, paymentPercent = 0, releaseDateInfo = {}, commi
     releaseButtonLabel: 'Release',
     isReleaseDate: releaseDateInfo.isReleaseDate,
     canRelease: ['Eligible', 'Earned on Cancellation'].includes(status),
-    canHold: !['Released', 'On Hold', 'Cancelled', 'Earned on Cancellation', 'Forfeited on Cancellation'].includes(status),
-    canUnhold: status === 'On Hold' && (!isFinalRelease(row.release_stage) || retentionReady),
+    canHold: !cancelled && !['Released', 'On Hold', 'Cancelled', 'Earned on Cancellation', 'Forfeited on Cancellation'].includes(status),
+    canUnhold: !cancelled && status === 'On Hold' && (!isFinalRelease(row.release_stage) || retentionReady),
     retentionReady,
     paymentComplete: isPaymentComplete(commission),
     documentsComplete: areDocumentsComplete(commission),
@@ -489,11 +491,16 @@ const mapCommissionRow = (row = {}, releases = [], releaseDateInfo = {}, package
     id: row.lot_project_commission_id,
     commissionId: row.lot_project_commission_id,
     listingId: row.lot_project_listing_id,
-    accountId: row.lot_project_account_id,
+    accountId: row.buyer_account_id || row.lot_project_account_id,
+    accountReference: row.account_reference || null,
+    accountStatus: row.account_status || null,
+    historicalAccount: Boolean(row.buyer_account_id && (String(row.buyer_account_id) !== String(row.current_account_id)
+      || ['cancelled', 'deletion_pending'].includes(row.account_status))),
     clientProfileId: row.lot_project_client_profile_id,
     accreditedSellerId: row.accredited_seller_id,
-    client: row.buyer_full_name || 'No buyer name',
+    client: row.buyer_full_name || row.buyer_name_snapshot || 'No buyer name',
     unit: packageUnits?.label || row.lot_project_listing_unit_id || '-',
+    combinationReference: packageUnits?.reference || null,
     unitCount: packageUnits?.members.length || 1,
     unitMembers: (packageUnits?.members || [{
       id: row.lot_project_listing_id,
@@ -576,6 +583,7 @@ const syncReleaseStatuses = async (connection, commissionRows = []) => {
     : false;
 
   for (const commission of commissionRows) {
+    if (['cancelled', 'pending_cancellation', 'deletion_pending'].includes(commission.account_status)) continue;
     const paymentPercent = getPaymentPercent(commission);
 
     // Keep the stored percentage aligned with the live contract calculation so
@@ -872,6 +880,8 @@ export const getLotProjectCommissions = async (req, res) => {
       where.push(`(
         l.lot_project_listing_unit_id LIKE ?
         OR cp.buyer_full_name LIKE ?
+        OR account.account_reference LIKE ?
+        OR account.unit_id_snapshot LIKE ?
         OR EXISTS (
           SELECT 1
           FROM lot_project_commissions searchCommission
@@ -881,8 +891,13 @@ export const getLotProjectCommissions = async (req, res) => {
             ON searchUser.id = searchSeller.user_id
           LEFT JOIN seller_groups searchGroup
             ON searchGroup.seller_group_id = searchSeller.seller_group_id
-          WHERE searchCommission.lot_project_listing_id = c.lot_project_listing_id
-            AND searchCommission.lot_project_id = c.lot_project_id
+          WHERE searchCommission.lot_project_id = c.lot_project_id
+            AND (
+              searchCommission.lot_project_account_id = c.lot_project_account_id
+              OR (searchCommission.lot_project_account_id IS NULL AND c.lot_project_account_id IS NULL
+                AND searchCommission.lot_project_client_profile_id = c.lot_project_client_profile_id
+                AND searchCommission.lot_project_listing_id = c.lot_project_listing_id)
+            )
             AND (
               COALESCE(
                 searchCommission.seller_display_name_snapshot,
@@ -894,10 +909,10 @@ export const getLotProjectCommissions = async (req, res) => {
               OR searchCommission.commission_rate_type LIKE ?
             )
         )
-        ${packageMatches.length ? 'OR c.lot_project_account_id IN (?)' : ''}
+        ${packageMatches.length ? 'OR account.lot_project_account_id IN (?)' : ''}
       )`);
       const keyword = `%${search}%`;
-      params.push(keyword, keyword, keyword, keyword, keyword, keyword, keyword);
+      params.push(keyword, keyword, keyword, keyword, keyword, keyword, keyword, keyword, keyword);
       if (packageMatches.length) params.push(packageMatches);
     }
 
@@ -906,7 +921,11 @@ export const getLotProjectCommissions = async (req, res) => {
         SELECT
           c.*,
           lp.lot_project_name,
-          l.lot_project_listing_unit_id,
+          CASE WHEN account.lot_project_account_id <> l.current_account_id OR account.account_status='cancelled'
+            THEN COALESCE(account.unit_id_snapshot, l.lot_project_listing_unit_id)
+            ELSE l.lot_project_listing_unit_id END AS lot_project_listing_unit_id,
+          l.current_account_id, account.lot_project_account_id AS buyer_account_id,
+          account.account_reference, account.account_status, account.buyer_name_snapshot,
           l.lot_project_listing_area_sqm,
           l.lot_project_listing_unit_type,
           ${hasClassification ? 'l.lot_project_listing_classification' : 'NULL AS lot_project_listing_classification'},
@@ -941,6 +960,10 @@ export const getLotProjectCommissions = async (req, res) => {
           ON lp.lot_project_id = c.lot_project_id
         LEFT JOIN lot_project_client_profiles cp
           ON cp.lot_project_client_profile_id = c.lot_project_client_profile_id
+        LEFT JOIN lot_project_accounts account
+          ON account.lot_project_client_profile_id = c.lot_project_client_profile_id
+          AND account.lot_project_id = c.lot_project_id AND account.lot_project_listing_id = c.lot_project_listing_id
+          AND (c.lot_project_account_id IS NULL OR c.lot_project_account_id=account.lot_project_account_id)
         LEFT JOIN accredited_sellers acs
           ON acs.accredited_seller_id = c.accredited_seller_id
         LEFT JOIN users u
@@ -972,7 +995,7 @@ export const getLotProjectCommissions = async (req, res) => {
     await syncReleaseStatuses(connection, rows);
     const releasesByCommission = await loadReleaseMilestones(connection, rows, releaseDateInfo);
     const records = rows.map(row => mapCommissionRow(row, releasesByCommission.get(row.lot_project_commission_id) || [],
-      releaseDateInfo, packageUnitsByAccount.get(String(row.lot_project_account_id))));
+      releaseDateInfo, packageUnitsByAccount.get(String(row.buyer_account_id || row.lot_project_account_id))));
     const stats = records.reduce(
       (summary, item) => {
         summary.total += 1;
@@ -1030,6 +1053,7 @@ const loadSellerRelease = async (connection, { releaseId, stage, commissionId, a
             c.seller_display_name_snapshot,
             c.payment_percent,
             l.lot_project_listing_unit_id,
+            account.account_status,
             cp.buyer_full_name,
             cp.soa_starting_date,
             COALESCE(cp.soa_is_historical_entry, 0) AS soa_is_historical_entry,
@@ -1045,6 +1069,11 @@ const loadSellerRelease = async (connection, { releaseId, stage, commissionId, a
             ON l.lot_project_listing_id = c.lot_project_listing_id
           LEFT JOIN lot_project_client_profiles cp
             ON cp.lot_project_client_profile_id = c.lot_project_client_profile_id
+          LEFT JOIN lot_project_accounts account
+            ON account.lot_project_client_profile_id=c.lot_project_client_profile_id
+            AND account.lot_project_listing_id=c.lot_project_listing_id
+            AND account.lot_project_id=c.lot_project_id
+            AND (c.lot_project_account_id IS NULL OR account.lot_project_account_id=c.lot_project_account_id)
           LEFT JOIN (
             SELECT
               lot_project_client_profile_id,
@@ -1212,6 +1241,17 @@ export const updateLotProjectCommission = async (req, res) => {
       } : null;
 
       const releaseAccountContext = buildAccountContext({ account: release });
+      if (['release_stage', 'hold_stage', 'unhold_stage'].includes(action)) {
+        const cancelled = release.account_status === 'cancelled';
+        const blocked = ['pending_cancellation', 'deletion_pending'].includes(release.account_status) ||
+          (cancelled && (!isReleaseAction || release.release_status !== 'Earned on Cancellation' || isHistoricalRelease));
+        if (blocked) {
+          await connection.rollback();
+          return res.status(409).json({ success: false, message: cancelled
+            ? 'Only milestones earned on cancellation can be released on a scheduled release day.'
+            : 'Finish the buyer account review before changing this milestone.' });
+        }
+      }
       if (isHistoricalRelease && !releaseAccountContext.isHistoricalEntry) {
         await connection.rollback();
         return res.status(400).json({

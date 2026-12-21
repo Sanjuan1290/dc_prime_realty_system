@@ -11,6 +11,8 @@ const read = (relativePath) => fs.readFileSync(path.join(root, relativePath), 'u
 const controller = read('SERVER/SYSTEM/controllers/Lot_Projects/Dashboard/Dashboard.controller.js')
 const lotDashboard = read('CLIENT/SYSTEM/src/pages/Lot_Projects/Reports.jsx')
 const systemReports = read('CLIENT/SYSTEM/src/pages/System/Reports.jsx')
+const salesAnalytics = read('SERVER/SYSTEM/controllers/Lot_Projects/Dashboard/salesAnalytics.service.js')
+const accountLedger = read('SERVER/SYSTEM/controllers/Lot_Projects/Dashboard/accountReportLedger.js')
 
 test('dashboard cash and discount calculations use only the listing current buyer account', () => {
   assert.match(controller, /columnExists\(connection, 'lot_project_payments', 'lot_project_account_id'\)/)
@@ -36,12 +38,16 @@ test('dashboard client pricing joins follow current_account_id instead of any re
 
 test('cash cards explain that finalized cancelled accounts stay in cancellation totals', () => {
   for (const page of [lotDashboard, systemReports]) {
-    assert.match(page, /Verified payments from current buyer accounts/)
-    assert.match(page, /Finalized cancelled-account cash stays in the cancellation totals/)
+    assert.match(page, /Verified payments dated within the selected range/)
+    assert.match(page, /Includes payments received from buyers who later cancelled/)
   }
   assert.match(controller, /AS totalRefundedAmount/)
   assert.match(controller, /AS totalDiscontinuedAmount/)
   assert.match(controller, /AS cancellationCashCollected/)
+  assert.match(controller, /accountLedger\.collectionRows\.reduce/)
+  assert.match(accountLedger, /\['active', 'pending_cancellation'\]/)
+  assert.match(salesAnalytics, /pay\.lot_project_account_id = a\.lot_project_account_id/)
+  assert.doesNotMatch(salesAnalytics, /CASE WHEN a\.account_status <> 'cancelled'/)
 })
 
 

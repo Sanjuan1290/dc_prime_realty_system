@@ -67,7 +67,8 @@ export const getLotProjectPaymentLogs = async (req, res) => {
       return {
         unit: packageUnit?.label || row.unit || '-',
         listingId: row.listing_id ? Number(packageUnit?.primaryListingId || row.listing_id) : null,
-        historicalAccountId: row.account_id && String(row.account_id) !== String(row.current_account_id)
+        historicalAccountId: row.account_id && (String(row.account_id) !== String(row.current_account_id)
+          || ['cancelled', 'deletion_pending'].includes(row.account_status))
           ? String(row.account_id) : null,
       };
     };

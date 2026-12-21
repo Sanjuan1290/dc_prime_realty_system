@@ -60,6 +60,9 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   await admin.query(await readFile(new URL('../migrations/20261209_review_center_priorities.sql', import.meta.url), 'utf8'));
   await admin.query(migration);
   await admin.query(migration);
+  const buyerHistoryMigration = await readFile(new URL('../migrations/20261221_buyer_account_history_reporting.sql', import.meta.url), 'utf8');
+  await admin.query(buyerHistoryMigration);
+  await admin.query(buyerHistoryMigration);
   const demographicMigration = await readFile(new URL('../migrations/20261213_buyer_demographics.sql', import.meta.url), 'utf8');
   await admin.query(demographicMigration);
   await admin.query(demographicMigration);
@@ -363,6 +366,14 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   assert.deepEqual(attempts.map(attempt => attempt.status).sort(), [201, 409], JSON.stringify(attempts));
   const reserve = attempts.find(attempt => attempt.status === 201);
   ok(reserve, 201);
+  await admin.query("UPDATE lot_project_combination_accounts SET reservation_snapshot = JSON_OBJECT() WHERE account_id = ?", [reserve.account_id]);
+  await admin.query(buyerHistoryMigration);
+  await admin.query(buyerHistoryMigration);
+  const [[backfilledPackage]] = await admin.query('SELECT reservation_snapshot FROM lot_project_combination_accounts WHERE account_id = ?', [reserve.account_id]);
+  const packageSnapshot = typeof backfilledPackage.reservation_snapshot === 'string'
+    ? JSON.parse(backfilledPackage.reservation_snapshot) : backfilledPackage.reservation_snapshot;
+  assert.equal(packageSnapshot.combinationReference, combination.reference);
+  assert.deepEqual(packageSnapshot.members.map(member => member.unitId), ['QA-1', 'QA-2', 'QA-3']);
   const [[savedPackageCommission]] = await admin.query(`SELECT commission_base_amount, gross_commission_amount
     FROM lot_project_commissions WHERE lot_project_account_id = ?`, [reserve.account_id]);
   assert.equal(Number(savedPackageCommission.commission_base_amount), packageCommission.commissionBase);
@@ -503,8 +514,14 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
     const [updated] = await setContractDate(contractDate);
     assert.equal(updated.affectedRows, 1);
     try {
-      assert.equal((await dashboard(reportDate)).stats.reservationCount, 0);
-      assert.equal((await dashboard(contractDate)).stats.reservationCount, 1);
+      const recentPeriod = await dashboard(reportDate);
+      const olderPeriod = await dashboard(contractDate);
+      assert.equal(recentPeriod.stats.reservationCount, 0);
+      assert.equal(olderPeriod.stats.reservationCount, 1);
+      assert.equal(recentPeriod.stats.netCashCollectibles, olderPeriod.stats.netCashCollectibles);
+      assert.equal(recentPeriod.stats.totalCashCollected, 50000);
+      assert.equal(olderPeriod.stats.totalCashCollected, 0);
+      assert.equal(recentPeriod.salesTrend[0].outstandingValue, olderPeriod.salesTrend[0].outstandingValue - 50000);
       assert.equal((await dashboard(contractDate, reportDate)).stats.reservationCount, 1);
       assert.equal((await loadSalesAnalytics(admin, {
         projectIds: [project.insertId], from: reportDate, to: reportDate,
@@ -747,11 +764,47 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   assert.equal((await saveBulk(archivedPackageEdit)).status, 409);
   assert.equal((await editMember({ ...packageEdit, combinationMemberEdit: { id: combination.id, version: edited.combination.memberVersion } })).status, 409);
   ok(await call(listingHandlers.uncombineListings, { params: { combinationId: combination.id } }));
-  const archivedPayment = await combinedPaymentAudit('QA-3', 'QA-1/3/22');
+  const archivedPayment = await combinedPaymentAudit('QA-3', 'QA-1/2/3');
   assert.equal(archivedPayment.historicalAccountId, String(reserve.account_id));
   const archived = ok(await call(profileHandlers.getLotProjectListingProfile, { params: { listingId: ids[2], accountId: reserve.account_id } }));
   assert.equal(archived.readOnly, true);
   assert.equal(archived.combination.members.length, 3);
+  assert.deepEqual(archived.combination.members.map(member => member.unitId), ['QA-1', 'QA-2', 'QA-3']);
+  await t.test('cancelled combined buyer account remains a single history row after releasing and reselling its units', async () => {
+    const { getLotProjectDashboard } = await import('../controllers/Lot_Projects/Dashboard/Dashboard.controller.js');
+    const before = ok(await call(getLotProjectDashboard, { query: { range: 'this_month' } }));
+    const records = before.recentUnits.filter(row => row.accountId === reserve.account_id);
+    assert.equal(records.length, 1);
+    assert.equal(records[0].unitCode, 'QA-1/2/3');
+    assert.equal(records[0].combinationReference, combination.reference);
+    assert.equal(records[0].pendingBalance, null);
+    assert.equal(records[0].overdueCount, null);
+    assert.equal(records[0].cashCollected, 50000);
+    assert.equal(records[0].documents, 'Historical record');
+    const { combinationId, combinationMemberVersion, ...individual } = body;
+    const resale = await call(reserveLotProjectListing, {
+      body: { ...individual, clientProfile: { ...individual.clientProfile, buyerFirstName: 'Replacement' } },
+      params: { listingId: ids[0] },
+    });
+    ok(resale, 201);
+    assert.notEqual(resale.account_id, reserve.account_id);
+    const dashboard = ok(await call(getLotProjectDashboard, { query: { range: 'this_month' } }));
+    const { recentUnits } = dashboard;
+    assert.equal(recentUnits.find(row => row.accountId === resale.account_id).accountStatus, 'active');
+    assert.equal(recentUnits.find(row => row.accountId === reserve.account_id).accountStatus, 'cancelled');
+    assert.equal(dashboard.stats.totalCashCollected, 50000, 'selected-period cash retains verified payments from cancelled accounts');
+    const [[replacementTerms]] = await admin.query('SELECT soa_selected_tcp FROM lot_project_client_profiles WHERE lot_project_client_profile_id = ?', [resale.client_profile_id]);
+    assert.equal(dashboard.stats.netCashCollectibles, Number(replacementTerms.soa_selected_tcp),
+      'current collectible balance includes only the active replacement account');
+    const commissions = ok(await call(getLotProjectCommissions, { query: { search: 'QA-1' } }));
+    assert.ok(commissions.some(row => row.accountId === reserve.account_id && row.historicalAccount));
+    assert.ok(commissions.some(row => row.accountId === resale.account_id && !row.historicalAccount));
+    const historical = ok(await call(profileHandlers.getLotProjectListingProfile, {
+      params: { listingId: ids[0], accountId: reserve.account_id },
+    }));
+    assert.equal(historical.readOnly, true);
+    assert.equal(historical.combination.reference, combination.reference);
+  });
   assert.deepEqual(archived.listing.commissionAdjustment.companyProfit, []);
   const { provisionNetworkCompanyProfit } = await import('../services/networkCompanyProfit.service.js');
   const [profitNetwork] = await admin.query("INSERT INTO seller_groups (seller_group_name, seller_group_type) VALUES ('QA Network Payout', 'in_house')");

@@ -40,8 +40,8 @@ test('release mutation protects recipient, money, and duplicate commits', () => 
   assert.match(controller, /release_status = 'Pending'/);
   assert.match(controller, /affectedRows !== 1/);
   assert.match(controller, /profit\.payee_name_snapshot/);
-  assert.match(controller, /isCancelled\(profit\.account_status\)/);
-  assert.match(controller, /allowedSourceStages\.has\(source\?\.release_status\)/);
+  assert.match(controller, /isCompanyProfitSourcePayable\(profit\.account_status, source\?\.release_status\)/);
+  assert.match(controller, /companyProfitStageStatus\(release\.release_status, profit\.account_status, source\?\.release_status\)/);
   assert.match(controller, /writeAuditLog/);
   assert.match(controller, /createOperationalReview/);
   assert.match(controller, /commission\.release/);

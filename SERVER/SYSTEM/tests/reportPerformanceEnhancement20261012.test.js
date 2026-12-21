@@ -118,11 +118,11 @@ test('Seller Performance Details and the remaining Lot charts and financial card
   assert.match(dashboard,/performanceRankings,/)
   assert.match(lot,/performanceRankings\?\.sellerPerformance/)
   assert.match(system,/dashboard\.performanceRankings\?\.groupPerformance/)
-  for (const metric of ['Total Gross Sales','Cash Collected','Penalty Summary','Cash Collectibles − Discount','Total Number of Reservations','Total Net Sales','Pending Cancellations','Finalized Cancellations','Refunded Amount','Discontinued Amount']) {
+  for (const metric of ['Total Gross Sales','Cash Collected','Penalty Summary','Net Cash Collectibles','Total Number of Reservations','Total Net Sales','Pending Cancellations','Finalized Cancellations','Refunded Amount','Discontinued Amount']) {
     assert.ok(lot.includes(metric),metric)
     assert.ok(system.includes(metric),metric)
   }
-  assert.match(dashboard,/totalGrossSales: totalSales/)
+  assert.match(dashboard,/totalGrossSales: hasReservationHistory \? roundMoney/)
   assert.doesNotMatch(lot,/ReportPerformanceInsights|overdueAging|performance-export-audit/)
   assert.doesNotMatch(system,/ReportPerformanceInsights|performance_csv/)
   assert.doesNotMatch(component,/Export Performance CSV/)

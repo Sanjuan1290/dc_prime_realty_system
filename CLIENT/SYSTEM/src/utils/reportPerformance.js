@@ -61,11 +61,11 @@ export const includeUnrankedSellers = (ranked = [], roster = []) => {
 export const grossSalesWithFees = (sales) => roundPricingMoney(Number(sales?.gross ?? 0) + Number(sales?.lmf ?? 0))
 
 export const applyContractSalesToTrend = (trend = [], analytics) => {
-  if (!analytics) return trend.map(row => ({ ...row, totalGrossSales: null, totalNetSales: null }))
+  if (!analytics) return trend.map(row => ({ ...row, totalGrossSales: row.totalGrossSales ?? null, totalNetSales: null }))
   const salesByPeriod = new Map([...analytics.periods.day, ...analytics.periods.month].map(row => [row.key, row]))
   return trend.map(row => {
     const sales = salesByPeriod.get(row.period)
-    return { ...row, totalGrossSales: grossSalesWithFees(sales), totalNetSales: sales?.net ?? 0 }
+    return { ...row, totalGrossSales: row.totalGrossSales ?? grossSalesWithFees(sales), totalNetSales: sales?.net ?? 0 }
   })
 }
 

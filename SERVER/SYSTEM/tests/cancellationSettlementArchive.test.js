@@ -111,7 +111,7 @@ test('Lot Project Business Snapshot exposes refunded and discontinued totals', (
 
   assert.match(dashboardController, /AS totalRefundedAmount/i);
   assert.match(dashboardController, /AS totalDiscontinuedAmount/i);
-  assert.match(dashboardController, /totalRefundedAmount: toNumber/i);
+  assert.match(dashboardController, /totalRefundedAmount: accountLedger\?\.refunds \?\? toNumber/i);
   assert.match(dashboardController, /totalDiscontinuedAmount: toNumber/i);
   assert.match(dashboardPage, /label: 'Refunded Amount'/i);
   assert.match(dashboardPage, /label: 'Discontinued Amount'/i);

@@ -1117,7 +1117,11 @@ export const reserveLotProjectListing = async (req, res) => {
           is_required: document.is_required || Boolean(chosen && resolveDocumentRequiredFlag(chosen)) });
       }
       documents = [...merged.values()];
-      const reservationSnapshot = { reservationFee, modeOfPayment, tcp: contractPricing.tcp, assignedSellerId, assignedSellerName };
+      const reservationSnapshot = {
+        reservationFee, modeOfPayment, tcp: contractPricing.tcp, assignedSellerId, assignedSellerName,
+        combinationReference: lockedCombination.reference, primaryListingId: lockedCombination.primaryListingId,
+        members: lockedCombination.members,
+      };
       await connection.query('INSERT INTO lot_project_combination_accounts (account_id, combination_id, documents, reservation_snapshot) VALUES (?, ?, ?, ?)',
         [account.accountId, lockedCombination.id, JSON.stringify(documents), JSON.stringify(reservationSnapshot)]);
       await syncCombinationMemberStatus(connection, lockedCombination);

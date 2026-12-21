@@ -13,6 +13,7 @@ import { writeAuditLog } from '../../System/auditLogs.controller.js';
 import { createOperationalReview, assertEntityNotReviewLocked } from '../../../services/operationalReview.service.js';
 import {
   validateExactBulkRecipients, isLiveBulkStageEligible, countPendingBulkRecipients,
+  isSettledRelease, companyProfitStageStatus, isCompanyProfitSourcePayable,
   inHouseReleaseStages, releaseDateOnly, historicalMilestoneDateProblem,
 } from '../../../services/inHouseBulkReleasePolicy.js';
 
@@ -79,14 +80,17 @@ const processBatch = async (req, res, preview) => {
           sg.seller_group_id, sg.seller_group_type, sg.seller_group_status
         FROM lot_project_accounts a
         JOIN lot_project_listings l ON l.lot_project_listing_id=a.lot_project_listing_id
-          AND l.lot_project_id=a.lot_project_id AND l.current_account_id=a.lot_project_account_id
+          AND l.lot_project_id=a.lot_project_id
+          AND (l.current_account_id=a.lot_project_account_id OR a.account_status='cancelled')
         JOIN seller_groups sg ON sg.seller_group_id=?
         WHERE a.lot_project_account_id=? AND a.lot_project_id=? LIMIT 1 FOR UPDATE`,
       [networkId, accountId, project.lot_project_id]);
     if (!batch) throw problem(profitId ? 'Company Profit record not found.' : 'Active buyer account or Network not found.', 404);
+    const cancelled = batch.account_status === 'cancelled';
     if (batch.seller_group_type !== 'in_house' || batch.seller_group_status !== 'active' ||
-        ['cancelled','pending_cancellation','deletion_pending'].includes(clean(batch.account_status).toLowerCase()))
+        ['pending_cancellation','deletion_pending'].includes(clean(batch.account_status).toLowerCase()))
       throw problem('This buyer account or Network is not eligible for a batch release.');
+    if (cancelled && historical) throw problem('Use the scheduled live release for milestones earned on cancellation.');
     const [[companyStage]] = profitId ? await connection.query(`SELECT * FROM lot_project_network_profit_releases
       WHERE profit_account_id=? AND release_stage=? LIMIT 1 FOR UPDATE`, [profitId,stage]) : [[]];
     if (profitId && !companyStage) throw problem('Company Profit milestone not found.');
@@ -133,16 +137,18 @@ const processBatch = async (req, res, preview) => {
       });
       if (!loaded) throw problem(`Missing ${stage} milestone for ${seller.sellerName}.`);
       const { release, computedStatus, isHistorical, paymentPercent } = loaded;
-      if (historical !== isHistorical) throw problem(historical
+      if (!cancelled && historical !== isHistorical) throw problem(historical
         ? 'Historical Release All is only available for historical buyer accounts.'
         : 'Select Record Historical Release All for this buyer account.');
       locked.push({seller,release});
-      if (release.release_status === 'Released') continue;
+      if (isSettledRelease(release.release_status)) continue;
 
       let reason = '';
       const accountStart = releaseDateOnly(release.soa_starting_date);
       if (historical && accountStart && actualDate < accountStart) {
         reason = `Choose a date on or after the buyer account start (${accountStart}).`;
+      } else if (cancelled && release.release_status !== 'Earned on Cancellation') {
+        reason = `${stage} is awaiting cancellation review.`;
       } else if (!isLiveBulkStageEligible(computedStatus)) {
         reason = historical && computedStatus === 'Pending'
           ? `Buyer payments reached ${paymentPercent}% by this date. ${stage} requires ${Number(release.release_trigger_percent)}%.`
@@ -157,7 +163,13 @@ const processBatch = async (req, res, preview) => {
       else await assertEntityNotReviewLocked(connection, { actor, entityType:'lot_project_commission', entityId:seller.commissionId });
     }
 
-    if (historical && company?.release_status === 'Pending') {
+    const companySource = locked.find(({ seller }) => seller.commissionId === id(batch.source_commission_id)) || locked[0];
+    const companyStatus = company
+      ? companyProfitStageStatus(company.release_status, batch.account_status, companySource.release.release_status) : null;
+    if (isSettledRelease(companyStatus)) delete blockers.company;
+    const releaseCompany = company?.release_status === 'Pending' && !isSettledRelease(companyStatus);
+    if (companyStatus === 'Cancellation Review') blockers.company = 'Company Profit is awaiting cancellation review.';
+    if (historical && releaseCompany) {
       const [otherStages] = await connection.query(`SELECT release_stage, release_status, actual_release_date
         FROM lot_project_network_profit_releases WHERE profit_account_id=? AND release_stage<>?
           AND (release_status='Released' OR release_amount>0) FOR UPDATE`, [profitId, stage]);
@@ -169,7 +181,7 @@ const processBatch = async (req, res, preview) => {
         || (sourceBlocked ? 'Its source commission milestone must qualify by this date.' : '');
       if (reason) blockers.company = `Company Profit: ${reason}`;
     }
-    if (company?.release_status === 'Pending' && !blockers.company) {
+    if (releaseCompany && !blockers.company) {
       await assertEntityNotReviewLocked(connection, {
         actor, entityType: 'lot_project_network_profit_release', entityId: company.id,
       });
@@ -187,11 +199,11 @@ const processBatch = async (req, res, preview) => {
 
     const companyEntry = incoming.get(`company:${profitId}`);
     const pending = [
-      ...(company?.release_status === 'Pending' ? [{type:'company', row: companyEntry}] : []),
-      ...locked.filter(({release})=>release.release_status!=='Released').map(({seller})=>({type:'seller', row:incoming.get(`seller:${seller.commissionId}`)})),
+      ...(releaseCompany ? [{type:'company', row: companyEntry}] : []),
+      ...locked.filter(({release})=>!isSettledRelease(release.release_status)).map(({seller})=>({type:'seller', row:incoming.get(`seller:${seller.commissionId}`)})),
     ];
     if (!pending.length) { await connection.commit(); transaction=false; return res.json({success:true,alreadyApplied:true,message:`${stage} has already been released for every recipient.`,data:{released:[],skipped:expected.length}}); }
-    if (pending.length !== countPendingBulkRecipients(company?.release_status, locked.map(({release})=>release.release_status)))
+    if (pending.length !== countPendingBulkRecipients(companyStatus, locked.map(({release})=>release.release_status)))
       throw problem('Concurrent commission update detected. Refresh and review the batch.');
     const details = new Map(pending.map(({type,row})=>[type==='company'?'company':`seller:${id(row?.commissionId)}`,validReceipt(row,actualDate,today)]));
     const batchId = randomUUID();
@@ -199,7 +211,7 @@ const processBatch = async (req, res, preview) => {
     // Save seller releases first, then Company Profit. The parent + stage locks
     // prevent another user from paying the same milestone during this operation.
     for (const {seller,release} of locked) {
-      if (release.release_status === 'Released') continue;
+      if (isSettledRelease(release.release_status)) continue;
       const {receipt,paymentMethod} = details.get(`seller:${seller.commissionId}`);
       const releaseId = id(release.lot_project_commission_release_id);
       if (paymentMethod === 'cash') receipt.referenceNumber = makeCommissionCashReference({ date: actualDate, unitCode: batch.unit, id: releaseId, kind: 'seller' });
@@ -240,7 +252,7 @@ const processBatch = async (req, res, preview) => {
         })});
       released.push({type:'seller',commissionId:seller.commissionId,releaseId,receiptId:insert.insertId,amount:netAmount});
     }
-    if (company?.release_status === 'Pending') {
+    if (releaseCompany) {
       const profit = batch;
       // Same source-stage validation as the individual Company Profit endpoint.
       // Saved seller stages have already been released above inside this transaction.
@@ -250,7 +262,7 @@ const processBatch = async (req, res, preview) => {
         WHERE c.lot_project_account_id=? AND (c.lot_project_commission_id=? OR s.seller_group_id=?) AND cr.release_stage=?
         ORDER BY (c.lot_project_commission_id=?) DESC, c.lot_project_commission_id ASC LIMIT 1 FOR UPDATE`,
         [profit.lot_project_account_id,profit.source_commission_id,profit.seller_group_id,stage,profit.source_commission_id]);
-      if (!['Eligible','Released'].includes(source?.release_status))
+      if (!isCompanyProfitSourcePayable(batch.account_status, source?.release_status))
         throw problem('Company Profit source milestone is not eligible for release.');
       const {receipt,paymentMethod} = details.get('company');
       if (paymentMethod === 'cash') receipt.referenceNumber = makeCommissionCashReference({ date: actualDate, unitCode: profit.unit, id: company.id, kind: 'company' });

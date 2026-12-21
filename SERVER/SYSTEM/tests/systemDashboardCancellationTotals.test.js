@@ -25,10 +25,10 @@ test('System Reports aggregates and charts commission comparison totals from eve
   assert.match(dashboard, /total\.netRemainingCommission \+= Number\(stats\.netRemainingCommission \|\| 0\)/)
   assert.match(dashboard, /const commissionChartData = \[/)
   assert.match(dashboard, /title="Commission Comparison"/)
-  assert.match(dashboard, /label: 'Total'[\s\S]*summary\.totalCommission/)
-  assert.match(dashboard, /label: 'Eligible'[\s\S]*summary\.eligibleCommission/)
+  assert.match(dashboard, /label: 'Original Gross'[\s\S]*summary\.totalCommission/)
   assert.match(dashboard, /label: 'Released'[\s\S]*summary\.releasedCommission/)
-  assert.match(dashboard, /label: 'Remaining'[\s\S]*summary\.netRemainingCommission/)
+  assert.match(dashboard, /label: 'Forfeited on Cancellation'[\s\S]*summary\.forfeitedCommission/)
+  assert.match(dashboard, /label: 'Remaining Payable'[\s\S]*summary\.netRemainingCommission/)
 })
 
 

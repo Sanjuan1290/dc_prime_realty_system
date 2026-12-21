@@ -10,11 +10,11 @@ import { roundProfitMoney } from '../../../services/networkCompanyProfitTerms.js
 import { loadNetworkCompanyProfitReleaseTerms } from '../../../services/networkCompanyProfit.service.js';
 import { getNetworkProfitReleaseCalendar } from '../../../services/networkProfitReleaseCalendar.js';
 import { getUserProjectAccess } from '../../../services/projectAccess.service.js';
+import { companyProfitStageStatus, isForfeitedRelease, isCompanyProfitSourcePayable } from '../../../services/inHouseBulkReleasePolicy.js';
 
 const clean = (value) => String(value ?? '').trim();
 const validMethods = new Set(['cash', 'bank_transfer', 'check', 'other']);
-const isCancelled = (status) => ['cancelled', 'pending_cancellation', 'deletion_pending'].includes(clean(status).toLowerCase());
-const allowedSourceStages = new Set(['Eligible', 'Released']);
+const isReleaseBlocked = (status) => ['pending_cancellation', 'deletion_pending'].includes(clean(status).toLowerCase());
 
 const selectProfitContext = async (connection, profitId, projectId, lock = false) => {
   const [rows] = await connection.query(`
@@ -58,7 +58,6 @@ const getStages = async (connection, profitId) => {
     amount: Number(stage.release_amount),
     status: stage.release_status,
     sourceStageStatus: stage.source_stage_status || 'Pending',
-    canRelease: stage.release_status === 'Pending' && Number(stage.release_amount) > 0 && allowedSourceStages.has(stage.source_stage_status),
     actualReleaseDate: stage.actual_release_date,
     payeeName: stage.payee_name,
     paymentMethod: stage.payment_method,
@@ -73,6 +72,20 @@ const getStages = async (connection, profitId) => {
 const mappedProfit = async (connection, profit, releaseDateInfo = null) => {
   const stages = await getStages(connection, profit.id);
   const released = roundProfitMoney(stages.filter((s) => s.status === 'Released').reduce((sum, s) => sum + s.amount, 0));
+  const canReleaseForAccount = !isReleaseBlocked(profit.account_status) &&
+    profit.seller_group_type === 'in_house' && profit.seller_group_status === 'active';
+  const reconciled = stages.map((stage) => {
+    const eligible = canReleaseForAccount && stage.status === 'Pending' && stage.amount > 0 &&
+      isCompanyProfitSourcePayable(profit.account_status, stage.sourceStageStatus);
+    return {
+      ...stage,
+      status: companyProfitStageStatus(stage.status, profit.account_status, stage.sourceStageStatus),
+      canRelease: eligible && Boolean(releaseDateInfo?.isReleaseDate),
+      awaitingReleaseDate: eligible && !releaseDateInfo?.isReleaseDate,
+    };
+  });
+  const forfeited = roundProfitMoney(reconciled.filter(stage => isForfeitedRelease(stage.status))
+    .reduce((sum, stage) => sum + stage.amount, 0));
   return {
     id: Number(profit.id), accountId: Number(profit.lot_project_account_id),
     projectId: Number(profit.lot_project_id), networkId: Number(profit.seller_group_id),
@@ -84,15 +97,9 @@ const mappedProfit = async (connection, profit, releaseDateInfo = null) => {
     companyProfitRate: Number(profit.company_profit_rate_snapshot),
     commissionBase: Number(profit.commission_base_snapshot),
     totalProfit: Number(profit.gross_profit_snapshot),
-    released, remaining: roundProfitMoney(profit.gross_profit_snapshot - released),
+    released, forfeited, remaining: roundProfitMoney(Math.max(Number(profit.gross_profit_snapshot) - released - forfeited, 0)),
     releaseDateInfo,
-    stages: stages.map((stage) => ({
-      ...stage,
-      canRelease: stage.canRelease && Boolean(releaseDateInfo?.isReleaseDate) && !isCancelled(profit.account_status)
-        && profit.seller_group_type === 'in_house' && profit.seller_group_status === 'active',
-      awaitingReleaseDate: stage.canRelease && !releaseDateInfo?.isReleaseDate && !isCancelled(profit.account_status)
-        && profit.seller_group_type === 'in_house' && profit.seller_group_status === 'active',
-    })),
+    stages: reconciled,
   };
 };
 
@@ -158,7 +165,7 @@ export const releaseNetworkCompanyProfit = async (req, res) => {
       await connection.rollback(); inTransaction = false;
       return res.status(404).json({ success: false, message: 'Company Profit record not found.' });
     }
-    if (profit.seller_group_type !== 'in_house' || profit.seller_group_status !== 'active' || isCancelled(profit.account_status)) {
+    if (profit.seller_group_type !== 'in_house' || profit.seller_group_status !== 'active' || isReleaseBlocked(profit.account_status)) {
       await connection.rollback(); inTransaction = false;
       return res.status(409).json({ success: false, message: 'This Network or buyer account is not eligible for a Company Profit release.' });
     }
@@ -185,9 +192,10 @@ export const releaseNetworkCompanyProfit = async (req, res) => {
         AND cr.release_stage = ?
       ORDER BY (c.lot_project_commission_id = ?) DESC, c.lot_project_commission_id ASC LIMIT 1 FOR UPDATE`,
       [profit.lot_project_account_id, profit.source_commission_id, profit.seller_group_id, release.release_stage, profit.source_commission_id]);
-    if (!allowedSourceStages.has(source?.release_status)) {
+    if (!isCompanyProfitSourcePayable(profit.account_status, source?.release_status)) {
       await connection.rollback(); inTransaction = false;
-      return res.status(409).json({ success: false, message: 'The corresponding commission milestone is not eligible yet. Refresh the commission progress.' });
+      const status = companyProfitStageStatus(release.release_status, profit.account_status, source?.release_status);
+      return res.status(409).json({ success: false, message: `Company Profit stage: ${status}. Review the corresponding seller milestone.` });
     }
     // The same configured live-release-day restriction as personal commissions.
     const [[settings]] = await connection.query(`SELECT release_day_one, release_day_two

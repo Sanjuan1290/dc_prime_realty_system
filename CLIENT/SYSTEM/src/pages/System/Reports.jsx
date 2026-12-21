@@ -306,7 +306,7 @@ const mergeCompanyTrend = (projectReports = []) => {
         totalNetSales: 0,
       }
       current.reservations += Number(item.saleCount || 0)
-      current.totalGrossSales += Number(item.totalSales || 0)
+      current.totalGrossSales += Number(item.totalGrossSales ?? item.totalSales ?? 0)
       current.cashCollected += Number(item.collected || 0)
       current.netCashCollectibles += Number(item.netCashCollectibles || 0)
       current.totalNetSales += Number(item.totalNetSales ?? item.netSales ?? 0)
@@ -484,6 +484,7 @@ const Reports = () => {
     total.cashCollected += Number(stats.totalCashCollected ?? stats.totalCollected ?? 0)
     total.grossCashCollectibles += Number(stats.grossCashCollectibles ?? stats.cashCollectibles ?? 0)
     total.discountApplied += Number(stats.discountApplied || 0)
+    total.currentCollectiblesDiscount += Number(stats.currentCollectiblesDiscount || 0)
     total.netCashCollectibles += Number(stats.netCashCollectibles || 0)
     total.penaltyAccumulated += Number(stats.totalPenaltyAccumulated || 0)
     total.penaltyPaid += Number(stats.totalPenaltyPaid || 0)
@@ -498,6 +499,7 @@ const Reports = () => {
     total.eligibleCommission += Number(stats.eligibleCommission || 0)
     total.releasedCommission += Number(stats.releasedCommission || 0)
     total.netRemainingCommission += Number(stats.netRemainingCommission || 0)
+    total.forfeitedCommission += Number(stats.forfeitedCommission || 0)
     total.listedInventory += Number(stats.listedLotValue || 0)
     total.availableInventory += Number(stats.availableLotValue || 0)
     total.soldInventory += Number(stats.soldLotValue || 0)
@@ -509,6 +511,7 @@ const Reports = () => {
     cashCollected: 0,
     grossCashCollectibles: 0,
     discountApplied: 0,
+    currentCollectiblesDiscount: 0,
     netCashCollectibles: 0,
     penaltyAccumulated: 0,
     penaltyPaid: 0,
@@ -523,6 +526,7 @@ const Reports = () => {
     eligibleCommission: 0,
     releasedCommission: 0,
     netRemainingCommission: 0,
+    forfeitedCommission: 0,
     listedInventory: 0,
     availableInventory: 0,
     soldInventory: 0,
@@ -551,7 +555,7 @@ const Reports = () => {
   const projectSalesChart = projectReports.map((report) => ({
     project: shortLabel(report.name),
     totalGrossSales: report.projectType === 'lot'
-      ? (reportSales ? grossSalesWithFees(salesByProject.get(Number(report.id))) : null)
+      ? (report.stats?.totalGrossSales ?? (reportSales ? grossSalesWithFees(salesByProject.get(Number(report.id))) : null))
       : Number(report.stats?.totalGrossSales ?? report.stats?.totalSales ?? 0),
     cashCollected: Number(report.stats?.totalCashCollected || 0),
     discountApplied: Number(report.stats?.discountApplied || 0),
@@ -577,10 +581,10 @@ const Reports = () => {
     overdue: Number(report.stats?.overdueCount || 0),
   }))
   const commissionChartData = [
-    { label: 'Total', value: Number(summary.totalCommission || 0), color: chartColors.blue },
-    { label: 'Eligible', value: Number(summary.eligibleCommission || 0), color: chartColors.amber },
+    { label: 'Original Gross', value: Number(summary.totalCommission || 0), color: chartColors.blue },
+    { label: 'Forfeited on Cancellation', value: Number(summary.forfeitedCommission || 0), color: chartColors.amber },
     { label: 'Released', value: Number(summary.releasedCommission || 0), color: chartColors.green },
-    { label: 'Remaining', value: Number(summary.netRemainingCommission || 0), color: chartColors.red },
+    { label: 'Remaining Payable', value: Number(summary.netRemainingCommission || 0), color: chartColors.red },
   ]
   const isProjectsLoading = (shouldLoadLotProjects && lotProjectsQuery.isLoading)
     || (shouldLoadHouseLotProjects && houseLotProjectsQuery.isLoading)
@@ -736,10 +740,10 @@ const Reports = () => {
       ) : null}
 
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
-        <MetricCard label="Total Gross Sales" value={shouldLoadLotProjects ? salesValue(grossSalesWithFees(reportSales?.total)) : dashboardMoney(summary.totalGrossSales)} formula={shouldLoadLotProjects ? 'Saved Base Selling Price + Legal / Misc. Fees' : 'Saved Base Selling Price'} helper="Before sale discounts." icon={FiTrendingUp} tone="blue" />
-        <MetricCard label="Cash Collected" value={dashboardMoney(summary.cashCollected)} formula="Verified payments from current buyer accounts" helper="Includes active and pending-cancellation accounts only. Finalized cancelled-account cash stays in the cancellation totals." icon={FiActivity} tone="green" />
+        <MetricCard label="Total Gross Sales" value={dashboardMoney(summary.totalGrossSales)} formula={shouldLoadLotProjects ? 'Saved Base Selling Price + Legal / Misc. Fees' : 'Saved Base Selling Price'} helper="Contracted sales in the selected period, before discounts and cancellations." icon={FiTrendingUp} tone="blue" />
+        <MetricCard label="Cash Collected" value={dashboardMoney(summary.cashCollected)} formula="Verified payments dated within the selected range" helper="Includes payments received from buyers who later cancelled." icon={FiActivity} tone="green" />
         <PenaltySummaryCard paid={summary.penaltyPaid} outstanding={summary.penaltyOutstanding} format={dashboardMoney} />
-        <MetricCard label="Cash Collectibles − Discount" value={dashboardMoney(summary.netCashCollectibles)} formula="Gross Cash Collectibles − Earned Downpayment Discount" helper={dashboardsUnavailable ? null : `${money(summary.grossCashCollectibles)} gross collectibles less ${money(summary.discountApplied)} earned downpayment discount.`} icon={FiGrid} tone="amber" />
+        <MetricCard label="Net Cash Collectibles" value={dashboardMoney(summary.netCashCollectibles)} formula="Current gross collectibles less earned downpayment discounts" helper={dashboardsUnavailable ? null : `${money(summary.grossCashCollectibles)} gross collectibles less ${money(summary.currentCollectiblesDiscount)} earned discount.`} icon={FiGrid} tone="amber" />
         <MetricCard label="Total Number of Reservations" value={dashboardValue(number(summary.reservationCount))} formula="Reservations by original date" helper={<>
           {shouldLoadLotProjects && <span className="block font-black text-slate-700">Units sold {analytics.isLoading ? '…' : reportSales ? number(reportSales.total.units) : 'unavailable'}</span>}
           <span>Reservation count includes finalized cancellations.</span>
@@ -793,7 +797,7 @@ const Reports = () => {
       </section>
 
       <section className="grid gap-6 xl:grid-cols-2">
-        <ChartCard title="Commission Comparison" description="Company-wide commission liability, eligible releases, released amount, and remaining balance for the selected projects.">
+        <ChartCard title="Commission Comparison" description="Original gross, released amounts, cancellation forfeitures, and current remaining liability.">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={commissionChartData} margin={{ top: 5, right: 20, left: 0, bottom: 5 }}>
               <CartesianGrid strokeDasharray="3 3" vertical={false} />
