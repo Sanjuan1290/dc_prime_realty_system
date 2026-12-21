@@ -380,10 +380,10 @@ const ReportsPrintPage = () => {
 
             <SectionCard title="Commission Summary" description="Company-wide commission position across the included projects.">
               <SummaryRow label="Gross Commission" value={money(summary.totalCommission)} />
-              <SummaryRow label="Eligible Commission" value={money(summary.eligibleCommission)} />
-              <SummaryRow label="Released Commission" value={money(summary.releasedCommission)} />
+              <SummaryRow label="Eligible to Release" value={money(summary.eligibleCommission)} />
+              <SummaryRow label="Released" value={money(summary.releasedCommission)} />
+              <SummaryRow label="Net Remaining" value={money(summary.netRemainingCommission)} strong />
               <SummaryRow label="Forfeited on Cancellation" value={money(summary.forfeitedCommission)} />
-              <SummaryRow label="Remaining Payable" value={money(summary.netRemainingCommission)} strong />
             </SectionCard>
           </div>
 

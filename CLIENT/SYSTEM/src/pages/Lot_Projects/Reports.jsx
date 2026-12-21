@@ -1,11 +1,11 @@
+import RecentUnitRecords from '../../components/Reports/RecentUnitRecords'
 import PerformanceLeaderboard from '../../components/Reports/PerformanceLeaderboard'
 import SalesAnalytics from '../../components/Reports/SalesAnalytics'
 import { applyContractSalesToTrend, grossSalesWithFees } from '../../utils/reportPerformance'
 import { useMemo, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { useParams } from 'react-router-dom'
 import useCurrentUser from '../../utils/useCurrentUser'
 import { hasPermission, PERMISSIONS } from '../../config/permissions'
-import { buyerAccountListingPath, buyerAccountStatuses } from '../../utils/buyerAccountLinks'
 import { useQuery } from '@tanstack/react-query'
 import {
   Area,
@@ -193,76 +193,6 @@ const DateRangeFilter = ({ range, onRangeChange, dateFrom, setDateFrom, dateTo, 
   )
 }
 
-const Badge = ({ children, tone = 'blue' }) => {
-  const tones = {
-    blue: 'bg-blue-50 text-blue-700 ring-blue-100',
-    green: 'bg-emerald-50 text-emerald-700 ring-emerald-100',
-    amber: 'bg-amber-50 text-amber-700 ring-amber-100',
-    red: 'bg-red-50 text-red-700 ring-red-100',
-    slate: 'bg-slate-100 text-slate-700 ring-slate-200',
-  }
-
-  return <span className={`inline-flex rounded-full px-3 py-1 text-xs font-black ring-1 ${tones[tone] || tones.blue}`}>{children}</span>
-}
-
-const PendingBalanceCell = ({ row }) => {
-  if (row.historicalAccount) return <Badge tone="slate">N/A — Cancelled</Badge>
-  if (!row.hasClientAccount || row.pendingBalance === null || row.pendingBalance === undefined) {
-    return <Badge tone="slate">N/A</Badge>
-  }
-
-  const pendingBalance = Number(row.pendingBalance || 0)
-
-  return pendingBalance > 0.009
-    ? <span className="font-black text-amber-700">{money(pendingBalance)}</span>
-    : <Badge tone="green">Paid</Badge>
-}
-
-const OverdueCell = ({ row }) => {
-  if (!row.hasClientAccount || row.historicalAccount) return <Badge tone="slate">N/A</Badge>
-
-  const overdueCount = Number(row.overdueCount || 0)
-  const overdueAmount = Number(row.overdueAmount || 0)
-
-  if (overdueCount <= 0) return <Badge tone="green">Current</Badge>
-
-  return (
-    <div className="min-w-[120px]">
-      <Badge tone="red">{overdueCount} overdue</Badge>
-      <p className="mt-1 text-xs font-black text-red-700">{money(overdueAmount)}</p>
-    </div>
-  )
-}
-
-const DocumentsCell = ({ row }) => {
-  if (row.historicalAccount) return <Badge tone="slate">Historical record</Badge>
-  if (!row.hasClientAccount || row.documentsComplete === null || row.documentsComplete === undefined) {
-    return <Badge tone="slate">N/A</Badge>
-  }
-
-  const required = Number(row.requiredDocumentCount || 0)
-  const completed = Number(row.completedRequiredDocumentCount || 0)
-  const missing = Number(row.missingRequiredDocumentCount || 0)
-
-  if (required <= 0) return <Badge tone="green">No required docs</Badge>
-
-  if (row.documentsComplete) {
-    return (
-      <div className="min-w-[120px]">
-        <Badge tone="green">Complete</Badge>
-        <p className="mt-1 text-xs font-semibold text-slate-500">{completed}/{required} submitted</p>
-      </div>
-    )
-  }
-
-  return (
-    <div className="min-w-[120px]">
-      <Badge tone="amber">{missing} missing</Badge>
-      <p className="mt-1 text-xs font-semibold text-slate-500">{completed}/{required} submitted</p>
-    </div>
-  )
-}
-
 const MetricCard = ({ label, value, formula, helper, tone = 'slate', icon: Icon }) => {
   const tones = {
     slate: 'bg-white text-slate-950 border-slate-200',
@@ -327,27 +257,6 @@ const InfoMetric = ({ label, value, helper }) => (
   </div>
 )
 
-const PaginationControls = ({ page, pageSize, totalItems, onPageChange, onPageSizeChange }) => {
-  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize))
-  const currentPage = Math.min(page, totalPages)
-  const start = totalItems ? ((currentPage - 1) * pageSize) + 1 : 0
-  const end = Math.min(currentPage * pageSize, totalItems)
-
-  return (
-    <div className="flex flex-col gap-3 border-t border-slate-200 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
-      <p className="text-sm font-semibold text-slate-600">Showing {start}-{end} of {totalItems} records</p>
-      <div className="flex flex-wrap items-center gap-2">
-        <select value={pageSize} onChange={(event) => onPageSizeChange(Number(event.target.value))} className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm font-black text-slate-700">
-          {[5, 10, 20, 50].map((size) => <option key={size} value={size}>{size}</option>)}
-        </select>
-        <button type="button" onClick={() => onPageChange(currentPage - 1)} disabled={currentPage <= 1} className="h-9 rounded-lg border border-slate-300 bg-white px-4 text-sm font-black text-slate-700 disabled:cursor-not-allowed disabled:text-slate-300">Previous</button>
-        <span className="h-9 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-black text-slate-700">Page {currentPage} of {totalPages}</span>
-        <button type="button" onClick={() => onPageChange(currentPage + 1)} disabled={currentPage >= totalPages} className="h-9 rounded-lg border border-slate-300 bg-white px-4 text-sm font-black text-slate-700 disabled:cursor-not-allowed disabled:text-slate-300">Next</button>
-      </div>
-    </div>
-  )
-}
-
 const buildBreakdownChartData = (rows = [], labelKey) => rows.slice(0, 8).map((row) => ({
   name: shortLabel(row[labelKey], 18),
   salesCount: Number(row.units || 0),
@@ -364,11 +273,8 @@ const Reports = () => {
   const [dateRange, setDateRange] = useState('this_month')
   const [dateFrom, setDateFrom] = useState(() => defaultDateRange().from)
   const [dateTo, setDateTo] = useState(() => defaultDateRange().to)
-  const [recentUnitPage, setRecentUnitPage] = useState(1)
-  const [accountStatusFilter, setAccountStatusFilter] = useState('all')
   const { data: currentUser } = useCurrentUser()
   const canOpenAccount = hasPermission(currentUser?.user, PERMISSIONS.LOT_LISTING_PROFILE_VIEW)
-  const [recentUnitPageSize, setRecentUnitPageSize] = useState(10)
   const hasInvalidDateRange = dateRange === 'custom' && (!dateFrom || !dateTo || dateFrom > dateTo)
   const canLoadDateRange = !hasInvalidDateRange
 
@@ -398,8 +304,6 @@ const Reports = () => {
     queryFn: () => useFetch(`/projects/lot-projects/${projectSlug}/sales-analytics?${dashboardQuery}`),
     enabled: Boolean(projectSlug) && canLoadDateRange,
   })
-  const recentUnits = (data?.data?.recentUnits || []).filter((row) => row.hasClientAccount &&
-    (accountStatusFilter === 'all' || row.accountStatus === accountStatusFilter))
   const groupPerformance = data?.data?.groupPerformance || []
   const reportSales = analytics.data?.data
   const salesTrend = applyContractSalesToTrend(data?.data?.salesTrend, reportSales)
@@ -427,10 +331,11 @@ const Reports = () => {
   ]
 
   const commissionChartData = [
-    { label: 'Original Gross', value: Number(stats.totalCommission || 0), color: chartColors.blue },
-    { label: 'Forfeited on Cancellation', value: Number(stats.forfeitedCommission || 0), color: chartColors.amber },
+    { label: 'Gross Commission', value: Number(stats.totalCommission || 0), color: chartColors.blue },
+    { label: 'Eligible to Release', value: Number(stats.eligibleCommission || 0), color: chartColors.violet },
     { label: 'Released', value: Number(stats.releasedCommission || 0), color: chartColors.green },
-    { label: 'Remaining Payable', value: Number(stats.netRemainingCommission || 0), color: chartColors.red },
+    { label: 'Net Remaining', value: Number(stats.netRemainingCommission || 0), color: chartColors.red },
+    { label: 'Forfeited on Cancellation', value: Number(stats.forfeitedCommission || 0), color: chartColors.amber },
   ]
 
   const inventoryChartData = [
@@ -440,9 +345,6 @@ const Reports = () => {
   ]
 
   const groupChartData = buildBreakdownChartData(groupPerformance, 'group')
-  const recentUnitTotalPages = Math.max(1, Math.ceil(recentUnits.length / recentUnitPageSize))
-  const recentUnitCurrentPage = Math.min(recentUnitPage, recentUnitTotalPages)
-  const paginatedRecentUnits = recentUnits.slice((recentUnitCurrentPage - 1) * recentUnitPageSize, recentUnitCurrentPage * recentUnitPageSize)
 
   return (
     <main className="flex flex-col gap-6">
@@ -494,50 +396,13 @@ const Reports = () => {
           scope="project"
         />
 
-        <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
-            <SectionHeader title="Recent Unit Records" description="Latest project activity with balances, overdue schedules, and document completion." />
-            <select aria-label="Filter by buyer account status" className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-              value={accountStatusFilter} onChange={(event) => { setAccountStatusFilter(event.target.value); setRecentUnitPage(1) }}>
-              <option value="all">All Account Statuses</option>
-              {Object.entries(buyerAccountStatuses).map(([status, label]) => <option key={status} value={status}>{label}</option>)}
-            </select>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="min-w-[1480px] w-full divide-y divide-slate-200 text-sm">
-              <thead className="bg-slate-50"><tr>{['Unit','Buyer','TCP','Cash Collected','Discount','Settlement','Pending Balance','Overdue','Documents','Status'].map((head) => <th key={head} className="px-5 py-3 text-left text-xs font-black uppercase tracking-wider text-slate-500">{head}</th>)}</tr></thead>
-              <tbody className="divide-y divide-slate-100">
-                {isLoading ? <tr><td colSpan={10} className="px-5 py-8 text-center text-sm font-semibold text-slate-500">Loading recent units...</td></tr> : null}
-                {!isLoading && recentUnits.length === 0 ? <tr><td colSpan={10} className="px-5 py-8 text-center text-sm font-semibold text-slate-500">No recent unit records yet.</td></tr> : null}
-                {!isLoading && paginatedRecentUnits.map((row) => {
-                  const path = canOpenAccount && buyerAccountListingPath(projectSlug, row.listingId, row.historicalAccount ? row.accountId : null)
-                  return <tr key={row.accountId || row.id || row.unitCode} className="align-top transition hover:bg-slate-50">
-                    <td className="px-5 py-4 font-black text-slate-950">
-                      {path ? <Link to={path} className="text-blue-700 underline underline-offset-2">{row.unitCode}</Link> : row.unitCode}
-                      {row.combinationReference && <p className="pt-1 text-xs text-slate-500">{row.combinationReference} · {row.unitMembers?.map((unit) => unit.unitId).join(', ')}</p>}
-                    </td>
-                    <td className="px-5 py-4 font-semibold text-slate-700">{row.buyer}<p className="text-xs text-slate-500">{row.accountReference}</p></td>
-                    <td className="px-5 py-4 font-black text-slate-900">{money(row.tcp)}</td>
-                    <td className="px-5 py-4 font-semibold text-emerald-700">{money(row.cashCollected ?? row.collected)}</td>
-                    <td className="px-5 py-4 font-semibold text-amber-700">{money(row.discountApplied)}</td>
-                    <td className="px-5 py-4 font-semibold text-indigo-700">{row.progress || '0%'}</td>
-                    <td className="px-5 py-4"><PendingBalanceCell row={row} /></td>
-                    <td className="px-5 py-4"><OverdueCell row={row} /></td>
-                    <td className="px-5 py-4"><DocumentsCell row={row} /></td>
-                    <td className="px-5 py-4"><Badge tone={row.status === 'Fully Paid' ? 'green' : row.status?.includes('Pending') ? 'amber' : 'blue'}>{row.status}</Badge></td>
-                  </tr>
-                })}
-              </tbody>
-            </table>
-          </div>
-          <PaginationControls
-            page={recentUnitCurrentPage}
-            pageSize={recentUnitPageSize}
-            totalItems={recentUnits.length}
-            onPageChange={setRecentUnitPage}
-            onPageSizeChange={(size) => { setRecentUnitPageSize(size); setRecentUnitPage(1) }}
-          />
-        </div>
+        <RecentUnitRecords
+          rows={data?.data?.recentUnits}
+          projectSlug={projectSlug}
+          canOpenAccount={canOpenAccount}
+          isLoading={isLoading}
+          unavailable={isError || !canLoadDateRange}
+        />
       </section>
 
       <section className="grid gap-6 grid-cols-1">
@@ -581,14 +446,14 @@ const Reports = () => {
           ) : <EmptyChart />}
         </ChartCard>
 
-        <ChartCard title="Commission Comparison" description="Original gross, released amounts, cancellation forfeitures, and current remaining liability.">
+        <ChartCard title="Commission Comparison" description="Net remaining includes eligible amounts awaiting release.">
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={commissionChartData} margin={{ top: 5, right: 20, left: 0, bottom: 5 }}>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} />
-              <XAxis dataKey="label" tick={{ fontSize: 12 }} />
-              <YAxis tickFormatter={compactMoney} tick={{ fontSize: 11 }} />
+            <BarChart layout="vertical" data={commissionChartData} margin={{ top: 5, right: 20, left: 0, bottom: 5 }}>
+              <CartesianGrid strokeDasharray="3 3" horizontal={false} />
+              <XAxis type="number" tickFormatter={compactMoney} tick={{ fontSize: 11 }} />
+              <YAxis type="category" dataKey="label" width={140} tick={{ fontSize: 11 }} />
               <Tooltip content={<ChartTooltip />} />
-              <Bar dataKey="value" name="Amount" radius={[8, 8, 0, 0]}>
+              <Bar dataKey="value" name="Amount" radius={[0, 8, 8, 0]}>
                 {commissionChartData.map((item) => <Cell key={item.label} fill={item.color} />)}
               </Bar>
             </BarChart>

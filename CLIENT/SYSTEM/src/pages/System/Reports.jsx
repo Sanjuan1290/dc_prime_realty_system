@@ -1,5 +1,6 @@
 import PerformanceLeaderboard from '../../components/Reports/PerformanceLeaderboard'
 import SalesAnalytics from '../../components/Reports/SalesAnalytics'
+import RecentUnitRecords from '../../components/Reports/RecentUnitRecords'
 import { applyContractSalesToTrend, grossSalesWithFees } from '../../utils/reportPerformance'
 import { includeUnrankedSellers, mergePerformance } from '../../utils/reportPerformance'
 import { useMemo, useState } from 'react'
@@ -346,6 +347,7 @@ const Reports = () => {
   const { data: currentUserData } = useCurrentUser()
   const currentUser = currentUserData?.user || {}
   const canExport = hasPermission(currentUser, PERMISSIONS.SYSTEM_REPORTS_EXPORT)
+  const canOpenAccount = hasPermission(currentUser, PERMISSIONS.LOT_LISTING_PROFILE_VIEW)
   const canViewCompanyFinances = hasPermission(currentUser, PERMISSIONS.COMPANY_FINANCES_VIEW)
   const role = currentUser.role || 'super_admin'
   const isSystemAdmin = role === 'system_admin'
@@ -468,15 +470,24 @@ const Reports = () => {
     const payload = dashboard.project || project
     return [{
       id: payload.id || payload.lot_project_id || project.id || project.lot_project_id,
+      slug: project.slug || project.lot_project_slug || project.house_lot_project_slug,
       name: payload.name || payload.lot_project_name || payload.house_lot_project_name || project.name || project.lot_project_name || project.house_lot_project_name || 'Project',
       projectType: project.projectType,
       stats: dashboard.stats || {},
       salesTrend: dashboard.salesTrend || [],
       cancellationTrend: dashboard.cancellationTrend || [],
+      recentUnits: dashboard.recentUnits || [],
       sellerPerformance: dashboard.performanceRankings?.sellerPerformance || [],
       groupPerformance: dashboard.performanceRankings?.groupPerformance || [],
     }]
   }) : [], [canLoadRange, dashboards, selectedProjects])
+  const lotReports = projectReports.filter((report) => report.projectType === 'lot')
+  const recentUnits = lotReports.flatMap((report) => report.recentUnits
+    .filter((row) => row.hasClientAccount)
+    .map((row) => ({ ...row, projectName: report.name, projectSlug: report.slug })))
+    .sort((left, right) => String(right.activityAt || '').localeCompare(String(left.activityAt || '')))
+  const recentUnitsUnavailable = !canLoadRange || (!lotReports.length && (lotProjectsQuery.isError ||
+    failedDashboards.some(({ project }) => project.projectType === 'lot')))
 
   const summary = useMemo(() => projectReports.reduce((total, report) => {
     const stats = report.stats || {}
@@ -581,10 +592,11 @@ const Reports = () => {
     overdue: Number(report.stats?.overdueCount || 0),
   }))
   const commissionChartData = [
-    { label: 'Original Gross', value: Number(summary.totalCommission || 0), color: chartColors.blue },
-    { label: 'Forfeited on Cancellation', value: Number(summary.forfeitedCommission || 0), color: chartColors.amber },
+    { label: 'Gross Commission', value: Number(summary.totalCommission || 0), color: chartColors.blue },
+    { label: 'Eligible to Release', value: Number(summary.eligibleCommission || 0), color: chartColors.violet },
     { label: 'Released', value: Number(summary.releasedCommission || 0), color: chartColors.green },
-    { label: 'Remaining Payable', value: Number(summary.netRemainingCommission || 0), color: chartColors.red },
+    { label: 'Net Remaining', value: Number(summary.netRemainingCommission || 0), color: chartColors.red },
+    { label: 'Forfeited on Cancellation', value: Number(summary.forfeitedCommission || 0), color: chartColors.amber },
   ]
   const isProjectsLoading = (shouldLoadLotProjects && lotProjectsQuery.isLoading)
     || (shouldLoadHouseLotProjects && houseLotProjectsQuery.isLoading)
@@ -760,6 +772,15 @@ const Reports = () => {
 
       {shouldLoadLotProjects && canLoadRange ? <SalesAnalytics company data={analytics.data?.data} isLoading={analytics.isLoading} error={analytics.error} /> : null}
       <PerformanceLeaderboard sellers={crossProjectSellers} networks={crossProjectNetworks} salesAnalytics={shouldLoadLotProjects ? analytics.data?.data : null} scope="system" rosterLoading={shouldLoadLotProjects && sellerRosterQuery.isLoading} rosterError={shouldLoadLotProjects && sellerRosterQuery.isError} />
+      {shouldLoadLotProjects && (
+        <RecentUnitRecords
+          rows={recentUnits}
+          showProject
+          canOpenAccount={canOpenAccount}
+          isLoading={!lotReports.length && isLoading}
+          unavailable={recentUnitsUnavailable}
+        />
+      )}
 
       <section className="grid gap-4 lg:grid-cols-2">
         <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -797,14 +818,14 @@ const Reports = () => {
       </section>
 
       <section className="grid gap-6 xl:grid-cols-2">
-        <ChartCard title="Commission Comparison" description="Original gross, released amounts, cancellation forfeitures, and current remaining liability.">
+        <ChartCard title="Commission Comparison" description="Net remaining includes eligible amounts awaiting release.">
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={commissionChartData} margin={{ top: 5, right: 20, left: 0, bottom: 5 }}>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} />
-              <XAxis dataKey="label" tick={{ fontSize: 12 }} />
-              <YAxis tickFormatter={compactMoney} tick={{ fontSize: 11 }} />
+            <BarChart layout="vertical" data={commissionChartData} margin={{ top: 5, right: 20, left: 0, bottom: 5 }}>
+              <CartesianGrid strokeDasharray="3 3" horizontal={false} />
+              <XAxis type="number" tickFormatter={compactMoney} tick={{ fontSize: 11 }} />
+              <YAxis type="category" dataKey="label" width={140} tick={{ fontSize: 11 }} />
               <Tooltip content={<ChartTooltip />} />
-              <Bar dataKey="value" name="Amount" radius={[8, 8, 0, 0]}>
+              <Bar dataKey="value" name="Amount" radius={[0, 8, 8, 0]}>
                 {commissionChartData.map((item) => <Cell key={item.label} fill={item.color} />)}
               </Bar>
             </BarChart>
