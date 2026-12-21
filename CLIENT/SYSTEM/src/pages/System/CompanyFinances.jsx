@@ -17,6 +17,33 @@ const Card = ({children,className=''}) => <div className={`rounded-2xl border bo
 const Label = ({children}) => <span className="mb-1 block text-sm font-semibold text-slate-700">{children}</span>
 
 const propertySources = new Set(['property', 'commission', 'commission_archive', 'network_payout', 'refund'])
+const archiveReviewReasons = {
+  missing_snapshot: 'Archived cash has no itemized receipt list',
+  missing_receipt: 'Receipt is missing from Property Collections',
+  mismatched_receipt: 'Receipt date or amount differs from Property Collections',
+}
+
+function ArchivedReceiptReview({ review }) {
+  if (!review?.count) return null
+  return (
+    <details className="mt-3 rounded-lg border border-amber-200 bg-white/70 p-3 text-sm text-amber-950">
+      <summary className="cursor-pointer font-bold">View archived receipt issues ({review.count})</summary>
+      <ul className="mt-2 max-h-64 space-y-2 overflow-y-auto">
+        {review.records.map((record, index) => (
+          <li key={`${record.archive_id}:${record.payment_id}:${index}`}>
+            <span className="font-semibold">{record.account_reference || `Archive #${record.archive_id}`}</span>
+            {record.unit_id && ` · ${record.unit_id}`}
+            {record.payment_id && ` · Payment #${record.payment_id}`}
+            {record.receipt_date && ` · ${record.receipt_date}`}
+            {record.amount != null && ` · ${php(record.amount)}`}
+            <span className="block text-xs">{archiveReviewReasons[record.reason]}</span>
+          </li>
+        ))}
+      </ul>
+      {review.count > review.records.length && <p className="mt-2 text-xs">Showing {review.records.length} of {review.count} issues.</p>}
+    </details>
+  )
+}
 
 function TransactionDetails({ transaction, user, onClose }) {
   const dialogRef = useRef(null)
@@ -214,7 +241,15 @@ export default function CompanyFinances(){
           <div><span className="text-slate-500">Property Refunds Paid</span><p className="font-bold text-rose-700">{php(data.sources?.refunds_paid)}</p></div>
         </div>
       </Card>
-      {(data.warnings||[]).length?<Card className="border-amber-300 bg-amber-50"><h3 className="flex items-center gap-2 text-sm font-black text-amber-950"><FiAlertTriangle/> Balance needs checking</h3>{data.warnings.map(w=><p className="mt-2 text-sm text-amber-900" key={w}>• {w}</p>)}<p className="mt-2 text-xs text-amber-700">Check the listed source transactions before relying on this balance.</p></Card>:null}
+      {!!data.warnings?.length && (
+        <Card className="border-amber-300 bg-amber-50">
+          <h3 className="flex items-center gap-2 text-sm font-black text-amber-950"><FiAlertTriangle /> Balance needs checking</h3>
+          <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-amber-900">
+            {data.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+          </ul>
+          <ArchivedReceiptReview review={data.archived_receipt_review} />
+        </Card>
+      )}
       <div className="mb-3 grid gap-2 sm:grid-cols-3">
         <label className="grid gap-1"><span className="text-xs font-semibold text-slate-600">Export type</span><select aria-label="Export transaction type" value={exportKind} onChange={e=>setExportKind(e.target.value)} className={field}><option value="all">All income and expenses</option><option value="income">Income only</option><option value="expense">Expenses only</option></select></label>
         <label className="grid gap-1"><span className="text-xs font-semibold text-slate-600">Export source</span><select aria-label="Export source" value={exportSource} onChange={e=>setExportSource(e.target.value)} className={field}>{['all','manual','property','salary','commission','commission_archive','network_payout','refund'].map(s=><option key={s} value={s}>{s==='all'?'All sources':s.replaceAll('_',' ')}</option>)}</select></label>

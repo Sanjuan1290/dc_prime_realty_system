@@ -1,6 +1,6 @@
 /** Read-only consolidated cash activity from existing source tables + manual entries.
  * In legacy mode salary is read from original payroll; in external mode salary is projected from HR cash events.
- * Each source contributes at most once to this view; historical cancelled sales need review.
+ * Each source contributes at most once to this view. Archived buyer receipts are checked against Property Collections.
  */
 const fail = (message, code = 'FINANCE_INVALID', statusCode = 400) => Object.assign(new Error(message), {code, statusCode});
 export const financeReconciliationThrough = (end, today = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Manila',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())) => end > today ? today : end;
@@ -270,6 +270,78 @@ export const buildFinanceCsv = (transactions) => {
   return `\uFEFF${lines.join('\r\n')}\r\n`;
 };
 
+const archivePayments = (snapshot) => {
+  try {
+    const payments = typeof snapshot === 'string' ? JSON.parse(snapshot) : snapshot;
+    return Array.isArray(payments) ? payments : [];
+  } catch {
+    return [];
+  }
+};
+
+const archiveReceiptReviewLimit = 100;
+const validPaymentId = (id) => /^[1-9]\d{0,19}$/.test(id) && BigInt(id) <= 18446744073709551615n;
+
+async function loadArchiveReceiptReview(connection, activity, end) {
+  const [archives] = await connection.query(`
+    SELECT CAST(a.lot_project_cancelled_sale_archive_id AS CHAR) AS archive_id,
+      a.unit_id_snapshot AS unit_id, account.account_reference, a.cash_collected_at_cancellation,
+      DATE_FORMAT(a.archived_at,'%Y-%m-%d') AS archive_date, a.payment_snapshot
+    FROM lot_project_cancelled_sale_archives a
+    LEFT JOIN lot_project_accounts account ON account.lot_project_account_id = a.lot_project_account_id
+      AND account.lot_project_id = a.lot_project_id
+    WHERE a.payment_snapshot IS NOT NULL OR a.cash_collected_at_cancellation > 0
+    ORDER BY a.archived_at DESC, a.lot_project_cancelled_sale_archive_id DESC
+  `);
+  const included = new Map(activity
+    .filter((row) => row.source === 'property')
+    .map((row) => [row.reference, row]));
+  const candidates = [];
+  for (const archive of archives) {
+    const { archive_id, unit_id, account_reference, archive_date } = archive;
+    const context = { archive_id, unit_id, account_reference };
+    const payments = archivePayments(archive.payment_snapshot);
+    if (!payments.length && archive_date <= end && Number(archive.cash_collected_at_cancellation) > 0) {
+      candidates.push({ ...context, reason: 'missing_snapshot' });
+    }
+    for (const payment of payments) {
+      if (payment?.lot_project_payment_status !== 'Verified'
+        || Number(payment.lot_project_payment_amount) <= 0) continue;
+      const savedDate = String(payment.lot_project_payment_date ?? '').slice(0, 10);
+      const receiptDate = /^\d{4}-\d{2}-\d{2}$/.test(savedDate) ? savedDate : null;
+      if ((receiptDate || archive_date) > end) continue;
+      const id = String(payment.lot_project_payment_id ?? '');
+      const paymentId = validPaymentId(id) ? id : null;
+      const amount = Number(payment.lot_project_payment_amount);
+      const current = included.get(`property:${paymentId}`);
+      if (current && current.txn_date === receiptDate && cents(current.amount) === cents(amount)) continue;
+      candidates.push({
+        ...context, payment_id: paymentId, receipt_date: receiptDate,
+        amount: Number.isFinite(amount) ? amount : null,
+        reason: current ? 'mismatched_receipt' : 'missing_receipt',
+      });
+    }
+  }
+
+  // A retained void is an intentional exclusion. Verified checks are covered by
+  // the existing clearing warning when their live record falls within the cutoff.
+  const ids = [...new Set(candidates.map(({ payment_id }) => payment_id).filter(Boolean))];
+  const excludedIds = new Set();
+  for (let offset = 0; offset < ids.length; offset += 500) {
+    const [excluded] = await connection.query(`
+      SELECT CAST(lot_project_payment_id AS CHAR) AS payment_id
+      FROM lot_project_payments
+      WHERE lot_project_payment_id IN (?)
+        AND (lot_project_payment_status = 'Cancelled'
+          OR (lot_project_payment_status = 'Verified' AND lot_project_payment_method = 'Check'
+            AND lot_project_payment_date <= ?))
+    `, [ids.slice(offset, offset + 500), end]);
+    for (const row of excluded) excludedIds.add(row.payment_id);
+  }
+  const unresolved = candidates.filter((row) => !excludedIds.has(row.payment_id));
+  return { count: unresolved.length, records: unresolved.slice(0, archiveReceiptReviewLimit) };
+}
+
 /** Always use a zero ledger baseline. Existing company_finance_settings cutovers are
  * deliberately ignored; opening-balance corrections cannot affect this view.
  * Use actual source payments and manual transactions exactly once. */
@@ -282,19 +354,18 @@ export const loadFinanceSummary = async (connection, {from,to,page=1,allTransact
   const [rows]=await connection.query(FINANCE_ACTIVITY_SQL,[baseline,end]);
   const summary=computeCashSummary({openingBalance:0,startDate:baseline,from:requestedFrom,to:end,activities:rows,includeProperty:true});
   const sources=summarizeCashSources({transactions:summary.transactions});
+  const archivedReceiptReview = await loadArchiveReceiptReview(connection, rows, end);
   const checksSql = FINANCE_SALARY_SOURCE === 'external' ? `SELECT
-    (SELECT COUNT(*) FROM lot_project_cancelled_sale_archives WHERE archived_at < DATE_ADD(?,INTERVAL 1 DAY)) AS cancelled_archives,
     (SELECT COUNT(*) FROM lot_project_payments WHERE lot_project_payment_method='Check' AND lot_project_payment_status='Verified' AND lot_project_payment_date <= ?) AS unconfirmed_checks,
     ${UNDATED_REFUND_COUNT}`
   : `SELECT
-    (SELECT COUNT(*) FROM lot_project_cancelled_sale_archives WHERE archived_at < DATE_ADD(?,INTERVAL 1 DAY)) AS cancelled_archives,
     (SELECT COUNT(*) FROM lot_project_payments WHERE lot_project_payment_method='Check' AND lot_project_payment_status='Verified' AND lot_project_payment_date <= ?) AS unconfirmed_checks,
     (SELECT COUNT(*) FROM employee_cash_advances WHERE cash_advance_status IN ('active','paid') AND request_date <= ?) AS cash_advances_to_review,
     ${UNDATED_REFUND_COUNT}`;
-  const [checks]=await connection.query(checksSql,FINANCE_SALARY_SOURCE === 'external' ? [end,end,end] : [end,end,end,end]);
+  const [checks]=await connection.query(checksSql,FINANCE_SALARY_SOURCE === 'external' ? [end,end] : [end,end,end]);
   const check=checks[0]||{};
   const warnings=[];
-  if(Number(check.cancelled_archives)>0)warnings.push('Cancelled sales may contain archived receipts requiring reconciliation.');
+  if (archivedReceiptReview.count) warnings.push('Archived receipts need reconciliation with Property Collections.');
   if(Number(check.unconfirmed_checks)>0)warnings.push('Verified checks are excluded because clearing is not recorded.');
   if (FINANCE_SALARY_SOURCE === 'legacy' && Number(check.cash_advances_to_review)>0) warnings.push('Employee cash advances require payment-date reconciliation.');
   let hrSync = null;
@@ -310,6 +381,6 @@ export const loadFinanceSummary = async (connection, {from,to,page=1,allTransact
   const pagination=pageFinanceTransactions(summary.transactions,page);
   return {configured:true,opening_balance:0,includes_property_collections:true,sources,...summary,
     ...pagination,transactions:allTransactions?summary.transactions:pagination.transactions,
-    warnings,hr_salary_sync:hrSync,balance_verified:warnings.length===0};
+    warnings,archived_receipt_review:archivedReceiptReview,hr_salary_sync:hrSync,balance_verified:warnings.length===0};
 };
 

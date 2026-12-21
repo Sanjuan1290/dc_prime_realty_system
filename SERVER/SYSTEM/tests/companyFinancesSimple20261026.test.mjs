@@ -50,6 +50,7 @@ test('a dated cancellation refund counts under Money Out with or without a refer
       assert.doesNotMatch(sql, /refund_reference IS NOT NULL/);
       return [movements];
     }
+    if (sql.includes('FROM lot_project_cancelled_sale_archives')) return [[]];
     assert.match(sql, /h\.refund_date IS NULL\s+AND COALESCE\(h\.cancelled_at,h\.created_at\) < DATE_ADD\(\?,INTERVAL 1 DAY\)/);
     assert.doesNotMatch(sql, /refund_reference IS NULL/);
     return [[{ refunds_to_review: undatedRefunds }]];
@@ -74,17 +75,70 @@ test('commission payouts only Released and net',()=>{assert.match(FINANCE_ACTIVI
 test('avoids representing a cheque as cash before clearing',()=>assert.match(FINANCE_ACTIVITY_SQL,/lot_project_payment_method <> 'Check'/));
 test('never duplicates seller commissions as manual transactions by source',()=>{assert.match(FINANCE_ACTIVITY_SQL,/manual:/);assert.match(FINANCE_ACTIVITY_SQL,/commission:/);assert.match(FINANCE_ACTIVITY_SQL,/network:/)});
 test('zero baseline does not require a settings row',async()=>{
- const db={query:async sql=>sql.includes('SELECT * FROM (')?[activity]:[[{cancelled_archives:0,unconfirmed_checks:0,cash_advances_to_review:0,refunds_to_review:0}]]};
+ const db={query:async sql=>{
+  if (sql.includes('SELECT * FROM (')) return [activity];
+  if (sql.includes('FROM lot_project_cancelled_sale_archives')) return [[]];
+  return [[{unconfirmed_checks:0,cash_advances_to_review:0,refunds_to_review:0}]];
+ }};
  const s=await loadFinanceSummary(db,{from:'2026-10-01',to:'2026-10-26'});assert.equal(s.configured,true);assert.equal(s.opening_balance,0);assert.equal(s.available_balance,41292.62);
 });
-test('warnings block verified badge for unreviewed archive, checks, and advances',async()=>{
- const db={query:async sql=>{
-  if(sql.includes('company_finance_settings'))return [[{start_date:'2026-10-01',opening_balance:'0.00',includes_property_collections:1}]];
-  if(sql.includes('SELECT * FROM ('))return [activity];
-  return [[{cancelled_archives:2,unconfirmed_checks:1,cash_advances_to_review:3}]];
- }};
- const s=await loadFinanceSummary(db,{from:'2026-10-01',to:'2026-10-26'});
- assert.equal(s.configured,true);assert.equal(s.balance_verified,false);assert.equal(s.warnings.length,3);
+const archiveReceipt = (id, amount, date = '2026-10-02', status = 'Verified') => ({
+  lot_project_payment_id: id,
+  lot_project_payment_status: status,
+  lot_project_payment_amount: amount,
+  lot_project_payment_date: date,
+});
+const financeArchive = (snapshot, overrides = {}) => ({
+  archive_id: '53', unit_id: 'LA-1801', account_reference: 'ACC-000053', archive_date: '2026-10-20',
+  payment_snapshot: snapshot, cash_collected_at_cancellation: '50000.00', ...overrides,
+});
+const archiveFixture = ({ archives, exclusions = [], archiveChecks = {} }) => ({
+  async query(sql) {
+    if (sql === FINANCE_ACTIVITY_SQL) return [[...activity,
+      { reference: 'refund:3', txn_date: '2026-10-22', kind: 'expense', amount: 5000, source: 'refund' },
+    ]];
+    if (sql.includes('FROM lot_project_cancelled_sale_archives')) return [archives];
+    if (sql.includes('lot_project_payment_id IN (?)')) return [exclusions];
+    return [[archiveChecks]];
+  },
+});
+test('matched archived receipts and empty zero-cash archives leave cash and expenses exportable', async () => {
+  const db = archiveFixture({
+    archives: [
+      financeArchive(JSON.stringify([archiveReceipt(1, '50000.00'), archiveReceipt(2, 201, '2026-10-03', 'Pending')])),
+      financeArchive([], { cash_collected_at_cancellation: 0 }),
+    ],
+  });
+  const report = await loadFinanceSummary(db, { from: '2026-10-15', to: '2026-10-26' });
+  assert.equal(report.balance_verified, true);
+  assert.deepEqual(report.archived_receipt_review, { count: 0, records: [] });
+  assert.equal(report.money_out, 5000);
+  assert.equal(report.available_balance, 36292.62);
+  assert.deepEqual(report.transactions.filter(({ kind }) => kind === 'expense').map(({ reference }) => reference), ['refund:3']);
+  const fullPeriod = await loadFinanceSummary(db, { from: '2026-10-01', to: '2026-10-26', allTransactions: true });
+  assert.equal(fullPeriod.transactions.filter(({ reference }) => reference === 'property:1').length, 1);
+  assert.equal(fullPeriod.sources.property_collections, 50000);
+});
+test('only unresolved archived receipts block export, with account and receipt details', async () => {
+  const db = archiveFixture({
+    archives: [
+      financeArchive([archiveReceipt(1, 49999), archiveReceipt(2, 200), archiveReceipt(3, 300),
+        archiveReceipt(4, 400, '2026-11-01'), archiveReceipt(5, 500)], { archive_date: '2026-11-04' }),
+      financeArchive(null, { archive_id: '54' }),
+    ],
+    exclusions: [{ payment_id: '3' }, { payment_id: '5' }],
+    archiveChecks: { unconfirmed_checks: 1, cash_advances_to_review: 3 },
+  });
+  const report = await loadFinanceSummary(db, { from: '2026-10-01', to: '2026-10-26' });
+  assert.equal(report.balance_verified, false);
+  assert.equal(report.warnings.length, 3);
+  assert.equal(report.archived_receipt_review.count, 3);
+  assert.deepEqual(report.archived_receipt_review.records.map(({ payment_id, reason }) => [payment_id, reason]), [
+    ['1', 'mismatched_receipt'], ['2', 'missing_receipt'], [undefined, 'missing_snapshot'],
+  ]);
+  assert.equal(report.archived_receipt_review.records[1].account_reference, 'ACC-000053');
+  assert.equal(report.archived_receipt_review.records[1].amount, 200);
+  assert.equal(report.available_balance, 36292.62);
 });
 test('migration does not alter historical payment or payroll tables',()=>{
  const migration=fs.readFileSync(new URL('../migrations/20261026_company_finances_simple.sql',import.meta.url),'utf8');
@@ -135,7 +189,8 @@ test('legacy Finance Starting Date and opening balance do not alter zero-based f
  const db={query:async(sql,params=[])=>{
   assert.doesNotMatch(sql,/FROM company_finance_settings/);
   if(sql.includes('SELECT * FROM (')){calls.push(params);return [rows]}
-  return [[{cancelled_archives:0,unconfirmed_checks:0,cash_advances_to_review:0,refunds_to_review:0}]];
+  if (sql.includes('FROM lot_project_cancelled_sale_archives')) return [[]];
+  return [[{unconfirmed_checks:0,cash_advances_to_review:0,refunds_to_review:0}]];
  }};
  const report=await loadFinanceSummary(db,{from:'2026-10-26',to:'2026-10-31'});
  assert.deepEqual(calls,[['1000-01-01','2026-10-31']]);
@@ -188,7 +243,8 @@ test('finance transactions return 100 entries per page, beyond the old 300 limit
   const db={query:async sql=>{
     if(sql.includes('FROM company_finance_settings'))return [[{start_date:'2026-10-01',opening_balance:'10.00',includes_property_collections:1}]];
     if(sql.includes('SELECT * FROM ('))return [records];
-    return [[{cancelled_archives:0,unconfirmed_checks:0,cash_advances_to_review:0,refunds_to_review:0}]];
+  if (sql.includes('FROM lot_project_cancelled_sale_archives')) return [[]];
+  return [[{unconfirmed_checks:0,cash_advances_to_review:0,refunds_to_review:0}]];
   }};
   const page1=await loadFinanceSummary(db,{from:'2026-10-01',to:'2026-10-26',page:1});
   const page4=await loadFinanceSummary(db,{from:'2026-10-01',to:'2026-10-26',page:4});
