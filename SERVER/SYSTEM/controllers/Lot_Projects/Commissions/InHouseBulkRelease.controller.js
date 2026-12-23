@@ -149,6 +149,8 @@ const processBatch = async (req, res, preview) => {
         reason = `Choose a date on or after the buyer account start (${accountStart}).`;
       } else if (cancelled && release.release_status !== 'Earned on Cancellation') {
         reason = `${stage} is awaiting cancellation review.`;
+      } else if (cancelled && stage === 'Retention' && !loaded.retentionReady) {
+        reason = 'Retention requires full payment before refund and completed documents.';
       } else if (!isLiveBulkStageEligible(computedStatus)) {
         reason = historical && computedStatus === 'Pending'
           ? `Buyer payments reached ${paymentPercent}% by this date. ${stage} requires ${Number(release.release_trigger_percent)}%.`
@@ -167,7 +169,7 @@ const processBatch = async (req, res, preview) => {
     const companyStatus = company
       ? companyProfitStageStatus(company.release_status, batch.account_status, companySource.release.release_status) : null;
     if (isSettledRelease(companyStatus)) delete blockers.company;
-    const releaseCompany = company?.release_status === 'Pending' && !isSettledRelease(companyStatus);
+    const releaseCompany = company?.release_status === 'Pending' && companyStatus !== 'On Hold' && !isSettledRelease(companyStatus);
     if (companyStatus === 'Cancellation Review') blockers.company = 'Company Profit is awaiting cancellation review.';
     if (historical && releaseCompany) {
       const [otherStages] = await connection.query(`SELECT release_stage, release_status, actual_release_date

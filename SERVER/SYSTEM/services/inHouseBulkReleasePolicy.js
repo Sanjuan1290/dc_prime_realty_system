@@ -32,6 +32,7 @@ export const isCompanyProfitSourcePayable = (accountStatus, sourceStatus) => acc
 export const companyProfitStageStatus = (status, accountStatus, sourceStatus) => {
   if (status === 'Released' || accountStatus !== 'cancelled') return status;
   if (isForfeitedRelease(sourceStatus)) return 'Forfeited on Cancellation';
+  if (sourceStatus === 'On Hold') return 'On Hold';
   if (isCompanyProfitSourcePayable(accountStatus, sourceStatus)) {
     return status === 'On Hold' ? 'On Hold' : 'Earned on Cancellation';
   }

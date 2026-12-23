@@ -19,7 +19,7 @@ function getMilestoneStatus(pending, earlierMilestones, { historical, releaseDay
   if (held) return { status: 'On Hold', reason: `${held.name}: this milestone is on hold.` }
 
   const ineligible = pending.find(({ type, stage }) => {
-    if (type !== 'company') return !['Eligible', 'Earned on Cancellation'].includes(stage.status)
+    if (type !== 'company') return stage.canRelease === false || !['Eligible', 'Earned on Cancellation'].includes(stage.status)
     if (historical) return stage.status !== 'Pending'
     return !stage.canRelease && (releaseDay || !stage.awaitingReleaseDate)
   })

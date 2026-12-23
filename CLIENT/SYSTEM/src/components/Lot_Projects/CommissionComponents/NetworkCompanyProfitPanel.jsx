@@ -33,7 +33,7 @@ export const NetworkProfitAcknowledgement = ({ profit, stage, onClose }) => {
   return <CommissionReceiptPreview onClose={onClose} {...buildNetworkProfitAcknowledgment(profit, stage)} />
 }
 
-export default function NetworkCompanyProfitPanel({ projectSlug, canRelease = false, canUnhold = false, embedded = false, profitRecord = null, sellers = [], paymentPercent = 0 }) {
+export default function NetworkCompanyProfitPanel({ projectSlug, canRelease = false, canUnhold = false, embedded = false, profitRecord = null, sellers = [], paymentPercent = 0, cancellationPayments, tcp }) {
   const queryClient = useQueryClient()
   const [releaseChoice, setReleaseChoice] = useState(null)
   const [method, setMethod] = useState('bank_transfer')
@@ -108,7 +108,7 @@ export default function NetworkCompanyProfitPanel({ projectSlug, canRelease = fa
             <p className="mt-1 text-sm font-black text-slate-950">{value || '-'}</p>
           </div>)}
         </div>
-        <CommissionPaymentProgress paymentPercent={paymentPercent}/>
+        <CommissionPaymentProgress paymentPercent={paymentPercent} cancellationPayments={cancellationPayments} tcp={tcp}/>
         <section>
           <h3 className="mb-3 text-sm font-black text-slate-950">Company Profit Release Milestones</h3>
           {canUnhold ? <p className="mb-3 text-xs font-semibold text-slate-500">Unhold All removes holds for the selected milestone once payment is 100% and all required documents are complete. Releases follow the configured release days.</p> : null}

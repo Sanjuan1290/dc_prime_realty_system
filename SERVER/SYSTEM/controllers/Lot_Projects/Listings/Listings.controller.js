@@ -85,6 +85,7 @@ import {
   closeCancelledAccountAndReleaseListing,
   getCurrentLotProjectAccount,
   settleCancellationCommissionStages,
+  loadCancellationPaymentProgress,
   voidUnpaidLotProjectAccount,
 } from '../../../services/lotProjectAccount.service.js';
 import {
@@ -1836,6 +1837,7 @@ export const updateLotProjectListing = async (req, res) => {
     const voidUnpaidAccount = statusTransition.voidUnpaidAccount === true;
 
     let cancellationSettlement = null;
+    let cancellationPaymentProgress = null;
     if (statusTransitionAction === LISTING_STATUS_ACTIONS.SETTLE_CANCELLATION) {
       if (!(await columnExists(connection, 'lot_project_reservation_history', 'refund_amount'))) {
         throw Object.assign(
@@ -1844,42 +1846,21 @@ export const updateLotProjectListing = async (req, res) => {
         );
       }
 
-      const hasPaymentAccountId = await columnExists(connection, 'lot_project_payments', 'lot_project_account_id');
-      const paymentAccountId = Number(currentAccount?.lot_project_account_id || 0);
-      const paymentScopeSql = hasPaymentAccountId && paymentAccountId
-        ? 'lot_project_account_id = ?'
-        : 'lot_project_client_profile_id = ?';
-      const paymentScopeValue = hasPaymentAccountId && paymentAccountId
-        ? paymentAccountId
-        : currentClientProfileId;
-
-      // Batch 1 payment writes lock the listing/account before changing money.
-      // Lock the same verified payment rows here so cancellation always settles
-      // against one stable collection total.
-      await connection.query(
-        `
-          SELECT lot_project_payment_id
-          FROM lot_project_payments
-          WHERE ${paymentScopeSql}
-            AND lot_project_payment_status = 'Verified'
-          ORDER BY lot_project_payment_id
-          FOR UPDATE
-        `,
-        [paymentScopeValue]
-      );
-
-      const [cashRows] = await connection.query(
-        `
-          SELECT COALESCE(SUM(lot_project_payment_amount), 0) AS cash_collected
-          FROM lot_project_payments
-          WHERE ${paymentScopeSql}
-            AND lot_project_payment_status = 'Verified'
-        `,
-        [paymentScopeValue]
-      );
+      if (!(await columnExists(connection, 'lot_project_accounts', 'commission_payment_percent_at_cancellation'))) {
+        throw Object.assign(new Error('Run the pre-refund commission progress migration before settling cancellations.'), { statusCode: 500 });
+      }
+      cancellationPaymentProgress = await loadCancellationPaymentProgress(connection, {
+        projectId: project.lot_project_id,
+        listingId: existingListing.lot_project_listing_id,
+        clientProfileId: currentClientProfileId,
+        accountId: currentAccount?.lot_project_account_id || null,
+      });
+      if (!cancellationPaymentProgress?.tcp || !currentAccount?.lot_project_account_id) {
+        throw Object.assign(new Error('The original buyer account and its contract price are required to settle this cancellation.'), { statusCode: 409 });
+      }
 
       cancellationSettlement = calculateCancellationSettlement({
-        cashCollected: cashRows[0]?.cash_collected || 0,
+        cashCollected: cancellationPaymentProgress.verifiedCash,
         body: req.body,
       });
     }
@@ -2325,7 +2306,9 @@ export const updateLotProjectListing = async (req, res) => {
         const commissionSettlement = await settleCancellationCommissionStages(connection, {
           listingId: existingListing.lot_project_listing_id,
           clientProfileId: currentClientProfileId,
+          accountId: currentAccount.lot_project_account_id,
           retainedAmount: cancellationSettlement.discontinuedAmount,
+          paymentPercent: cancellationPaymentProgress.paymentPercent,
         });
 
         if (currentAccount?.lot_project_account_id) {
@@ -2339,6 +2322,7 @@ export const updateLotProjectListing = async (req, res) => {
                   discontinued_amount = ?,
                   commissionable_retained_amount = ?,
                   commissionable_retained_percent = ?,
+                  commission_payment_percent_at_cancellation = ?,
                   cancellation_reason = ?,
                   settlement_notes = ?,
                   updated_at = NOW()
@@ -2351,6 +2335,7 @@ export const updateLotProjectListing = async (req, res) => {
               cancellationSettlement.discontinuedAmount,
               cancellationSettlement.discontinuedAmount,
               commissionSettlement.retainedPercent,
+              cancellationPaymentProgress.paymentPercent,
               cancellationReason,
               cancellationSettlement.settlementNotes,
               currentAccount.lot_project_account_id,

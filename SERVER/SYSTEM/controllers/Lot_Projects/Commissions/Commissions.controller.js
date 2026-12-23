@@ -129,13 +129,11 @@ const principalTcpSql = `
   END
 `;
 
-// Once an account is cancelled, commission progress is a historical snapshot:
-// retained/discontinued value divided by the original commission base. It must
-// never fall back to the live paid/TCP percentage simply because the Commissions
-// page is opened later.
-const cancelledCommissionProgressSql = `
+const getCancelledCommissionProgressSql = (hasPreRefundProgress) => `
   (
-    SELECT cancelled_account.commissionable_retained_percent
+    SELECT ${hasPreRefundProgress
+      ? 'COALESCE(cancelled_account.commission_payment_percent_at_cancellation, cancelled_account.commissionable_retained_percent)'
+      : 'cancelled_account.commissionable_retained_percent'}
     FROM lot_project_accounts cancelled_account
     WHERE cancelled_account.account_status = 'cancelled'
       AND (
@@ -152,6 +150,8 @@ const cancelledCommissionProgressSql = `
 
 const getPaymentProgressSql = async (connection) => {
   const hasExactDiscount = await columnExists(connection, 'lot_project_client_profiles', 'soa_dp_discount_amount');
+  const hasPreRefundProgress = await columnExists(connection, 'lot_project_accounts', 'commission_payment_percent_at_cancellation');
+  const cancelledCommissionProgressSql = getCancelledCommissionProgressSql(hasPreRefundProgress);
   // The DP discount is based on the full DP target before the reservation credit.
   // This mirrors the SOA calculation used by getComputedSoaTerms().
   const downpaymentTargetSql = `
@@ -228,7 +228,7 @@ const getPaymentProgressSql = async (connection) => {
 
   // Historical releases use payments that existed on or before the selected
   // actual release date. Cancelled accounts are the exception: their milestone
-  // eligibility was frozen at cancellation using retained/discontinued value.
+  // eligibility is frozen at cancellation using the original account's payment progress.
   const historicalActualRemainingBalanceSql = `
     GREATEST(ROUND((${effectiveTcpSql}) - (${paidValueWithDiscountSql}), 2), 0)
   `;
@@ -243,7 +243,7 @@ const getPaymentProgressSql = async (connection) => {
   `;
 
   return {
-    actualRemainingBalanceSql, unpaidScheduledDueSql, computedPaymentPercentSql,
+    actualRemainingBalanceSql, unpaidScheduledDueSql, computedPaymentPercentSql, hasPreRefundProgress,
     historicalActualRemainingBalanceSql, historicalUnpaidScheduledDueSql, historicalComputedPaymentPercentSql,
   };
 };
@@ -264,6 +264,7 @@ export const normalizeIsoDateOnly = (value) => {
 
 const isPaymentComplete = (row = {}) => {
   const percent = getPaymentPercent(row);
+  if (row.account_status === 'cancelled') return percent >= 100;
   const remaining = toNumber(row.actual_remaining_balance ?? row.remainingBalance ?? row.remaining_balance);
   const unpaid = toNumber(row.unpaid_scheduled_due ?? row.unpaidScheduledDue);
 
@@ -372,7 +373,8 @@ const getReleaseDateWarning = (settings = {}) => {
 const mapReleaseRow = (row = {}, paymentPercent = 0, releaseDateInfo = {}, commission = row) => {
   const retentionReady = isRetentionReady(commission);
   const cancelled = commission.account_status === 'cancelled';
-  const status = cancelled && !['Released','Earned on Cancellation','Forfeited on Cancellation','Cancelled'].includes(row.release_status)
+  const settledHold = row.release_status === 'On Hold' && Boolean(row.cancellation_settled_at);
+  const status = cancelled && !settledHold && !['Released','Earned on Cancellation','Forfeited on Cancellation','Cancelled'].includes(row.release_status)
     ? 'Cancellation Review' : normalizeReleaseStatus(row, paymentPercent, { retentionReady });
 
   return {
@@ -393,6 +395,7 @@ const mapReleaseRow = (row = {}, paymentPercent = 0, releaseDateInfo = {}, commi
       && !buildAccountContext({ account: commission }).isHistoricalEntry,
     scheduledReleaseDate: row.scheduled_release_date,
     actualReleaseDate: row.actual_release_date,
+    cancellationEarningReason: row.cancellation_earning_reason || '',
     releasedByUserId: row.released_by_user_id,
     releaseEntryMode: row.release_entry_mode || 'live',
     releaseRecordedAt: row.release_recorded_at || null,
@@ -403,9 +406,11 @@ const mapReleaseRow = (row = {}, paymentPercent = 0, releaseDateInfo = {}, commi
       : null,
     releaseButtonLabel: 'Release',
     isReleaseDate: releaseDateInfo.isReleaseDate,
-    canRelease: ['Eligible', 'Earned on Cancellation'].includes(status),
+    canRelease: ['Eligible', 'Earned on Cancellation'].includes(status)
+      && (!cancelled || !isFinalRelease(row.release_stage) || retentionReady),
     canHold: !cancelled && !['Released', 'On Hold', 'Cancelled', 'Earned on Cancellation', 'Forfeited on Cancellation'].includes(status),
-    canUnhold: !cancelled && status === 'On Hold' && (!isFinalRelease(row.release_stage) || retentionReady),
+    canUnhold: status === 'On Hold' && (!cancelled || settledHold)
+      && (!isFinalRelease(row.release_stage) || retentionReady),
     retentionReady,
     paymentComplete: isPaymentComplete(commission),
     documentsComplete: areDocumentsComplete(commission),
@@ -540,6 +545,13 @@ const mapCommissionRow = (row = {}, releases = [], releaseDateInfo = {}, package
     tcp: toNumber(row.lot_project_listing_tcp),
     paid: toNumber(row.total_paid),
     paymentPercent: getPaymentPercent(row),
+    cancellationPayments: row.account_status === 'cancelled' ? {
+      beforeRefund: toNumber(row.cash_collected_at_cancellation),
+      refund: toNumber(row.refund_amount),
+      afterRefund: toNumber(row.discontinued_amount),
+      preRefundPercent: row.commission_payment_percent_at_cancellation == null
+        ? null : toNumber(row.commission_payment_percent_at_cancellation),
+    } : null,
     remainingBalance: toNumber(row.actual_remaining_balance),
     unpaidScheduledDue: toNumber(row.unpaid_scheduled_due),
     requiredDocumentCount: toNumber(row.required_document_count),
@@ -751,6 +763,7 @@ const recomputeCommissionFromReleases = async (connection, commissionId, lotProj
     `
       SELECT
         c.*,
+        account.account_status,
         ${effectiveTcpSql} AS lot_project_listing_tcp,
         COALESCE(payment_summary.total_paid, 0) AS total_paid,
         ${actualRemainingBalanceSql} AS actual_remaining_balance,
@@ -763,6 +776,9 @@ const recomputeCommissionFromReleases = async (connection, commissionId, lotProj
         ON l.lot_project_listing_id = c.lot_project_listing_id
       LEFT JOIN lot_project_client_profiles cp
         ON cp.lot_project_client_profile_id = c.lot_project_client_profile_id
+      LEFT JOIN lot_project_accounts account ON account.lot_project_client_profile_id = c.lot_project_client_profile_id
+        AND account.lot_project_listing_id = c.lot_project_listing_id AND account.lot_project_id = c.lot_project_id
+        AND (c.lot_project_account_id IS NULL OR account.lot_project_account_id = c.lot_project_account_id)
       LEFT JOIN (
         SELECT
           lot_project_client_profile_id,
@@ -848,7 +864,7 @@ export const getLotProjectCommissions = async (req, res) => {
       return res.status(500).json({ success: false, message: 'lot_project_commissions table does not exist.' });
     }
 
-    const { actualRemainingBalanceSql, unpaidScheduledDueSql, computedPaymentPercentSql } = await getPaymentProgressSql(connection);
+    const { actualRemainingBalanceSql, unpaidScheduledDueSql, computedPaymentPercentSql, hasPreRefundProgress } = await getPaymentProgressSql(connection);
     const settings = await getProjectReleaseSettings(connection, project.lot_project_id);
     const releaseDateInfo = getReleaseDateWarning(settings);
     const where = ['c.lot_project_id = ?'];
@@ -926,6 +942,8 @@ export const getLotProjectCommissions = async (req, res) => {
             ELSE l.lot_project_listing_unit_id END AS lot_project_listing_unit_id,
           l.current_account_id, account.lot_project_account_id AS buyer_account_id,
           account.account_reference, account.account_status, account.buyer_name_snapshot,
+          account.cash_collected_at_cancellation, account.refund_amount, account.discontinued_amount,
+          ${hasPreRefundProgress ? 'account.commission_payment_percent_at_cancellation' : 'NULL AS commission_payment_percent_at_cancellation'},
           l.lot_project_listing_area_sqm,
           l.lot_project_listing_unit_type,
           ${hasClassification ? 'l.lot_project_listing_classification' : 'NULL AS lot_project_listing_classification'},
@@ -1105,6 +1123,7 @@ export const loadSellerReleaseForBatch = async (connection, options) => {
     paymentPercent,
     paymentComplete: isPaymentComplete(release),
     documentsComplete: areDocumentsComplete(release),
+    retentionReady: isRetentionReady(release),
     computedStatus: normalizeReleaseStatus(release, paymentPercent, { retentionReady: isRetentionReady(release) }),
     isHistorical: buildAccountContext({ account: release }).isHistoricalEntry,
   };
@@ -1243,8 +1262,10 @@ export const updateLotProjectCommission = async (req, res) => {
       const releaseAccountContext = buildAccountContext({ account: release });
       if (['release_stage', 'hold_stage', 'unhold_stage'].includes(action)) {
         const cancelled = release.account_status === 'cancelled';
+        const canActOnCancellation = (isReleaseAction && ['Earned on Cancellation', 'Released'].includes(release.release_status) && !isHistoricalRelease)
+          || (action === 'unhold_stage' && release.release_status === 'On Hold' && release.cancellation_settled_at);
         const blocked = ['pending_cancellation', 'deletion_pending'].includes(release.account_status) ||
-          (cancelled && (!isReleaseAction || release.release_status !== 'Earned on Cancellation' || isHistoricalRelease));
+          (cancelled && !canActOnCancellation);
         if (blocked) {
           await connection.rollback();
           return res.status(409).json({ success: false, message: cancelled
@@ -1306,6 +1327,13 @@ export const updateLotProjectCommission = async (req, res) => {
 
         if (receiptUpdateResult.affectedRows !== 1) {
           throw Object.assign(new Error('Agent receipt status changed while it was being updated. Please retry.'), { statusCode: 409 });
+        }
+
+        if (release.account_status === 'cancelled' && requestedAgentReceiptStatus === 'submitted') {
+          await connection.query(`UPDATE lot_project_commission_releases
+            SET external_receipt_hold_source_release_id = NULL
+            WHERE lot_project_commission_id = ? AND external_receipt_hold_source_release_id = ?`,
+          [commissionId, releaseId]);
         }
 
         await syncReleaseStatuses(connection, [release]);
@@ -1373,6 +1401,11 @@ export const updateLotProjectCommission = async (req, res) => {
             data,
             alreadyApplied: true,
           });
+        }
+
+        if (release.account_status === 'cancelled' && isFinalRelease(release.release_stage) && !isRetentionReady(release)) {
+          await connection.rollback();
+          return res.status(409).json({ success: false, message: 'Retention requires full payment before refund and completed documents.' });
         }
 
         if (externalCommission) {
@@ -1481,7 +1514,7 @@ export const updateLotProjectCommission = async (req, res) => {
         }
 
         const next = getPaymentPercent(release) >= toNumber(release.release_trigger_percent)
-          ? 'Eligible'
+          ? release.account_status === 'cancelled' ? 'Earned on Cancellation' : 'Eligible'
           : isFinalRelease(release.release_stage)
             ? 'On Hold'
             : 'Pending';

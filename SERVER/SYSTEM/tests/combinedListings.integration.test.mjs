@@ -72,6 +72,9 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   const unitProfitMigration = await readFile(new URL('../migrations/20261214_unit_company_profit_adjustments.sql', import.meta.url), 'utf8');
   await admin.query(unitProfitMigration);
   await admin.query(unitProfitMigration);
+  const preRefundMigration = await readFile(new URL('../migrations/20261223_pre_refund_commission_progress.sql', import.meta.url), 'utf8');
+  await admin.query(preRefundMigration);
+  await admin.query(preRefundMigration);
   await admin.query("CREATE USER 'qa_combined_listings'@'127.0.0.1' IDENTIFIED BY ?", [password]);
   userCreated = true;
   await admin.query("GRANT ALL ON dc_prime_combined_listings_qa.* TO 'qa_combined_listings'@'127.0.0.1'");
@@ -746,10 +749,41 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   await transition('sold', 'cancel_cancellation');
   assert.deepEqual(await getStatuses(), ['sold', 'sold', 'sold']);
   await transition('pending_for_cancellation', 'start_cancellation');
+  await admin.query(`UPDATE lot_project_commission_releases r JOIN lot_project_commissions c
+    ON c.lot_project_commission_id = r.lot_project_commission_id
+    SET r.release_trigger_percent = 3 WHERE c.lot_project_account_id = ? AND r.release_stage = '1st Release'`, [reserve.account_id]);
   await transition('cancelled', 'settle_cancellation', {
-    cancellationAccountHistoryTreatment: 'keep', cancellationRefundType: 'no_refund', cancellationReason: 'Synthetic QA cancellation',
+    cancellationAccountHistoryTreatment: 'keep', cancellationRefundType: 'full_refund',
+    refundDate: reportDate, cancellationReason: 'Synthetic QA cancellation',
   });
   assert.deepEqual(await getStatuses(), ['cancelled', 'cancelled', 'cancelled']);
+  const oldBuyerCommissions = async () => ok(await call(getLotProjectCommissions, {
+    query: { accountStatus: 'cancelled' },
+  })).filter(row => String(row.accountId) === String(reserve.account_id));
+  const [cancelledCommission] = await oldBuyerCommissions();
+  assert.equal(cancelledCommission.releaseMilestones[0].status, 'Earned on Cancellation');
+  assert.equal(cancelledCommission.releaseMilestones[1].status, 'Forfeited on Cancellation');
+  assert.deepEqual(cancelledCommission.cancellationPayments, { beforeRefund: 50000, refund: 50000, afterRefund: 0, preRefundPercent: 3.66 });
+  await t.test('previous full refunds restore reached milestones to review on the original buyer account', async () => {
+    const { reconcilePreviouslyCancelledAccount } = await import('../services/lotProjectAccount.service.js');
+    await admin.beginTransaction();
+    try {
+      await admin.query('UPDATE lot_project_accounts SET commission_payment_percent_at_cancellation = NULL WHERE lot_project_account_id = ?', [reserve.account_id]);
+      await admin.query(`UPDATE lot_project_commission_releases SET release_status = 'Forfeited on Cancellation',
+        cancellation_earning_reason = 'Retained commissionable payments ended at 0%, below the 3% trigger.'
+        WHERE lot_project_commission_release_id = ?`, [cancelledCommission.releaseMilestones[0].releaseId]);
+      const preview = await reconcilePreviouslyCancelledAccount(admin, reserve.account_id);
+      assert.deepEqual(preview, { paymentPercent: 3.66, restoredStages: 1 });
+      const applied = await reconcilePreviouslyCancelledAccount(admin, reserve.account_id, { dryRun: false });
+      assert.deepEqual(applied, preview);
+      const [[stage]] = await admin.query('SELECT release_status FROM lot_project_commission_releases WHERE lot_project_commission_release_id = ?',
+        [cancelledCommission.releaseMilestones[0].releaseId]);
+      assert.equal(stage.release_status, 'On Hold');
+      assert.equal((await reconcilePreviouslyCancelledAccount(admin, reserve.account_id)).restoredStages, undefined);
+    } finally {
+      await admin.rollback();
+    }
+  });
   const afterCancellation = await loadSalesAnalytics(admin, { projectIds: [project.insertId], from: reportDate, to: reportDate });
   assert.equal(afterCancellation.total.transactions, 0);
   assert.equal(afterCancellation.modes.installment.transactions, 0);
@@ -801,6 +835,9 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
     });
     ok(resale, 201);
     assert.notEqual(resale.account_id, reserve.account_id);
+    const [original] = await oldBuyerCommissions();
+    assert.deepEqual(original.cancellationPayments, cancelledCommission.cancellationPayments);
+    assert.equal(original.releaseMilestones[0].status, 'Earned on Cancellation');
     const dashboard = ok(await call(getLotProjectDashboard, { query: { range: 'this_month' } }));
     const { recentUnits } = dashboard;
     assert.equal(recentUnits.find(row => row.accountId === resale.account_id).accountStatus, 'active');
@@ -817,6 +854,26 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
     }));
     assert.equal(historical.readOnly, true);
     assert.equal(historical.combination.reference, combination.reference);
+    const { updateLotProjectCommission } = await import('../controllers/Lot_Projects/Commissions/Commissions.controller.js');
+    await admin.query(`INSERT INTO lot_project_settings(lot_project_id, release_day_one) VALUES (?, ?)
+      ON DUPLICATE KEY UPDATE release_day_one = VALUES(release_day_one)`, [project.insertId, Number(reportDate.slice(-2))]);
+    const releaseMilestone = (releaseId) => call(updateLotProjectCommission, {
+      params: { commissionId: original.commissionId },
+      body: {
+        action: 'release_stage', releaseId, paymentMethod: 'cash',
+        receiptDetails: { receiptDate: reportDate, witnessName: 'QA Witness' },
+      },
+    });
+    assert.equal((await releaseMilestone(original.releaseMilestones[1].releaseId)).status, 409);
+    const firstRelease = original.releaseMilestones[0].releaseId;
+    ok(await releaseMilestone(firstRelease));
+    assert.equal((await releaseMilestone(firstRelease)).alreadyApplied, true);
+    const [[receiptOwner]] = await admin.query(`SELECT receipt.lot_project_account_id AS accountId, COUNT(*) AS total
+      FROM lot_project_commission_receipts receipt JOIN lot_project_commission_receipt_items item
+      ON item.lot_project_commission_receipt_id = receipt.lot_project_commission_receipt_id
+      WHERE item.lot_project_commission_release_id = ? GROUP BY receipt.lot_project_account_id`, [firstRelease]);
+    assert.equal(Number(receiptOwner.accountId), Number(reserve.account_id));
+    assert.equal(Number(receiptOwner.total), 1);
   });
   assert.deepEqual(archived.listing.commissionAdjustment.companyProfit, []);
   const { provisionNetworkCompanyProfit } = await import('../services/networkCompanyProfit.service.js');

@@ -24,12 +24,15 @@ const getFreshCommissionContext = async (connection, listing = {}) => {
   const accountJoin = requestedAccountId
     ? 'account.lot_project_account_id = ?'
     : 'account.lot_project_account_id = l.current_account_id';
+  const hasPreRefundProgress = await columnExists(connection, 'lot_project_accounts', 'commission_payment_percent_at_cancellation');
   const [rows] = await connection.query(
     `
       SELECT
         l.*,
         account.lot_project_account_id,
         account.account_status,
+        account.discontinued_amount,
+        ${hasPreRefundProgress ? 'account.commission_payment_percent_at_cancellation' : 'NULL AS commission_payment_percent_at_cancellation'},
         cp.*
       FROM lot_project_listings l
       INNER JOIN lot_project_accounts account
@@ -174,9 +177,10 @@ export const syncCommissionProgressForListing = async (connection, listing = {})
   for (const commission of commissions) {
     const commissionBase = toNumber(commission.commission_base_amount);
     const retainedAmount = toNumber(context.discontinued_amount);
-    const cancellationPercent = commissionBase > 0
+    const retainedPercent = commissionBase > 0
       ? Math.min(100, Math.max(0, Math.round(((retainedAmount / commissionBase) * 100 + Number.EPSILON) * 100) / 100))
       : 0;
+    const cancellationPercent = toNumber(context.commission_payment_percent_at_cancellation ?? retainedPercent);
     const paymentPercent = cancellationFrozen ? cancellationPercent : progress.paymentPercent;
     if (cancellationFrozen) frozenCancellationPercent = Math.max(frozenCancellationPercent, cancellationPercent);
 

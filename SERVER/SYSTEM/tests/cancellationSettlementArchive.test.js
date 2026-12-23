@@ -99,7 +99,7 @@ test('Change to Available retains buyer, payment, document, and commission rows'
 
 test('cancelled commission settlement preserves released stages and earns reached milestones', () => {
   const accountService = read('SERVER/SYSTEM/services/lotProjectAccount.service.js');
-  assert.match(accountService, /if \(release\.release_status === 'Released'\) continue/);
+  assert.match(accountService, /if \(release\.release_status === 'Released' \|\| release\.release_status === 'Cancelled'\) continue/);
   assert.match(accountService, /Earned on Cancellation/);
   assert.match(accountService, /Forfeited on Cancellation/);
   assert.match(accountService, /release_trigger_percent/);

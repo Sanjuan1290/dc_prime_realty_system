@@ -20,8 +20,8 @@ test('cancellation settlement locks the account payment set and settlement histo
   const listing = read('SERVER/SYSTEM/controllers/Lot_Projects/Listings/Listings.controller.js');
   const accountService = read('SERVER/SYSTEM/services/lotProjectAccount.service.js');
 
-  assert.match(listing, /SELECT lot_project_payment_id[\s\S]*lot_project_payment_status = 'Verified'[\s\S]*FOR UPDATE/);
-  assert.match(listing, /paymentScopeSql/);
+  assert.match(accountService, /lot_project_payment_status = 'Verified'[\s\S]*ORDER BY lot_project_payment_id[\s\S]*FOR UPDATE/);
+  assert.match(accountService, /lot_project_account_id = \? OR lot_project_account_id IS NULL/);
   assert.match(listing, /SELECT lot_project_reservation_history_id, reservation_status[\s\S]*FOR UPDATE/);
   assert.match(listing, /account_status IN \('active', 'pending_cancellation'\)/);
   assert.match(accountService, /ORDER BY lot_project_commission_id[\s\S]*FOR UPDATE/);

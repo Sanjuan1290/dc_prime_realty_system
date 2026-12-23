@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 
-import { columnExists, tableExists } from '../controllers/Lot_Projects/_shared/lotProject.shared.js';
+import { columnExists, getComputedSoaTerms, tableExists } from '../controllers/Lot_Projects/_shared/lotProject.shared.js';
+import { calculateCommissionPaymentProgress } from '../utils/commissionProgress.js';
 
 const toMoney = (value) => Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
 
@@ -135,15 +136,46 @@ export const calculateCommissionableRetainedPercent = ({ retainedAmount, commiss
   return Math.min(100, Math.max(0, toMoney((Number(retainedAmount || 0) / base) * 100)));
 };
 
+export const loadCancellationPaymentProgress = async (
+  connection, { projectId, listingId, clientProfileId, accountId, cutoffDate = null }
+) => {
+  const [[profile]] = await connection.query(
+    `SELECT cp.*, listing.lot_project_listing_tcp, listing.lot_project_listing_lmf_amount,
+            listing.lot_project_listing_reservation_fee
+     FROM lot_project_client_profiles cp
+     JOIN lot_project_listings listing ON listing.lot_project_listing_id = cp.lot_project_listing_id
+     WHERE cp.lot_project_id = ? AND cp.lot_project_listing_id = ? AND cp.lot_project_client_profile_id = ?`,
+    [projectId, listingId, clientProfileId]
+  );
+  if (!profile) return null;
+  const [payments] = await connection.query(
+    `SELECT lot_project_payment_amount, lot_project_payment_type, lot_project_payment_status,
+            lot_project_payment_date
+     FROM lot_project_payments
+     WHERE lot_project_id = ? AND lot_project_listing_id = ? AND lot_project_client_profile_id = ?
+       AND (lot_project_account_id = ? OR lot_project_account_id IS NULL)
+       AND lot_project_payment_status = 'Verified'
+     ORDER BY lot_project_payment_id
+     FOR UPDATE`,
+    [projectId, listingId, clientProfileId, accountId]
+  );
+  const progress = calculateCommissionPaymentProgress({
+    terms: getComputedSoaTerms(profile),
+    payments,
+    cutoffDate,
+  });
+  return { ...progress, hasSavedContractPrice: Number(profile.soa_selected_tcp) > 0 };
+};
+
 export const settleCancellationCommissionStages = async (
   connection,
-  { listingId, clientProfileId, retainedAmount }
+  { listingId, clientProfileId, accountId, retainedAmount, paymentPercent, restoreExisting = false, dryRun = false }
 ) => {
   if (
     !(await tableExists(connection, 'lot_project_commissions')) ||
     !(await tableExists(connection, 'lot_project_commission_releases'))
   ) {
-    return { retainedPercent: 0, earnedStages: 0, forfeitedStages: 0 };
+    return { retainedPercent: 0, earnedStages: 0, forfeitedStages: 0, restoredStages: 0 };
   }
 
   const [commissionRows] = await connection.query(
@@ -152,15 +184,17 @@ export const settleCancellationCommissionStages = async (
       FROM lot_project_commissions
       WHERE lot_project_listing_id = ?
         AND lot_project_client_profile_id = ?
+        AND (lot_project_account_id = ? OR lot_project_account_id IS NULL)
       ORDER BY lot_project_commission_id
       FOR UPDATE
     `,
-    [listingId, clientProfileId]
+    [listingId, clientProfileId, accountId]
   );
 
   let retainedPercent = 0;
   let earnedStages = 0;
   let forfeitedStages = 0;
+  let restoredStages = 0;
 
   for (const commission of commissionRows) {
     const rowPercent = calculateCommissionableRetainedPercent({
@@ -171,7 +205,7 @@ export const settleCancellationCommissionStages = async (
 
     const [releaseRows] = await connection.query(
       `
-        SELECT lot_project_commission_release_id, release_trigger_percent, release_status, net_release_amount
+        SELECT *
         FROM lot_project_commission_releases
         WHERE lot_project_commission_id = ?
         ORDER BY lot_project_commission_release_id
@@ -180,31 +214,41 @@ export const settleCancellationCommissionStages = async (
       [commission.lot_project_commission_id]
     );
 
+    const previouslyRestored = restoredStages;
     for (const release of releaseRows) {
-      if (release.release_status === 'Released') continue;
+      if (release.release_status === 'Released' || release.release_status === 'Cancelled') continue;
 
-      const earned = rowPercent >= Number(release.release_trigger_percent || 0);
-      const nextStatus = earned ? 'Earned on Cancellation' : 'Forfeited on Cancellation';
+      const trigger = Number(release.release_trigger_percent || 0);
+      const earned = paymentPercent >= trigger;
+      // Earlier settlement replaced the original hold state. Review restored stages
+      // through the existing authorized Unhold action before the first payout.
+      if (restoreExisting && (!earned || release.release_status !== 'Forfeited on Cancellation'
+        || !release.cancellation_earning_reason?.startsWith('Retained commissionable payments'))) continue;
+      const held = restoreExisting || (!release.external_receipt_hold_source_release_id
+        && (release.release_status === 'On Hold' || (release.release_stage === 'Retention' && release.release_status !== 'Eligible')));
+      const nextStatus = earned ? (held ? 'On Hold' : 'Earned on Cancellation') : 'Forfeited on Cancellation';
       if (earned) earnedStages += 1;
       else forfeitedStages += 1;
+      if (restoreExisting) restoredStages += 1;
+      if (dryRun) continue;
 
       const [releaseUpdate] = await connection.query(
         `
           UPDATE lot_project_commission_releases
           SET release_status = ?,
-              scheduled_release_date = CASE WHEN ? = 'Earned on Cancellation' THEN scheduled_release_date ELSE NULL END,
+              scheduled_release_date = CASE WHEN ? THEN scheduled_release_date ELSE NULL END,
               cancellation_earning_reason = ?,
-              cancellation_settled_at = NOW(),
+              cancellation_settled_at = COALESCE(cancellation_settled_at, NOW()),
               updated_at = NOW()
           WHERE lot_project_commission_release_id = ?
             AND release_status = ?
         `,
         [
           nextStatus,
-          nextStatus,
+          earned,
           earned
-            ? `Retained commissionable payments reached ${Number(release.release_trigger_percent || 0)}%.`
-            : `Retained commissionable payments ended at ${rowPercent}%, below the ${Number(release.release_trigger_percent || 0)}% trigger.`,
+            ? `Pre-refund payment progress reached ${trigger}%.${restoreExisting ? ' Review the prior hold state before unholding.' : ''}`
+            : `Pre-refund payment progress was ${paymentPercent}%, below the ${trigger}% trigger.`,
           release.lot_project_commission_release_id,
           release.release_status,
         ]
@@ -214,12 +258,21 @@ export const settleCancellationCommissionStages = async (
       }
     }
 
+    if (dryRun) continue;
+    if (restoreExisting && restoredStages === previouslyRestored) {
+      await connection.query('UPDATE lot_project_commissions SET payment_percent = ? WHERE lot_project_commission_id = ?',
+        [paymentPercent, commission.lot_project_commission_id]);
+      continue;
+    }
     const [[summary]] = await connection.query(
       `
         SELECT
           COALESCE(SUM(CASE WHEN release_status = 'Released' THEN net_release_amount ELSE 0 END), 0) AS released_amount,
-          COALESCE(SUM(CASE WHEN release_status = 'Earned on Cancellation' THEN net_release_amount ELSE 0 END), 0) AS earned_unreleased_amount,
-          SUM(release_status = 'Earned on Cancellation') AS earned_count
+          COALESCE(SUM(CASE WHEN release_status = 'Earned on Cancellation'
+            OR (release_status = 'On Hold' AND cancellation_settled_at IS NOT NULL)
+            THEN net_release_amount ELSE 0 END), 0) AS earned_unreleased_amount,
+          SUM(release_status = 'Earned on Cancellation'
+            OR (release_status = 'On Hold' AND cancellation_settled_at IS NOT NULL)) AS earned_count
         FROM lot_project_commission_releases
         WHERE lot_project_commission_id = ?
       `,
@@ -242,11 +295,52 @@ export const settleCancellationCommissionStages = async (
             updated_at = NOW()
         WHERE lot_project_commission_id = ?
       `,
-      [releasedAmount, earnedUnreleased, rowPercent, status, commission.lot_project_commission_id]
+      [releasedAmount, earnedUnreleased, paymentPercent, status, commission.lot_project_commission_id]
     );
   }
 
-  return { retainedPercent, earnedStages, forfeitedStages };
+  return { retainedPercent, earnedStages, forfeitedStages, restoredStages };
+};
+
+// The caller owns the transaction so a failed audit or update rolls the account back together.
+export const reconcilePreviouslyCancelledAccount = async (connection, accountId, { dryRun = true } = {}) => {
+  const [[account]] = await connection.query(
+    `SELECT a.*, h.tcp_snapshot, DATE_FORMAT(COALESCE(a.cancellation_date, h.cancelled_at), '%Y-%m-%d') AS cutoff_date
+     FROM lot_project_accounts a
+     LEFT JOIN lot_project_reservation_history h ON h.lot_project_reservation_history_id = a.lot_project_reservation_history_id
+     WHERE a.lot_project_account_id = ? AND a.account_status = 'cancelled'
+       AND a.commission_payment_percent_at_cancellation IS NULL
+     FOR UPDATE`,
+    [accountId]
+  );
+  if (!account) return { skipped: 'Account already reconciled or no longer cancelled' };
+  if (!account.cutoff_date || !account.lot_project_client_profile_id) {
+    return { skipped: 'Original buyer account or cancellation date unavailable' };
+  }
+  const scope = {
+    projectId: account.lot_project_id,
+    listingId: account.lot_project_listing_id,
+    clientProfileId: account.lot_project_client_profile_id,
+    accountId,
+  };
+  const progress = await loadCancellationPaymentProgress(connection, { ...scope, cutoffDate: account.cutoff_date });
+  const savedTcp = Number(account.tcp_snapshot || 0);
+  if (!progress?.hasSavedContractPrice || (savedTcp > 0 && savedTcp !== progress.tcp)
+    || toMoney(account.cash_collected_at_cancellation) !== progress.verifiedCash
+    || toMoney(Number(account.refund_amount) + Number(account.discontinued_amount)) !== progress.verifiedCash) {
+    return { skipped: 'Original contract or verified payments do not reconcile with the recorded settlement' };
+  }
+  const stages = await settleCancellationCommissionStages(connection, {
+    ...scope, paymentPercent: progress.paymentPercent, retainedAmount: account.discontinued_amount,
+    restoreExisting: true, dryRun,
+  });
+  if (!dryRun) {
+    await connection.query(
+      'UPDATE lot_project_accounts SET commission_payment_percent_at_cancellation = ? WHERE lot_project_account_id = ?',
+      [progress.paymentPercent, accountId]
+    );
+  }
+  return { paymentPercent: progress.paymentPercent, restoredStages: stages.restoredStages };
 };
 
 export const closeCancelledAccountAndReleaseListing = async (

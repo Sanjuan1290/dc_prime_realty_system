@@ -156,10 +156,10 @@ const DataIntegrityDetailsModal = ({ accountId, onClose }) => {
                 <Metric label="Verified Cash" value={money(data.financial?.verifiedCash)} helper="Actual verified payment records." tone="green" />
                 <Metric label="Earned DP Discount" value={money(data.financial?.earnedDpDiscount)} helper={`Approved ${money(data.financial?.approvedDpDiscount)}`} tone="amber" />
                 <Metric
-                  label={data.financial?.commissionProgressMode === 'cancellation_retained' ? 'Cancellation Commission Progress' : 'Commission Progress'}
+                  label={data.financial?.commissionProgressMode === 'cancellation_pre_refund' ? 'Pre-Refund Commission Progress' : 'Commission Progress'}
                   value={percent(data.financial?.commissionProgress)}
-                  helper={data.financial?.commissionProgressMode === 'cancellation_retained'
-                    ? `Retained after refund ${money(data.financial?.cancellationDiscontinuedAmount)}`
+                  helper={data.financial?.commissionProgressMode?.startsWith('cancellation_')
+                    ? `Cash received before refund ${money(data.financial?.cancellationCashCollected)}`
                     : `Recognized settled value ${money(data.financial?.settledValue)}`}
                 />
               </div>
@@ -184,13 +184,14 @@ const DataIntegrityDetailsModal = ({ accountId, onClose }) => {
                 </Section>
               </div>
 
-              {data.financial?.commissionProgressMode === 'cancellation_retained' ? (
-                <Section title="Cancellation Retained Basis for Commission" description="Cancelled accounts are historical. Commission milestones are frozen from the amount D&C retained after the refund divided by the original commission base; normal paid/TCP progress does not overwrite that snapshot.">
+              {data.financial?.commissionProgressMode?.startsWith('cancellation_') ? (
+                <Section title="Cancellation Payment and Commission Progress" description={data.financial.commissionProgressMode === 'cancellation_pre_refund'
+                  ? 'The pre-refund snapshot determines which commission milestones the buyer reached.'
+                  : 'The earlier retained-basis result is shown while pre-refund progress awaits reconciliation.'}>
                   <BreakdownRow label="Cash Collected at Cancellation" value={money(data.financial?.cancellationCashCollected)} />
                   <BreakdownRow label="Refunded" value={`-${money(data.financial?.cancellationRefundAmount)}`} />
                   <BreakdownRow label="Discontinued / Retained" value={money(data.financial?.cancellationDiscontinuedAmount)} strong />
-                  <BreakdownRow label="Normal Contract Payment Progress" value={percent(data.financial?.liveCommissionProgress)} note="Reference only; this is not used for cancelled commission eligibility." />
-                  <BreakdownRow label="Cancellation Commission Progress" value={percent(data.financial?.commissionProgress)} strong />
+                  <BreakdownRow label={data.financial.commissionProgressMode === 'cancellation_pre_refund' ? 'Pre-Refund Commission Progress' : 'Legacy Retained-Basis Progress'} value={percent(data.financial?.commissionProgress)} strong />
                 </Section>
               ) : (
                 <Section title="Settlement Used for Commission Progress" description="This mirrors the system's discount-aware commission progress concept. Sale discounts and LMF waivers are already embedded in contract TCP and are not added again as cash.">

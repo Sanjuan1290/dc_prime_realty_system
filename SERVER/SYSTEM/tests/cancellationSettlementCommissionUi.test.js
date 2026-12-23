@@ -29,9 +29,9 @@ test('Cancellation Settlement keeps refund controls but removes the confusing co
   assert.doesNotMatch(unitStatus, /commissionBase=/)
 })
 
-test('Cancellation commission processing keeps released stages and preserves reached retained milestones', () => {
-  assert.match(accountService, /if \(release\.release_status === 'Released'\) continue/)
-  assert.match(accountService, /const earned = rowPercent >= Number\(release\.release_trigger_percent \|\| 0\)/)
+test('Cancellation commission processing keeps released stages and preserves milestones reached before refund', () => {
+  assert.match(accountService, /if \(release\.release_status === 'Released' \|\| release\.release_status === 'Cancelled'\) continue/)
+  assert.match(accountService, /const earned = paymentPercent >= trigger/)
   assert.match(accountService, /Earned on Cancellation/)
   assert.match(accountService, /Forfeited on Cancellation/)
 })

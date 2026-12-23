@@ -9,7 +9,7 @@ const dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(dirname, '..', '..', '..');
 const read = (relativePath) => fs.readFileSync(path.join(root, relativePath), 'utf8');
 
-test('cancelled commission progress uses retained/discontinued value over original commission base', () => {
+test('legacy retained percentage and contract payment progress use separate bases', () => {
   const percent = Math.round(((40000 / 390000) * 100 + Number.EPSILON) * 100) / 100;
   const wrongLivePercent = Math.round(((50000 / 429000) * 100 + Number.EPSILON) * 100) / 100;
   assert.equal(percent, 10.26);
@@ -33,12 +33,12 @@ test('normal commission synchronization does not reclassify cancelled historical
   assert.match(service, /if \(!cancellationFrozen && await tableExists\(connection, 'lot_project_commission_releases'\)\)/);
 });
 
-test('Data Integrity validates cancelled commission rows using the cancellation retained basis', () => {
+test('Data Integrity validates the saved pre-refund basis and supports legacy rows', () => {
   const controller = read('SERVER/SYSTEM/controllers/System/dataIntegrity.controller.js');
   assert.match(controller, /calculateCommissionableRetainedPercent/);
   assert.match(controller, /isCancelledAccount/);
   assert.match(controller, /cancellation-retained calculation/);
-  assert.match(controller, /commissionProgressMode: isCancelledAccount \? 'cancellation_retained' : 'active_contract'/);
+  assert.match(controller, /preRefundProgress == null \? 'cancellation_retained' : 'cancellation_pre_refund'/);
 });
 
 test('repair migration fixes existing overwritten headers and records an audit event', () => {

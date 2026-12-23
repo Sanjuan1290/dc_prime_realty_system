@@ -189,7 +189,8 @@ const getPurgePreview = async (connection, account) => {
           INNER JOIN lot_project_commissions commission
             ON commission.lot_project_commission_id = release_row.lot_project_commission_id
           WHERE commission.lot_project_client_profile_id = ?
-            AND release_row.release_status IN ('Earned on Cancellation', 'Eligible')), 0) AS unpaid_earned_stages
+            AND (release_row.release_status IN ('Earned on Cancellation', 'Eligible')
+              OR (release_row.release_status = 'On Hold' AND release_row.cancellation_settled_at IS NOT NULL))), 0) AS unpaid_earned_stages
       FROM lot_project_payments payment
       WHERE payment.lot_project_client_profile_id = ?
     `,

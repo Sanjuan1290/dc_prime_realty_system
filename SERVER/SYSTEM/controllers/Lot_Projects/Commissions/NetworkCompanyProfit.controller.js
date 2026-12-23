@@ -11,6 +11,7 @@ import { loadNetworkCompanyProfitReleaseTerms } from '../../../services/networkC
 import { getNetworkProfitReleaseCalendar } from '../../../services/networkProfitReleaseCalendar.js';
 import { getUserProjectAccess } from '../../../services/projectAccess.service.js';
 import { companyProfitStageStatus, isForfeitedRelease, isCompanyProfitSourcePayable } from '../../../services/inHouseBulkReleasePolicy.js';
+import { loadSellerReleaseForBatch } from './Commissions.controller.js';
 
 const clean = (value) => String(value ?? '').trim();
 const validMethods = new Set(['cash', 'bank_transfer', 'check', 'other']);
@@ -184,7 +185,7 @@ export const releaseNetworkCompanyProfit = async (req, res) => {
       ? makeCommissionCashReference({ date, unitCode: profit.unit, id: releaseId, kind: 'company' })
       : suppliedReference;
     // Recheck source commission eligibility inside the same transaction, not just in the UI.
-    const [[source]] = await connection.query(`SELECT cr.release_status
+    const [[source]] = await connection.query(`SELECT cr.release_status, cr.lot_project_commission_release_id, c.lot_project_commission_id
       FROM lot_project_commission_releases cr
       JOIN lot_project_commissions c ON c.lot_project_commission_id = cr.lot_project_commission_id
       JOIN accredited_sellers seller ON seller.accredited_seller_id = c.accredited_seller_id
@@ -196,6 +197,17 @@ export const releaseNetworkCompanyProfit = async (req, res) => {
       await connection.rollback(); inTransaction = false;
       const status = companyProfitStageStatus(release.release_status, profit.account_status, source?.release_status);
       return res.status(409).json({ success: false, message: `Company Profit stage: ${status}. Review the corresponding seller milestone.` });
+    }
+    if (profit.account_status === 'cancelled' && release.release_stage === 'Retention' && source.release_status !== 'Released') {
+      const sourceMilestone = await loadSellerReleaseForBatch(connection, {
+        releaseId: source.lot_project_commission_release_id,
+        commissionId: source.lot_project_commission_id,
+        projectId: project.lot_project_id,
+      });
+      if (!sourceMilestone?.retentionReady) {
+        await connection.rollback(); inTransaction = false;
+        return res.status(409).json({ success: false, message: 'Retention requires full payment before refund and completed documents.' });
+      }
     }
     // The same configured live-release-day restriction as personal commissions.
     const [[settings]] = await connection.query(`SELECT release_day_one, release_day_two

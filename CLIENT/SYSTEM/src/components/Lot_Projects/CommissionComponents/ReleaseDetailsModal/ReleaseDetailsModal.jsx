@@ -256,7 +256,7 @@ const ReleaseDetailsModal = ({ commissionGroup, projectSlug, onClose, onAction, 
   const netRemaining = Math.max(Number(commission.netRemaining ?? grossCommission - released), 0)
   const milestones = useMemo(() => commission.releaseMilestones || [], [commission.releaseMilestones])
   const releaseDateInfo = commission.releaseDateInfo || {}
-  const historicalAllowed = Boolean(commission.isHistoricalAccount)
+  const historicalAllowed = Boolean(commission.isHistoricalAccount && commissionGroup?.accountStatus !== 'cancelled')
   const retentionReady = Boolean(commission.retentionReady || (commission.paymentComplete && commission.documentsComplete))
   const isExternalGroup = Boolean(
     commission.isExternalGroup
@@ -524,7 +524,8 @@ const ReleaseDetailsModal = ({ commissionGroup, projectSlug, onClose, onAction, 
                   <InfoCard label="Total Contract Price" value={money(commissionGroup.tcp)} />
                   <InfoCard label="Paid" value={money(commissionGroup.paid)} />
                 </div>
-                <CommissionPaymentProgress paymentPercent={commissionGroup.paymentPercent ?? commission.paymentPercent ?? 0} />
+                <CommissionPaymentProgress paymentPercent={commissionGroup.paymentPercent ?? commission.paymentPercent ?? 0}
+                  cancellationPayments={commissionGroup.cancellationPayments} tcp={commissionGroup.tcp} />
                 <div className="overflow-x-auto rounded-xl border border-slate-200">
                   <table className="w-full whitespace-nowrap text-left text-xs">
                     <thead className="bg-slate-50 text-slate-600">
@@ -555,6 +556,8 @@ const ReleaseDetailsModal = ({ commissionGroup, projectSlug, onClose, onAction, 
               canRelease={canRelease}
               canUnhold={canUnhold}
               paymentPercent={commissionGroup?.paymentPercent ?? commission.paymentPercent ?? 0}
+              cancellationPayments={commissionGroup?.cancellationPayments}
+              tcp={commissionGroup?.tcp}
               sellers={sellers.filter(seller => Number(seller.sellerGroupId) === Number(selectedProfit.networkId)
                 || Number(seller.commissionId || seller.id) === selectedProfit.sourceCommissionId)}
             />
@@ -579,7 +582,8 @@ const ReleaseDetailsModal = ({ commissionGroup, projectSlug, onClose, onAction, 
               <InfoCard label="Group" value={commission.sellerGroup || '-'} />
               <InfoCard label="Current Reports Under" value={commission.reportsUnder || '-'} />
             </div>
-            <CommissionPaymentProgress paymentPercent={commission.paymentPercent ?? 0}/>
+            <CommissionPaymentProgress paymentPercent={commission.paymentPercent ?? 0}
+              cancellationPayments={commission.cancellationPayments} tcp={commission.tcp} />
           </section>
 
           <section className="mt-5">
@@ -637,6 +641,9 @@ const ReleaseDetailsModal = ({ commissionGroup, projectSlug, onClose, onAction, 
                         <td className="px-4 py-3 font-black text-slate-900">{money(stage.netAmount)}</td>
                         <td className="px-4 py-3">
                           <CommissionReleaseStatusPill status={stage.displayStatus || (stage.status === 'Eligible' && !stage.isReleaseDate && !historicalAllowed ? 'Awaiting Release Date' : stage.status)} />
+                          {isOnHold && stage.cancellationEarningReason ? (
+                            <p className="mt-1.5 max-w-52 text-[10px] font-semibold text-slate-500">{stage.cancellationEarningReason}</p>
+                          ) : null}
                           {isReleased && stage.actualReleaseDate ? <p className="mt-1.5 text-[10px] font-bold text-slate-500">{stage.actualReleaseDate}</p> : null}
                           {isReleased && stage.releaseEntryMode === 'historical' ? <span className="mt-1 inline-flex rounded-full bg-violet-50 px-2 py-0.5 text-[9px] font-black uppercase tracking-wide text-violet-700">Historical</span> : null}
                           {receiptBlocked ? <p className="mt-1.5 max-w-[170px] text-[10px] font-black leading-4 text-amber-700">Held until previous External Realty agent receipt is Submitted.</p> : null}
@@ -678,7 +685,7 @@ const ReleaseDetailsModal = ({ commissionGroup, projectSlug, onClose, onAction, 
                               <button
                                 type="button"
                                 onClick={() => openConfirm('release_stage', stage)}
-                                disabled={isSaving || releaseDateLocked}
+                                disabled={isSaving || releaseDateLocked || stage.canRelease === false}
                                 title={!stage.isReleaseDate
                                   ? historicalAllowed
                                     ? 'Live release is unavailable today. This historical account may be recorded with its real past release date.'
@@ -708,7 +715,7 @@ const ReleaseDetailsModal = ({ commissionGroup, projectSlug, onClose, onAction, 
                               <button
                                 type="button"
                                 onClick={() => openConfirm('unhold_stage', stage)}
-                                disabled={isSaving || receiptBlocked}
+                                disabled={isSaving || receiptBlocked || stage.canUnhold === false}
                                 title={receiptBlocked
                                   ? 'This stage is automatically held until the previous External Realty agent receipt is marked Submitted.'
                                   : stage.stage === 'Retention' && !retentionReady

@@ -92,7 +92,7 @@ test('historical release is restricted to buyer accounts explicitly encoded as h
   assert.match(commissionController, /const releaseAccountContext = buildAccountContext\(\{ account: release \}\)/);
   assert.match(commissionController, /isHistoricalRelease && !releaseAccountContext\.isHistoricalEntry/);
   assert.match(commissionController, /Historical commission release is only available for buyer accounts that were explicitly encoded as historical records/);
-  assert.match(releaseModal, /const historicalAllowed = Boolean\(commission\.isHistoricalAccount\)/);
+  assert.match(releaseModal, /const historicalAllowed = Boolean\(commission\.isHistoricalAccount && commissionGroup\?\.accountStatus !== 'cancelled'\)/);
   assert.match(releaseModal, /historicalAllowed && \(\s*<fieldset/);
   assert.match(releaseModal, /!stage\.isReleaseDate && !historicalAllowed/);
 });

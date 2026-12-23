@@ -557,13 +557,15 @@ const buildAccountReports = (dataset) => {
     const settledValue = progressSnapshot.settledValue;
     const liveCommissionProgress = progressSnapshot.paymentPercent;
     const isCancelledAccount = clean(account.account_status).toLowerCase() === 'cancelled';
-    const cancellationCommissionProgress = commissions.length
+    const retainedCommissionProgress = commissions.length
       ? Math.max(...commissions.map((commission) => calculateCommissionableRetainedPercent({
           retainedAmount: account.discontinued_amount,
           commissionBase: commission.commission_base_amount,
         })))
       : toNumber(account.commissionable_retained_percent);
-    const commissionProgress = isCancelledAccount ? cancellationCommissionProgress : liveCommissionProgress;
+    const preRefundProgress = account.commission_payment_percent_at_cancellation == null
+      ? null : toNumber(account.commission_payment_percent_at_cancellation);
+    const commissionProgress = isCancelledAccount ? preRefundProgress ?? retainedCommissionProgress : liveCommissionProgress;
     const contractRemaining = progressSnapshot.remainingBalance;
     const adjustmentSummary = summarizeAdjustments(account, schedules, adjustments, penaltyReliefs, terms);
 
@@ -574,10 +576,10 @@ const buildAccountReports = (dataset) => {
         amountDifference: moneyDiff(account.commissionable_retained_amount, account.discontinued_amount), entityType: 'account', entityId: accountId,
       }));
     }
-    if (isCancelledAccount && commissions.length && differs(account.commissionable_retained_percent, cancellationCommissionProgress, 0.1)) {
+    if (isCancelledAccount && commissions.length && differs(account.commissionable_retained_percent, retainedCommissionProgress, 0.1)) {
       addIssue(report, makeIssue({
         category: 'commissions', severity: 'review', title: 'Cancelled account retained percentage is stale or inconsistent',
-        message: `Stored cancellation progress is ${toNumber(account.commissionable_retained_percent).toFixed(2)}% while the retained/discontinued amount against the original commission base supports ${cancellationCommissionProgress.toFixed(2)}%.`,
+        message: `Stored retained percentage is ${toNumber(account.commissionable_retained_percent).toFixed(2)}% while the retained/discontinued amount against the original commission base supports ${retainedCommissionProgress.toFixed(2)}%.`,
         entityType: 'account', entityId: accountId,
       }));
     }
@@ -721,7 +723,7 @@ const buildAccountReports = (dataset) => {
         }));
       }
       const expectedCommissionPaymentPercent = isCancelledAccount
-        ? calculateCommissionableRetainedPercent({
+        ? preRefundProgress ?? calculateCommissionableRetainedPercent({
             retainedAmount: account.discontinued_amount,
             commissionBase: commission.commission_base_amount,
           })
@@ -729,9 +731,9 @@ const buildAccountReports = (dataset) => {
       if (differs(commission.payment_percent, expectedCommissionPaymentPercent, 0.1)) {
         addIssue(report, makeIssue({
           category: 'commissions', severity: 'review', title: 'Stored commission payment progress is stale or inconsistent',
-          message: isCancelledAccount
-            ? `Stored progress is ${toNumber(commission.payment_percent).toFixed(2)}% while the cancellation-retained calculation is ${expectedCommissionPaymentPercent.toFixed(2)}% (${roundMoney(account.discontinued_amount).toFixed(2)} retained / ${roundMoney(commission.commission_base_amount).toFixed(2)} commission base).`
-            : `Stored progress is ${toNumber(commission.payment_percent).toFixed(2)}% while the current discount-aware calculation is ${expectedCommissionPaymentPercent.toFixed(2)}%.`,
+          message: `Stored progress is ${toNumber(commission.payment_percent).toFixed(2)}%. The ${isCancelledAccount
+            ? preRefundProgress == null ? 'legacy cancellation-retained calculation' : 'pre-refund snapshot'
+            : 'current discount-aware calculation'} is ${expectedCommissionPaymentPercent.toFixed(2)}%.`,
           entityType: 'commission', entityId: commission.lot_project_commission_id,
         }));
       }
@@ -882,7 +884,9 @@ const buildAccountReports = (dataset) => {
       contractRemaining,
       commissionProgress,
       liveCommissionProgress,
-      commissionProgressMode: isCancelledAccount ? 'cancellation_retained' : 'active_contract',
+      commissionProgressMode: isCancelledAccount
+        ? (preRefundProgress == null ? 'cancellation_retained' : 'cancellation_pre_refund')
+        : 'active_contract',
       cancellationCashCollected: roundMoney(account.cash_collected_at_cancellation),
       cancellationRefundAmount: roundMoney(account.refund_amount),
       cancellationDiscontinuedAmount: roundMoney(account.discontinued_amount),
@@ -944,7 +948,7 @@ const buildAccountReports = (dataset) => {
       storedRemaining: roundMoney(commission.net_remaining_commission_amount),
       storedPaymentPercent: toNumber(commission.payment_percent),
       expectedPaymentPercent: isCancelledAccount
-        ? calculateCommissionableRetainedPercent({
+        ? preRefundProgress ?? calculateCommissionableRetainedPercent({
             retainedAmount: account.discontinued_amount,
             commissionBase: commission.commission_base_amount,
           })

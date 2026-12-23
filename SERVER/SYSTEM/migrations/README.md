@@ -10,6 +10,10 @@ These files are historical schema/data migrations for existing D&C Prime Realty 
 
 Apply unapplied active migrations in filename/date order. Skip migrations explicitly marked withdrawn. Always back up the database first and read each migration header before running it.
 
+## Cancellation commission progress (2026-12-23)
+
+Apply `20261223_pre_refund_commission_progress.sql` before deploying. From `SERVER/SYSTEM`, run `node scripts/reconcile-cancelled-commission-progress.mjs` to preview previously settled cancellations. Add `--apply` to save the results. The reconciliation verifies each original contract and its payments against the recorded settlement. It restores previously forfeited milestones that reached their trigger and places them on hold until an authorized reviewer checks the earlier hold state. The command lists account IDs it cannot reconcile.
+
 ## Lot listing classification (2026-11-30)
 
 Apply `20261130_lot_listing_classification.sql` before deploying lot classification. It adds a nullable classification column for manual listings, Excel imports, bulk edits, and Offer to Buy printouts. Existing lots start with a blank classification.

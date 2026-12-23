@@ -58,6 +58,7 @@ export const groupCommissionRecords = (records = []) => {
         tcp: toNumber(record.tcp),
         paid: toNumber(record.paid),
         paymentPercent: toNumber(record.paymentPercent),
+        cancellationPayments: record.cancellationPayments ?? null,
         isHistoricalAccount: Boolean(record.isHistoricalAccount),
         sellers: [],
         grossCommission: 0,
