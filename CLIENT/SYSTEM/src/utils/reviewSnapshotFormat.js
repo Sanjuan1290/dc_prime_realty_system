@@ -68,6 +68,8 @@ const FIELD_DEFINITIONS = Object.freeze({
   releasestage: { label: 'Release Stage', type: 'text' },
   stage: { label: 'Release Stage', type: 'text' },
   collectionrate: { label: 'Collection Rate', type: 'percent' },
+  outstandingpenalty: { label: 'Outstanding Penalty', type: 'currency' },
+  penaltydifference: { label: 'Change in Outstanding Penalty', type: 'currency' },
   accountnumber: { label: 'Account Number', type: 'masked' },
   accountno: { label: 'Account Number', type: 'masked' },
   bankaccountnumber: { label: 'Bank Account Number', type: 'masked' },

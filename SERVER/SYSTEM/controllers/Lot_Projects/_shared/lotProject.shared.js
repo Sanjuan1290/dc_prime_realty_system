@@ -1433,6 +1433,7 @@ export const calculateScheduleDailyPenalty = ({
   allocations = [],
   reliefs = [],
   asOfDate = todayDateOnly(),
+  onPaymentAllocation = null,
 } = {}) => {
   const method = String(clientProfile.soa_penalty_calculation_method || 'none').toLowerCase();
   const ratePercent = Number(clientProfile.soa_penalty_rate_percent || 0);
@@ -1490,6 +1491,7 @@ export const calculateScheduleDailyPenalty = ({
   );
 
   if (!getPenaltyEligibleSchedule(row) || baseDue <= 0 || method === 'none' || ratePercent <= 0) {
+    if (onPaymentAllocation) sortedAllocations.forEach(allocation => onPaymentAllocation(allocation, 0));
     return {
       scheduleId: Number(row.lot_project_payment_schedule_id || 0),
       method,
@@ -1548,6 +1550,14 @@ export const calculateScheduleDailyPenalty = ({
     const waived = roundMoneyValue(Math.min(Math.max(waiverTotal - restoredTotal, 0), calculated));
     const penaltyAmount = roundMoneyValue(Math.max(calculated - waived, 0));
     const paidPenalty = roundMoneyValue(Math.min(Number(row.paid_penalty_amount || 0), penaltyAmount));
+    if (onPaymentAllocation) {
+      let remainingPenalty = paidPenalty;
+      for (const allocation of sortedAllocations) {
+        const paid = Math.min(remainingPenalty, Number(allocation.applied_amount));
+        remainingPenalty = roundMoneyValue(remainingPenalty - paid);
+        onPaymentAllocation(allocation, paid);
+      }
+    }
 
     return {
       scheduleId: Number(row.lot_project_payment_schedule_id || 0),
@@ -1573,6 +1583,7 @@ export const calculateScheduleDailyPenalty = ({
   }
 
   if (!penaltyStartDate) {
+    if (onPaymentAllocation) sortedAllocations.forEach(allocation => onPaymentAllocation(allocation, 0));
     return {
       scheduleId: Number(row.lot_project_payment_schedule_id || 0),
       method,
@@ -1709,6 +1720,7 @@ export const calculateScheduleDailyPenalty = ({
       Math.max(calculatedPenalty - waiverBalance - paidPenalty, 0)
     );
     const penaltyPayment = roundMoneyValue(Math.min(paymentAmount, outstandingPenalty));
+    onPaymentAllocation?.(event.allocation, penaltyPayment);
     paidPenalty = roundMoneyValue(paidPenalty + penaltyPayment);
     paymentAmount = roundMoneyValue(Math.max(paymentAmount - penaltyPayment, 0));
     currentBase = roundMoneyValue(Math.max(currentBase - paymentAmount, 0));
@@ -1764,7 +1776,7 @@ export const getListingPenaltySnapshots = async (
   clientProfile = {},
   scheduleRows = [],
   asOfDate = todayDateOnly(),
-  { excludePaymentId = 0, excludePenaltyReliefId = 0 } = {}
+  { excludePaymentId = 0, excludePenaltyReliefId = 0, clientProfilesBySchedule = null, onPaymentAllocation = null } = {}
 ) => {
   if (!scheduleRows.length) return new Map();
 
@@ -1782,6 +1794,7 @@ export const getListingPenaltySnapshots = async (
           pa.lot_project_payment_schedule_id,
           pa.applied_amount,
           p.lot_project_payment_id,
+          p.lot_project_payment_type,
           p.lot_project_payment_date AS payment_date
         FROM lot_project_payment_allocations pa
         INNER JOIN lot_project_payments p
@@ -1806,12 +1819,12 @@ export const getListingPenaltySnapshots = async (
         FROM lot_project_penalty_reliefs pr
         LEFT JOIN users u ON u.id = pr.approved_by_user_id
         WHERE pr.lot_project_id = ?
-          AND pr.lot_project_listing_id = ?
+          AND (? IS NULL OR pr.lot_project_listing_id = ?)
           AND pr.lot_project_payment_schedule_id IN (${placeholders})
           AND (? = 0 OR pr.penalty_relief_id <> ?)
         ORDER BY pr.created_at ASC, pr.penalty_relief_id ASC
       `,
-      [lotProjectId, listingId, ...scheduleIds, Number(excludePenaltyReliefId || 0), Number(excludePenaltyReliefId || 0)]
+      [lotProjectId, listingId, listingId, ...scheduleIds, Number(excludePenaltyReliefId || 0), Number(excludePenaltyReliefId || 0)]
     );
     reliefRows = rows;
   }
@@ -1821,11 +1834,12 @@ export const getListingPenaltySnapshots = async (
   if (await columnExists(connection, 'lot_project_payments', 'lot_project_payment_settlement_json')) {
     const [settlements] = await connection.query(
       `SELECT lot_project_payment_id, lot_project_payment_date, lot_project_payment_settlement_json
-       FROM lot_project_payments WHERE lot_project_id = ? AND lot_project_listing_id = ?
-         AND lot_project_client_profile_id = ? AND lot_project_payment_status = 'Verified'
+       FROM lot_project_payments WHERE lot_project_id = ? AND (? IS NULL OR lot_project_listing_id = ?)
+         AND (? IS NULL OR lot_project_client_profile_id = ?) AND lot_project_payment_status = 'Verified'
          AND lot_project_payment_settlement_json IS NOT NULL
          AND (? = 0 OR lot_project_payment_id <> ?)`,
-      [lotProjectId, listingId, clientProfile.lot_project_client_profile_id, Number(excludePaymentId || 0), Number(excludePaymentId || 0)]
+      [lotProjectId, listingId, listingId, clientProfile.lot_project_client_profile_id ?? null,
+        clientProfile.lot_project_client_profile_id ?? null, Number(excludePaymentId || 0), Number(excludePaymentId || 0)]
     );
     for (const payment of settlements) {
       const settlement = readFullPaymentSettlement(payment.lot_project_payment_settlement_json);
@@ -1860,10 +1874,11 @@ export const getListingPenaltySnapshots = async (
     const scheduleId = Number(row.lot_project_payment_schedule_id || 0);
     snapshots.set(scheduleId, calculateScheduleDailyPenalty({
       row,
-      clientProfile,
+      clientProfile: clientProfilesBySchedule?.get(scheduleId) ?? clientProfile,
       allocations: allocationsBySchedule.get(scheduleId) || [],
       reliefs: reliefsBySchedule.get(scheduleId) || [],
       asOfDate,
+      onPaymentAllocation: onPaymentAllocation ? (allocation, penalty) => onPaymentAllocation(row, allocation, penalty) : null,
     }));
   });
 

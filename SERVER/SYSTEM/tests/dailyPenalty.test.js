@@ -50,6 +50,7 @@ test('zero grace period starts penalty on the day after the due date', () => {
 });
 
 test('partial payment keeps the payment-day penalty before reducing the base', () => {
+  const chargeAllocations = [];
   const result = calculateScheduleDailyPenalty({
     row: schedule,
     clientProfile: profile,
@@ -61,12 +62,14 @@ test('partial payment keeps the payment-day penalty before reducing the base', (
       },
     ],
     asOfDate: '2026-07-05',
+    onPaymentAllocation: (allocation, penalty) => chargeAllocations.push([allocation.lot_project_payment_id, penalty]),
   });
 
   assert.equal(result.calculatedPenaltyAmount, 26.02);
   assert.equal(result.paidPenaltyAmount, 20);
   assert.equal(result.unpaidBaseAmount, 6020);
   assert.equal(result.outstandingPenaltyAmount, 6.02);
+  assert.deepEqual(chargeAllocations, [[1, 20]]);
 });
 
 test('paid penalty remains in the accumulated total after full payment', () => {

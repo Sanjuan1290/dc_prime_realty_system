@@ -623,6 +623,9 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
     assert.equal(member.listing.id, ids[0]);
     assert.equal(member.listing.clientProfileId, reserve.client_profile_id);
     const document = member.documents.find(row => row.document_id === lotDocument.insertId);
+    const [commissions] = ok(await call(getLotProjectCommissions, { query: { search: 'QA-1' } }));
+    assert.equal(commissions.requiredDocumentCount, 2);
+    assert.equal(commissions.documentsComplete, false);
     const params = { listingId: member.combination.primaryListingId, documentId: document.id };
     const file = await call(createLotProjectDocumentUploadSignature, {
       params, body: { fileName: 'qa.txt', fileType: 'text/plain', fileSize: 12 },
@@ -874,6 +877,38 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
       WHERE item.lot_project_commission_release_id = ? GROUP BY receipt.lot_project_account_id`, [firstRelease]);
     assert.equal(Number(receiptOwner.accountId), Number(reserve.account_id));
     assert.equal(Number(receiptOwner.total), 1);
+    const { getAccreditedSellerIncomeRangeReport, getAccreditedSellerProofOfIncomeData } =
+      await import('../controllers/System/accredited.controller.js');
+    const { getAccreditedSellerProofOfIncomeSignedCopy } = await import('../controllers/System/ProofOfIncomeSignedCopies.controller.js');
+    await admin.query("INSERT INTO user_permissions (user_id, permission_key, allowed) VALUES (?, 'system.accredited.view', 1)", [auditorUser.insertId]);
+    const auditor = { id: auditorUser.insertId, role: 'auditor' };
+    const [scopedUser] = await admin.query(`INSERT INTO users(first_name,last_name,email,password_hash,role,all_projects_access)
+      VALUES ('QA','Income Reviewer','qa-income-reviewer@qa.invalid','synthetic','accounting_staff',0)`);
+    await admin.query("INSERT INTO user_permissions (user_id, permission_key, allowed) VALUES (?, 'system.accredited.view', 1)", [scopedUser.insertId]);
+    const scoped = { id: scopedUser.insertId, role: 'accounting_staff' };
+    const readIncome = actor => call(getAccreditedSellerIncomeRangeReport, {
+      actor, params: { sellerId: original.accreditedSellerId }, query: { startDate: reportDate, endDate: reportDate },
+    });
+    const readReceipts = (actor, query) => call(getAccreditedSellerProofOfIncomeData, {
+      actor, params: { sellerId: original.accreditedSellerId }, query,
+    });
+    assert.equal(ok(await readIncome(auditor)).entries.length, 1);
+    const [receipt] = ok(await readReceipts(auditor)).receipts;
+    assert.ok(receipt.receiptId);
+    const readSigned = actor => call(getAccreditedSellerProofOfIncomeSignedCopy, {
+      actor, params: { sellerId: original.accreditedSellerId, receiptId: receipt.receiptId },
+    });
+    assert.equal(ok(await readSigned(auditor)).signedCopy, null);
+    assert.equal((await readReceipts(auditor, { purpose: 'print' })).status, 403);
+    await admin.query("INSERT INTO user_permissions (user_id, permission_key, allowed) VALUES (?, 'system.accredited.print', 1)", [auditor.id]);
+    assert.equal(ok(await readReceipts(auditor, { purpose: 'print' })).receipts.length, 1);
+    assert.equal(ok(await readIncome(scoped)).entries.length, 0);
+    await admin.query('INSERT INTO user_project_access(user_id,lot_project_id) VALUES (?,?)', [scoped.id, anotherProject.insertId]);
+    assert.equal(ok(await readReceipts(scoped)).receipts.length, 0);
+    assert.equal((await readSigned(scoped)).status, 403);
+    await admin.query('INSERT INTO user_project_access(user_id,lot_project_id) VALUES (?,?)', [scoped.id, project.insertId]);
+    assert.equal(ok(await readIncome(scoped)).entries.length, 1);
+    assert.equal(ok(await readReceipts(scoped)).receipts.length, 1);
   });
   assert.deepEqual(archived.listing.commissionAdjustment.companyProfit, []);
   const { provisionNetworkCompanyProfit } = await import('../services/networkCompanyProfit.service.js');
@@ -1009,6 +1044,31 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
       reservation: { paymentTerms: { sellerId: seller.insertId, reservationFee: 50000, modeOfPayment: 'cash' } },
     } });
     ok(reserved, 201);
+    await qa.test('Accounting Head approval applies penalty settings and starts the Auditor review', async () => {
+      const { updateLotProjectListingSoaTerms } = await import('../controllers/Lot_Projects/ListingProfile/PaymentsSOA.controller.js');
+      const terms = async () => (await admin.query(`SELECT soa_penalty_rate_percent AS rate, soa_penalty_grace_days AS grace
+        FROM lot_project_client_profiles WHERE lot_project_client_profile_id = ?`, [reserved.client_profile_id]))[0][0];
+      const original = await terms();
+      const proposal = ok(await call(updateLotProjectListingSoaTerms, { params, actor: staff, body: {
+        dailyPenaltyRate: 0, penaltyGraceDays: 5, penaltyPolicyReason: 'Verify approval before changing the daily penalty.',
+      } }), 202);
+      assert.deepEqual(await terms(), original);
+      const [[request]] = await admin.query('SELECT request_payload_json FROM protected_change_requests WHERE protected_change_request_id = ?', [proposal.requestId]);
+      const payload = typeof request.request_payload_json === 'string' ? JSON.parse(request.request_payload_json) : request.request_payload_json;
+      assert.equal(payload.before.dailyPenaltyRate, Number(original.rate));
+      assert.equal(payload.after.dailyPenaltyRate, 0);
+      assert.ok(Number.isFinite(payload.after.penaltyDifference));
+      const decide = actor => call(reviewProtectedChangeRequest, { actor, params: { requestId: proposal.requestId }, body: { decision: 'approve' } });
+      assert.equal((await decide(staff)).status, 403);
+      assert.equal(ok(await decide(head)).status, 'used');
+      const saved = await terms();
+      assert.equal(Number(saved.rate), 0);
+      assert.equal(Number(saved.grace), 5);
+      const [[review]] = await admin.query(`SELECT status FROM operational_reviews
+        WHERE action_key = 'soa.penalty_policy' AND entity_id = ?`, [reserved.account_id]);
+      assert.equal(review.status, 'pending_auditor_review');
+      assert.equal((await decide(head)).status, 409);
+    });
     const [[fee]] = await admin.query("SELECT lot_project_payment_schedule_id AS id FROM lot_project_payment_schedules WHERE lot_project_account_id = ? AND description LIKE '%Reservation%'", [reserved.account_id]);
     const createFee = async label => {
       const result = await call(createLotProjectListingPayment, { params, actor: staff, body: {

@@ -55,7 +55,7 @@ function getNetworkBatches(sellers, profits) {
   return batches.concat([...networks.values()].filter(batch => !networksWithProfit.has(batch.networkId)))
 }
 
-export default function CommissionBatchActionsPanel({ commissionGroup, sellers, profits, projectSlug, canRelease, profitUnavailable }) {
+export default function CommissionBatchActionsPanel({ commissionGroup, sellers, profits, projectSlug, canRelease, canPrint, profitUnavailable }) {
   const [notice, setNotice] = useState(null)
   const [releaseChoice, setReleaseChoice] = useState(null)
   const [printChoice, setPrintChoice] = useState(null)
@@ -75,7 +75,7 @@ export default function CommissionBatchActionsPanel({ commissionGroup, sellers, 
         const saved = seller.releaseMilestones?.find(stage => stage.stage === stageName)
         if (saved?.status !== 'Released') continue
         const commissionId = seller.commissionId || seller.id
-        const response = await useFetch(`/projects/lot-projects/${projectSlug}/commissions/${commissionId}/releases/${saved.releaseId}/receipt`)
+        const response = await useFetch(`/projects/lot-projects/${projectSlug}/commissions/${commissionId}/releases/${saved.releaseId}/receipt?purpose=print`)
         const receipt = response?.data?.receipt
         if (!receipt?.receiptId) throw new Error(`${seller.seller}: link the missing receipt in the seller’s commission details first.`)
         receipts.push({
@@ -139,7 +139,7 @@ export default function CommissionBatchActionsPanel({ commissionGroup, sellers, 
                                 {historical ? 'Record Historical Release All' : 'Release All'}
                               </button>
                             )}
-                            {released > 0 && (
+                            {canPrint && released > 0 && (
                               <button type="button" disabled={printing || profitUnavailable} onClick={() => printAll(batch, stageName)}
                                 className="rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 font-black text-blue-800 disabled:opacity-40">
                                 <FiPrinter className="mr-1 inline" />Print All Acknowledgments

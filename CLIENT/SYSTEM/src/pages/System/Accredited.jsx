@@ -135,7 +135,7 @@ const IncomeRangeReportPanel = ({ seller, sellerId, viewer, receipts = EMPTY_LIS
   const [rangeAlert, setRangeAlert] = useState(null);
 
   const rangeQuery = useQuery({
-    queryKey: ["seller-income-range", sellerId, appliedRange.startDate, appliedRange.endDate],
+    queryKey: ["seller-income-range", sellerId, viewer?.id, appliedRange.startDate, appliedRange.endDate],
     queryFn: () => {
       const query = new URLSearchParams(appliedRange).toString();
       return fetchApi(`/accredited/${sellerId}/income-range?${query}`);
@@ -233,10 +233,8 @@ const IncomeRangeReportPanel = ({ seller, sellerId, viewer, receipts = EMPTY_LIS
     const stored = safeLocalStorage.setItem(
       "accredited_seller_income_range_payload",
       JSON.stringify({
-        seller: reportSeller,
-        range: report.range || appliedRange,
-        receipts: receiptsInRange,
-        generatedAt: report.generatedAt,
+        sellerId,
+        receiptIds: receiptsInRange.map(receipt => receipt.receiptId),
       })
     );
     if (!stored) {
@@ -446,7 +444,7 @@ const ProofOfIncomeReceiptModal = ({ seller, viewer, onClose, canPrint = false, 
   const [printChoiceReceipt, setPrintChoiceReceipt] = useState(null);
 
   const receiptQuery = useQuery({
-    queryKey: ["seller-proof-of-income-receipts", sellerId],
+    queryKey: ["seller-proof-of-income-receipts", sellerId, viewer?.id],
     queryFn: () => fetchApi(`/accredited/${sellerId}/proof-of-income-receipts`),
     enabled: sellerId > 0,
   });
@@ -467,7 +465,7 @@ const ProofOfIncomeReceiptModal = ({ seller, viewer, onClose, canPrint = false, 
   const printReceipt = (receipt) => {
     const stored = safeLocalStorage.setItem(
       "accredited_seller_proof_payload",
-      JSON.stringify({ seller: receiptSeller, receipt })
+      JSON.stringify({ sellerId, receiptId: receipt.receiptId })
     );
     if (!stored) {
       setLocalAlert({ type: "error", message: "The print preview could not be prepared because browser storage is unavailable. Allow site storage or try another browser." });
@@ -519,9 +517,9 @@ const ProofOfIncomeReceiptModal = ({ seller, viewer, onClose, canPrint = false, 
       <div className="flex max-h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
         <div className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-200 px-6 py-5">
           <div>
-            <h2 className="text-xl font-black text-slate-950">Print Proof of Income</h2>
+            <h2 className="text-xl font-black text-slate-950">{canPrint ? 'Print Proof of Income' : 'View Proof of Income'}</h2>
             <p className="mt-1 text-sm font-semibold text-slate-500">
-              {getAccreditedDisplayName(receiptSeller)} · {activeMode === "range" ? "Review released income and print matching acknowledgement receipts in one PDF." : "View and print receipts generated when commissions are released."}
+              {getAccreditedDisplayName(receiptSeller)} · {activeMode === "range" ? "Review released income for a date range." : "Review receipts generated when commissions are released."}
             </p>
           </div>
           <button type="button" onClick={onClose} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50" aria-label="Close proof of income modal">
@@ -643,7 +641,7 @@ const ProofOfIncomeReceiptModal = ({ seller, viewer, onClose, canPrint = false, 
                         <td className="px-4 py-3"><p className="font-black text-slate-800">{receipt.projectName} · {receipt.unitId}</p>{displayOldUnitIds(receipt.oldUnitIds) ? <p className="text-[11px] font-semibold text-slate-400">Old Unit ID: {displayOldUnitIds(receipt.oldUnitIds)}</p> : null}<p className="text-xs font-semibold text-slate-500">{receipt.buyerName || "-"}</p>{receipt.isArchived ? <span className="mt-1 inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-black uppercase tracking-wide text-slate-600">Archived cancelled sale</span> : null}</td>
                         <td className="px-4 py-3"><div className="flex flex-wrap gap-1">{(receipt.releases || []).map((release) => <span key={release.releaseId} className="rounded-lg bg-blue-50 px-2 py-1 text-[11px] font-black text-blue-700">{release.stage} · {Number(release.triggerPercent || 0).toFixed(0)}% cumulative</span>)}</div></td>
                         <td className="px-4 py-3 text-right font-black text-emerald-700">{money(receipt.totalAmount)}</td>
-                        <td className="px-4 py-3 text-right"><div className="flex flex-wrap justify-end gap-2">{canPrint ? <button type="button" onClick={() => setPrintChoiceReceipt(receipt)} className="inline-flex h-9 items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 text-xs font-black text-blue-700 transition hover:bg-blue-100"><FiPrinter className="h-4 w-4" />Print</button> : null}{!receipt.isArchived && (canUpload || receipt.signedCopy) ? <button type="button" onClick={() => setSignedReceipt(receipt)} className={`inline-flex h-9 items-center gap-2 rounded-xl border px-3 text-xs font-black transition ${receipt.signedCopy ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}><FiFileText className="h-4 w-4" />{receipt.signedCopy ? 'Signed Copy' : 'Upload Signed'}</button> : null}</div>{receipt.signedCopy ? <p className={`mt-1 text-[10px] font-black ${receipt.signedCopy.malwareScanStatus === 'approved' ? 'text-emerald-700' : receipt.signedCopy.malwareScanStatus === 'rejected' || receipt.signedCopy.malwareScanStatus === 'error' ? 'text-red-700' : 'text-amber-700'}`}>{receipt.signedCopy.malwareScanStatus === 'approved' ? 'Signed copy ready' : receipt.signedCopy.malwareScanStatus === 'pending' ? 'Security scan in progress' : receipt.signedCopy.malwareScanStatus === 'rejected' ? 'Signed copy blocked' : receipt.signedCopy.malwareScanStatus === 'error' ? 'Security scan error' : 'Not security scanned'}</p> : null}</td>
+                        <td className="px-4 py-3 text-right"><div className="flex flex-wrap justify-end gap-2"><button type="button" onClick={() => setPrintChoiceReceipt(receipt)} className="inline-flex h-9 items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 text-xs font-black text-blue-700 transition hover:bg-blue-100">{canPrint ? <FiPrinter className="h-4 w-4" /> : <FiEye className="h-4 w-4" />}{canPrint ? "Print" : "View"}</button>{!receipt.isArchived && (canUpload || receipt.signedCopy) ? <button type="button" onClick={() => setSignedReceipt(receipt)} className={`inline-flex h-9 items-center gap-2 rounded-xl border px-3 text-xs font-black transition ${receipt.signedCopy ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}><FiFileText className="h-4 w-4" />{receipt.signedCopy ? 'Signed Copy' : 'Upload Signed'}</button> : null}</div>{receipt.signedCopy ? <p className={`mt-1 text-[10px] font-black ${receipt.signedCopy.malwareScanStatus === 'approved' ? 'text-emerald-700' : receipt.signedCopy.malwareScanStatus === 'rejected' || receipt.signedCopy.malwareScanStatus === 'error' ? 'text-red-700' : 'text-amber-700'}`}>{receipt.signedCopy.malwareScanStatus === 'approved' ? 'Signed copy ready' : receipt.signedCopy.malwareScanStatus === 'pending' ? 'Security scan in progress' : receipt.signedCopy.malwareScanStatus === 'rejected' ? 'Signed copy blocked' : receipt.signedCopy.malwareScanStatus === 'error' ? 'Security scan error' : 'Not security scanned'}</p> : null}</td>
                       </tr>
                     )) : <tr><td colSpan="5" className="px-4 py-8 text-center font-semibold text-slate-500">{receiptSearch.trim() && receipts.length ? "No generated receipts match this search." : "No generated receipts yet."}</td></tr>}
                   </tbody>
@@ -665,13 +663,14 @@ const ProofOfIncomeReceiptModal = ({ seller, viewer, onClose, canPrint = false, 
           <div className="w-full max-w-lg overflow-hidden rounded-3xl bg-white shadow-2xl">
             <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-5">
               <div>
-                <h2 className="text-xl font-black text-slate-950">Print Receipt</h2>
+                <h2 className="text-xl font-black text-slate-950">{canPrint ? "Print Receipt" : "View Receipt"}</h2>
                 <p className="mt-1 text-sm font-semibold text-slate-500">
-                  {printChoiceReceipt.referenceNumber || `Receipt #${printChoiceReceipt.receiptId}`} · Choose which version to print.
+                  {printChoiceReceipt.referenceNumber || `Receipt #${printChoiceReceipt.receiptId}`} · {canPrint ? "Choose which version to print." : printChoiceReceipt.projectName}
                 </p>
               </div>
-              <button type="button" onClick={() => setPrintChoiceReceipt(null)} className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 disabled:opacity-50" aria-label="Close print receipt choice"><FiX /></button>
+              <button type="button" onClick={() => setPrintChoiceReceipt(null)} className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 disabled:opacity-50" aria-label="Close receipt"><FiX /></button>
             </div>
+            {canPrint ? (
             <div className="grid gap-3 p-6 sm:grid-cols-2">
               <button
                 type="button"
@@ -695,6 +694,23 @@ const ProofOfIncomeReceiptModal = ({ seller, viewer, onClose, canPrint = false, 
                 </p>
               </button>
             </div>
+            ) : (
+              <dl className="grid gap-4 p-6 text-sm sm:grid-cols-2">
+                {[
+                  ["Buyer", printChoiceReceipt.buyerName],
+                  ["Unit", printChoiceReceipt.unitId],
+                  ["Receipt date", printChoiceReceipt.receiptDate],
+                  ["Amount", money(printChoiceReceipt.totalAmount)],
+                  ["Bank", printChoiceReceipt.bankName],
+                  ["Witness", printChoiceReceipt.witnessName],
+                ].map(([label, value]) => (
+                  <div key={label}>
+                    <dt className="font-semibold text-slate-500">{label}</dt>
+                    <dd className="font-bold text-slate-950">{value || "-"}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
           </div>
         </div>
       ) : null}
@@ -725,7 +741,7 @@ const Accredited = () => {
   const canPrint = hasPermission(actor, PERMISSIONS.SYSTEM_ACCREDITED_PRINT);
   const canUploadProof = hasPermission(actor, PERMISSIONS.SYSTEM_ACCREDITED_UPLOAD_PROOF);
   const canViewSellerGroups = hasPermission(actor, PERMISSIONS.SYSTEM_SELLER_GROUPS_VIEW);
-  const canOpenProofWorkspace = canPrint || canUploadProof;
+  const canOpenProofWorkspace = hasPermission(actor, PERMISSIONS.SYSTEM_ACCREDITED_VIEW);
   const roleBasePath = `/portal/${actor?.role || "super_admin"}`;
   const location = useLocation();
   const initialDirectoryFilters = new URLSearchParams(location.search);
@@ -830,7 +846,7 @@ const Accredited = () => {
         </div>
       </div>
 
-      {!canOpenProofWorkspace ? <ReadOnlyNotice message="You have view-only access to accredited seller records." /> : null}
+      {!canPrint && !canUploadProof ? <ReadOnlyNotice message="You have view-only access to accredited seller records." /> : null}
       {alert ? <StatusAlert type={alert.type} message={alert.message} onClose={alert.type === "loading" ? undefined : () => setAlert(null)} /> : null}
       {isLoading ? <StatusAlert type="loading" message="Loading accredited sellers..." /> : null}
       {!isLoading && isFetching ? <StatusAlert type="info" message="Refreshing accredited sellers..." /> : null}
@@ -877,7 +893,10 @@ const Accredited = () => {
                         : `${roleBasePath}/accredited/sellers/${seller.accredited_seller_id}?${directoryReturnQuery}`}
                       aria-label={`View seller ${getAccreditedDisplayName(seller)}`}
                       className="inline-flex min-h-9 items-center gap-2 rounded-xl border border-blue-200 bg-white px-3 py-2 text-xs font-semibold text-blue-700 transition hover:bg-blue-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"><FiEye className="h-4 w-4" />View</NavLink>
-                    {canOpenProofWorkspace ? <button type="button" onClick={() => handlePrintProof(seller)} className="inline-flex min-h-9 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-black text-slate-700 hover:bg-slate-50"><FiPrinter className="h-4 w-4" />Print Proof of Income</button> : null}</div>
+                    {canOpenProofWorkspace ? <button type="button" onClick={() => handlePrintProof(seller)} className="inline-flex min-h-9 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-black text-slate-700 hover:bg-slate-50">
+                      {canPrint ? <FiPrinter className="h-4 w-4" /> : <FiEye className="h-4 w-4" />}
+                      {canPrint ? 'Print Proof of Income' : 'View Proof of Income'}
+                    </button> : null}</div>
                 </div>
               );
             })}

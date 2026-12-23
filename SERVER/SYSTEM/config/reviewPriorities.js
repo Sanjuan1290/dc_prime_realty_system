@@ -7,6 +7,7 @@ export const REVIEW_ACTION_PRIORITIES = Object.freeze({
   'payment.create_with_penalty_waiver': 'high',
   'payment.full_settlement_charge_review': 'high',
   'payment.edit': 'high',
+  'soa.penalty_policy': 'high',
   'payment.void': 'high',
   'payment.lmf_waiver': 'high',
   'payment.penalty_extension.create': 'high',

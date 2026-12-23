@@ -70,6 +70,20 @@ test('current balances handle no payments, reservation-only cash, overdue partia
   assert.equal(shorterRange.collectionRows.reduce((sum, row) => sum + row.collected_amount, 0), 70000);
 });
 
+test('cash received includes interest and penalties while only principal reduces the lot balance', () => {
+  const date = '2026-04-01';
+  const [account] = [{ account_id: 1, current_account_id: 1, account_status: 'active',
+    lot_project_listing_tcp: 530000, reservation_date: '2026-01-01' }];
+  const [payment] = [{ account_id: 1, paid_on: date, payment_count: 1,
+    cash: 10127.12, interest: 100, penalty: 38.24 }];
+  const report = buildAccountReportLedger([account], [payment], { from: date, to: date, groupBy: 'day' },
+    [{ period: date, date }], date);
+  assert.equal(report.net, 520011.12);
+  assert.equal(report.balanceRows[0].outstandingValue, 520011.12);
+  assert.equal(report.collectionRows[0].collected_amount, 10127.12);
+  assert.equal(report.collectionRows[0].principal_amount, 9988.88);
+});
+
 test('commission balances reconcile live stages and deduplicate legacy archive snapshots', async () => {
   const live = { lot_project_commission_id: 1, gross_commission_amount: 100000, released_commission_amount: 20000 };
   const archived = { lot_project_commission_id: 2, gross_commission_amount: 10000 };

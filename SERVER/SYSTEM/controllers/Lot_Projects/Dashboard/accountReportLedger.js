@@ -1,4 +1,4 @@
-import { getComputedSoaTerms, plainDate, tableExists } from '../_shared/lotProject.shared.js';
+import { getComputedSoaTerms, getLatestActiveScheduleGenerationPredicate, getListingPenaltySnapshots, plainDate, tableExists } from '../_shared/lotProject.shared.js';
 import { reconcileCommission } from '../../../services/commissionReconciliation.service.js';
 
 const cents = (value) => Math.round(Number(value || 0) * 100);
@@ -28,7 +28,7 @@ export const loadProjectAccountReportLedger = async (connection, projectId, toda
     `SELECT COALESCE(p.lot_project_account_id,a.lot_project_account_id) AS account_id,
        p.lot_project_payment_date AS paid_on, COUNT(*) AS payment_count,
        SUM(p.lot_project_payment_amount) AS cash,
-       SUM(CASE WHEN p.lot_project_payment_type='downpayment' THEN p.lot_project_payment_amount ELSE 0 END) AS downpayment
+       SUM(CASE WHEN p.lot_project_payment_type IN ('downpayment', 'down_payment') THEN p.lot_project_payment_amount ELSE 0 END) AS downpayment
      FROM lot_project_payments p
      LEFT JOIN lot_project_accounts a ON p.lot_project_account_id IS NULL
        AND a.lot_project_client_profile_id=p.lot_project_client_profile_id AND a.lot_project_id=p.lot_project_id
@@ -36,6 +36,42 @@ export const loadProjectAccountReportLedger = async (connection, projectId, toda
      GROUP BY COALESCE(p.lot_project_account_id,a.lot_project_account_id),p.lot_project_payment_date
      ORDER BY p.lot_project_payment_date`, [projectId, today],
   );
+  if (payments.length && await tableExists(connection, 'lot_project_payment_allocations')) {
+    const [schedules] = await connection.query(
+      `SELECT s.*, a.lot_project_account_id AS report_account_id
+       FROM lot_project_payment_schedules s
+       JOIN lot_project_accounts a ON a.lot_project_client_profile_id = s.lot_project_client_profile_id
+         AND a.lot_project_id = s.lot_project_id AND a.lot_project_listing_id = s.lot_project_listing_id
+         AND (s.lot_project_account_id IS NULL OR a.lot_project_account_id = s.lot_project_account_id)
+       WHERE s.lot_project_id = ?
+         AND (a.account_status IN ('cancelled', 'deletion_pending') OR (${getLatestActiveScheduleGenerationPredicate('s')}))
+         AND EXISTS (SELECT 1 FROM lot_project_payment_allocations allocation
+           WHERE allocation.lot_project_payment_schedule_id = s.lot_project_payment_schedule_id)`,
+      [projectId]
+    );
+    const byAccount = new Map(accounts.map(account => [String(account.account_id), account]));
+    const bySchedule = new Map(schedules.map(row => [
+      Number(row.lot_project_payment_schedule_id), byAccount.get(String(row.report_account_id)),
+    ]));
+    const byDay = new Map(payments.map(row => [`${row.account_id}:${day(row.paid_on)}`, row]));
+    const remainingInterest = new Map(schedules.map(row => [row.lot_project_payment_schedule_id, cents(row.interest_amount)]));
+    await getListingPenaltySnapshots(connection, projectId, null, {}, schedules, today, {
+      clientProfilesBySchedule: bySchedule,
+      onPaymentAllocation: (schedule, allocation, penalty) => {
+        const row = byDay.get(`${schedule.report_account_id}:${day(allocation.payment_date)}`);
+        if (!row) return;
+        const scheduleId = schedule.lot_project_payment_schedule_id;
+        const paidPenalty = cents(penalty);
+        const interest = Math.min(remainingInterest.get(scheduleId), Math.max(cents(allocation.applied_amount) - paidPenalty, 0));
+        remainingInterest.set(scheduleId, remainingInterest.get(scheduleId) - interest);
+        row.penalty = amount(cents(row.penalty) + paidPenalty);
+        row.interest = amount(cents(row.interest) + interest);
+        if (['downpayment', 'down_payment'].includes(allocation.lot_project_payment_type)) {
+          row.downpayment = amount(Math.max(cents(row.downpayment) - paidPenalty - interest, 0));
+        }
+      },
+    });
+  }
   return { accounts, payments };
 };
 
@@ -50,8 +86,11 @@ export function buildAccountReportLedger(accounts, payments, { from, to, groupBy
     const date = day(row.paid_on);
     if (!date || date < from || date > to) continue;
     const bucket = groupBy === 'month' ? date.slice(0, 7) : date;
-    const entry = period.get(bucket) || { period: bucket, collected_amount: 0, collection_count: 0 };
+    const entry = period.get(bucket) || { period: bucket, collected_amount: 0, principal_amount: 0, interest_amount: 0, penalty_amount: 0, collection_count: 0 };
     entry.collected_amount += cents(row.cash);
+    entry.interest_amount += cents(row.interest);
+    entry.penalty_amount += cents(row.penalty);
+    entry.principal_amount += Math.max(cents(row.cash) - cents(row.interest) - cents(row.penalty), 0);
     entry.collection_count += Number(row.payment_count || 0);
     period.set(bucket, entry);
   }
@@ -95,7 +134,7 @@ export function buildAccountReportLedger(accounts, payments, { from, to, groupBy
       if (!date || (end && date >= end)) continue;
       const effective = date < start ? start : date;
       const event = events.get(effective) || { cash: 0, downpayment: 0, waiver: 0 };
-      event.cash += cents(row.cash);
+      event.cash += Math.max(cents(row.cash) - cents(row.penalty) - cents(row.interest), 0);
       event.downpayment += cents(row.downpayment);
       events.set(effective, event);
     }
@@ -125,11 +164,15 @@ export function buildAccountReportLedger(accounts, payments, { from, to, groupBy
       gross += Math.max(tcp - cash - waived, 0);
       net += remaining;
     }
-    const historicalCash = cancelled ? cents(account.cash_collected_at_cancellation) : cash;
+    const historicalCash = cancelled ? cents(account.cash_collected_at_cancellation)
+      : accountPayments.reduce((total, row) => total + cents(row.cash), 0);
     const historicalDiscount = cancelled ? earned(accountPayments.reduce((total, payment) =>
       day(payment.paid_on) <= cancelled ? total + cents(payment.downpayment) : total, 0)) : priorDiscount;
-    history.set(key, { cash: amount(historicalCash), discount: amount(historicalDiscount),
-      progress: tcp > 0 ? Math.min(100, (historicalCash + historicalDiscount) * 100 / tcp) : 0 });
+    const principal = cancelled ? Math.max(historicalCash - accountPayments.reduce((total, row) =>
+      day(row.paid_on) <= cancelled ? total + cents(row.penalty) + cents(row.interest) : total, 0), 0) : cash;
+    history.set(key, { cash: amount(historicalCash), principal: amount(principal), discount: amount(historicalDiscount),
+      balance: amount(Math.max(tcp - principal - waived - historicalDiscount, 0)),
+      progress: tcp > 0 ? Math.min(100, (principal + historicalDiscount) * 100 / tcp) : 0 });
   }
   const events = [...adjustments].sort(([left], [right]) => left.localeCompare(right));
   let index = 0;
@@ -140,7 +183,10 @@ export function buildAccountReportLedger(accounts, payments, { from, to, groupBy
   });
   return {
     history, balanceRows, gross: amount(gross), net: amount(net), currentDiscount: amount(gross - net), refunds: amount(refund),
-    collectionRows: [...period.values()].map((row) => ({ ...row, collected_amount: amount(row.collected_amount) })),
+    collectionRows: [...period.values()].map((row) => ({
+      ...row, collected_amount: amount(row.collected_amount), principal_amount: amount(row.principal_amount),
+      interest_amount: amount(row.interest_amount), penalty_amount: amount(row.penalty_amount),
+    })),
     discountRows: [...discounts].map(([bucket, discount]) => ({ period: bucket, discount_amount: amount(discount) })),
   };
 }

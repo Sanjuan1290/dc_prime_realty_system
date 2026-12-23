@@ -198,7 +198,7 @@ export const releaseNetworkCompanyProfit = async (req, res) => {
       const status = companyProfitStageStatus(release.release_status, profit.account_status, source?.release_status);
       return res.status(409).json({ success: false, message: `Company Profit stage: ${status}. Review the corresponding seller milestone.` });
     }
-    if (profit.account_status === 'cancelled' && release.release_stage === 'Retention' && source.release_status !== 'Released') {
+    if (release.release_stage === 'Retention' && source.release_status !== 'Released') {
       const sourceMilestone = await loadSellerReleaseForBatch(connection, {
         releaseId: source.lot_project_commission_release_id,
         commissionId: source.lot_project_commission_id,

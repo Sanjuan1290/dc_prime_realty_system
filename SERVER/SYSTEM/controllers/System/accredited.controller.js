@@ -4,6 +4,7 @@ import { validateReleaseReceiptDetails } from '../../services/releaseReceiptDeta
 import { db } from '../../db/connect.js';
 import { writeAuditLog } from './auditLogs.controller.js';
 import { getAuthenticatedUser, tableExists, todayDateOnly } from '../Lot_Projects/_shared/lotProject.shared.js';
+import { getAccessibleProjectIds } from '../../services/projectAccess.service.js';
 import { PERMISSIONS, roleHasPermission } from '../../config/permissions.js';
 
 const getErrorMessage = (error) => {
@@ -319,7 +320,8 @@ export const getAccredited = async (req, res) => {
       [...params, limit, offset]
     );
 
-    const hydratedRows = await hydrateSellerDocuments(await hydrateSellerRates(rows));
+    const ratedRows = await hydrateSellerRates(rows);
+    const hydratedRows = await getAccessibleProjectIds(req.authUser) === null ? await hydrateSellerDocuments(ratedRows) : ratedRows;
 
     const [summaryRows] = await db.query(`
       SELECT
@@ -397,6 +399,9 @@ export const uploadAccreditedSellerProofOfIncome = async (req, res) => {
   try {
     const user = await getAuthenticatedUser(req);
     if (!user) return res.status(401).json({ message: 'Please login before uploading proof of income.' });
+    if (await getAccessibleProjectIds(user, connection) !== null) {
+      return res.status(403).json({ message: 'Use a project receipt to upload signed Proof of Income.' });
+    }
 
     const sellerId = Number(req.params.sellerId || 0);
     const fileName = String(req.body.fileName || '').trim();
@@ -560,20 +565,23 @@ const ensureCommissionReceiptTables = async (connection = db) => {
   await connection.query(commissionReceiptItemTableSql);
 };
 
-const requireReceiptManager = async (req, res) => {
+const requireReceiptPermission = async (req, res, permission) => {
   const user = await getAuthenticatedUser(req);
   if (!user) {
-    res.status(401).json({ message: 'Please login before managing proof of income receipts.' });
+    res.status(401).json({ message: 'Please login before accessing proof of income.' });
     return null;
   }
 
-  if (!roleHasPermission(user, PERMISSIONS.SYSTEM_ACCREDITED_UPLOAD_PROOF)) {
-    res.status(403).json({ message: 'You do not have permission to manage proof of income receipts.' });
+  if (!roleHasPermission(user, permission)) {
+    res.status(403).json({ message: 'You do not have permission for this Proof of Income action.' });
     return null;
   }
 
   return user;
 };
+
+const projectFilter = (column, projectIds) => projectIds === null ? '' : projectIds.length ? `AND ${column} IN (?)` : 'AND 1 = 0';
+const projectParams = (projectIds) => projectIds?.length ? [projectIds] : [];
 
 const roundMoney = (value) => Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
 
@@ -721,7 +729,7 @@ export const summarizeSellerIncomeRangeRows = (entries = []) => {
   return summary;
 };
 
-export const buildSellerIncomeRangeQuery = (hasTransferredPayees = false, hasCombinations = false) => `
+export const buildSellerIncomeRangeQuery = (hasTransferredPayees = false, hasCombinations = false, projectIds = null) => `
   SELECT income_rows.*, project.lot_project_slug${hasCombinations ? ', combined_lots.members AS combination_members' : ''}
   FROM (
     SELECT
@@ -836,6 +844,7 @@ export const buildSellerIncomeRangeQuery = (hasTransferredPayees = false, hasCom
     ON package_account.account_id = income_rows.lot_project_account_id
   LEFT JOIN lot_project_listing_combinations combined_lots
     ON combined_lots.id = package_account.combination_id AND combined_lots.project_id = income_rows.lot_project_id` : ''}
+  WHERE 1 = 1 ${projectFilter('income_rows.lot_project_id', projectIds)}
   ORDER BY income_rows.actual_release_date ASC,
     income_rows.lot_project_name ASC,
     income_rows.lot_project_listing_unit_id ASC,
@@ -963,7 +972,7 @@ const getSellerReceiptIdentity = async (connection, sellerId) => {
   return rows[0] || null;
 };
 
-const loadSellerReceiptData = async (connection, sellerId) => {
+const loadSellerReceiptData = async (connection, sellerId, projectIds) => {
   const seller = await getSellerReceiptIdentity(connection, sellerId);
   if (!seller) return null;
 
@@ -1018,11 +1027,12 @@ const loadSellerReceiptData = async (connection, sellerId) => {
         )
         AND r.release_status = 'Released'
         AND receipt_item.lot_project_commission_receipt_item_id IS NULL
+        ${projectFilter('c.lot_project_id', projectIds)}
       ORDER BY r.actual_release_date ASC,
         FIELD(r.release_stage, '1st Release', '2nd Release', '3rd Release', '4th Release', 'Retention') ASC,
         r.lot_project_commission_release_id ASC
     `,
-    [sellerId, sellerId]
+    [sellerId, sellerId, ...projectParams(projectIds)]
   );
 
   const groupMap = new Map();
@@ -1112,9 +1122,10 @@ const loadSellerReceiptData = async (connection, sellerId) => {
       ${signedReceiptJoin}
       LEFT JOIN users creator ON creator.id = receipt.created_by_user_id
       WHERE receipt.accredited_seller_id = ?
+        ${projectFilter('receipt.lot_project_id', projectIds)}
       ORDER BY receipt.receipt_date DESC, receipt.lot_project_commission_receipt_id DESC
     `,
-    [sellerId]
+    [sellerId, ...projectParams(projectIds)]
   );
 
   let itemRows = [];
@@ -1142,6 +1153,10 @@ const loadSellerReceiptData = async (connection, sellerId) => {
           ON r.lot_project_commission_release_id = item.lot_project_commission_release_id
         INNER JOIN lot_project_commissions c
           ON c.lot_project_commission_id = r.lot_project_commission_id
+        INNER JOIN lot_project_commission_receipts receipt
+          ON receipt.lot_project_commission_receipt_id = item.lot_project_commission_receipt_id
+          AND receipt.lot_project_commission_id = c.lot_project_commission_id
+          AND receipt.lot_project_id = c.lot_project_id
         WHERE item.lot_project_commission_receipt_id IN (${receiptIds.map(() => '?').join(', ')})
         ORDER BY item.lot_project_commission_receipt_id DESC,
           FIELD(r.release_stage, '1st Release', '2nd Release', '3rd Release', '4th Release', 'Retention') ASC
@@ -1190,6 +1205,7 @@ const loadSellerReceiptData = async (connection, sellerId) => {
         FROM lot_project_archived_commission_releases archived
         WHERE archived.accredited_seller_id = ?
           AND archived.source_commission_receipt_id IS NOT NULL
+          ${projectFilter('archived.lot_project_id', projectIds)}
         GROUP BY
           archived.source_commission_receipt_id,
           archived.source_commission_id,
@@ -1206,7 +1222,7 @@ const loadSellerReceiptData = async (connection, sellerId) => {
           archived.gross_commission_amount
         ORDER BY receipt_date DESC, lot_project_commission_receipt_id DESC
       `,
-      [sellerId]
+      [sellerId, ...projectParams(projectIds)]
     );
 
     [archivedItemRows] = await connection.query(
@@ -1229,10 +1245,11 @@ const loadSellerReceiptData = async (connection, sellerId) => {
         FROM lot_project_archived_commission_releases archived
         WHERE archived.accredited_seller_id = ?
           AND archived.source_commission_receipt_id IS NOT NULL
+          ${projectFilter('archived.lot_project_id', projectIds)}
         ORDER BY archived.source_commission_receipt_id DESC,
           FIELD(archived.release_stage, '1st Release', '2nd Release', '3rd Release', '4th Release', 'Retention') ASC
       `,
-      [sellerId]
+      [sellerId, ...projectParams(projectIds)]
     );
   }
 
@@ -1255,16 +1272,20 @@ const loadSellerReceiptData = async (connection, sellerId) => {
 export const getAccreditedSellerProofOfIncomeData = async (req, res) => {
   const connection = await db.getConnection();
   try {
-    const user = await requireReceiptManager(req, res);
+    const user = await requireReceiptPermission(req, res, PERMISSIONS.SYSTEM_ACCREDITED_VIEW);
     if (!user) return;
+    if (req.query?.purpose === 'print' && !roleHasPermission(user, PERMISSIONS.SYSTEM_ACCREDITED_PRINT)) {
+      return res.status(403).json({ message: 'You do not have permission to print Proof of Income.' });
+    }
 
     const sellerId = Number(req.params.sellerId || 0);
     if (!sellerId) return res.status(400).json({ message: 'Seller id is required.' });
 
     await ensureCommissionReceiptTables(connection);
-    const data = await loadSellerReceiptData(connection, sellerId);
+    const data = await loadSellerReceiptData(connection, sellerId, await getAccessibleProjectIds(user, connection));
     if (!data) return res.status(404).json({ message: 'Accredited seller not found.' });
 
+    res.set?.('Cache-Control', 'private, no-store');
     return res.json({ success: true, data });
   } catch (error) {
     return res.status(500).json({ message: getErrorMessage(error) });
@@ -1277,7 +1298,7 @@ export const getAccreditedSellerIncomeRangeReport = async (req, res) => {
   const connection = await db.getConnection();
 
   try {
-    const user = await requireReceiptManager(req, res);
+    const user = await requireReceiptPermission(req, res, PERMISSIONS.SYSTEM_ACCREDITED_VIEW);
     if (!user) return;
 
     const sellerId = Number(req.params.sellerId || 0);
@@ -1292,8 +1313,9 @@ export const getAccreditedSellerIncomeRangeReport = async (req, res) => {
     const hasTransferredPayees = await tableExists(connection, 'lot_project_transferred_release_payees');
     const hasCombinations = await tableExists(connection, 'lot_project_combination_accounts')
       && await tableExists(connection, 'lot_project_listing_combinations');
+    const projectIds = await getAccessibleProjectIds(user, connection);
     const [rows] = await connection.query(
-      buildSellerIncomeRangeQuery(hasTransferredPayees, hasCombinations),
+      buildSellerIncomeRangeQuery(hasTransferredPayees, hasCombinations, projectIds),
       [
         sellerId,
         sellerId,
@@ -1303,12 +1325,14 @@ export const getAccreditedSellerIncomeRangeReport = async (req, res) => {
         sellerId,
         range.startDate,
         range.endDate,
+        ...projectParams(projectIds),
       ]
     );
 
     const entries = rows.map(mapSellerIncomeRangeRow);
     const summary = summarizeSellerIncomeRangeRows(entries);
 
+    res.set?.('Cache-Control', 'private, no-store');
     return res.json({
       success: true,
       data: {
@@ -1330,7 +1354,7 @@ export const createAccreditedSellerProofOfIncomeReceipt = async (req, res) => {
   const connection = await db.getConnection();
 
   try {
-    const user = await requireReceiptManager(req, res);
+    const user = await requireReceiptPermission(req, res, PERMISSIONS.SYSTEM_ACCREDITED_UPLOAD_PROOF);
     if (!user) return;
 
     const sellerId = Number(req.params.sellerId || 0);
@@ -1410,6 +1434,11 @@ export const createAccreditedSellerProofOfIncomeReceipt = async (req, res) => {
 
     if (releaseRows.length !== releaseIds.length) {
       throw Object.assign(new Error('One or more selected commission releases no longer exist.'), { statusCode: 400 });
+    }
+
+    const projectIds = await getAccessibleProjectIds(user, connection);
+    if (projectIds !== null && releaseRows.some(row => !projectIds.includes(Number(row.lot_project_id)))) {
+      throw Object.assign(new Error('You do not have access to this project.'), { statusCode: 403 });
     }
 
     const actualReleaseDates = releaseRows
@@ -1524,7 +1553,7 @@ export const createAccreditedSellerProofOfIncomeReceipt = async (req, res) => {
 
     await connection.commit();
 
-    const data = await loadSellerReceiptData(connection, sellerId);
+    const data = await loadSellerReceiptData(connection, sellerId, projectIds);
     const receipt = data?.receipts?.find((item) => Number(item.receiptId) === Number(receiptResult.insertId));
 
     return res.status(201).json({

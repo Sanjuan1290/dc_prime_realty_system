@@ -6,6 +6,7 @@ import {
 } from '../controllers/Lot_Projects/_shared/lotProject.shared.js';
 
 import { calculateCommissionPaymentProgress } from '../utils/commissionProgress.js';
+import { applyCombinedCommissionDocumentCounts } from './commissionDocumentRequirements.service.js';
 
 const toNumber = (value) => {
   const number = Number(value || 0);
@@ -55,6 +56,13 @@ const getDocumentCompletion = async (connection, context = {}) => {
   const clientProfileId = Number(context.lot_project_client_profile_id || 0);
   if (!listingId || !clientProfileId || !(await tableExists(connection, 'lot_project_listing_documents'))) {
     return { required: 0, completed: 0, complete: true };
+  }
+  const accountChecklist = { lot_project_account_id: context.lot_project_account_id };
+  await applyCombinedCommissionDocumentCounts(connection, [accountChecklist]);
+  if (accountChecklist.required_document_count !== undefined) {
+    const required = accountChecklist.required_document_count;
+    const completed = accountChecklist.completed_required_document_count;
+    return { required, completed, complete: completed >= required };
   }
 
   const [requiredRows] = await connection.query(

@@ -1,4 +1,5 @@
 import { makeCommissionCashReference } from '../../../services/commissionCashReference.js';
+import { applyCombinedCommissionDocumentCounts } from '../../../services/commissionDocumentRequirements.service.js';
 import { buildSellerCommissionReleaseSnapshots } from '../../../services/commissionReleaseReviewSnapshot.service.js';
 import { validateReleaseReceiptDetails } from '../../../services/releaseReceiptDetails.js';
 import { findCombinationAccountIds, loadProjectCombinationUnits } from '../_shared/listingCombinations.js';
@@ -764,6 +765,7 @@ const recomputeCommissionFromReleases = async (connection, commissionId, lotProj
       SELECT
         c.*,
         account.account_status,
+        account.lot_project_account_id AS buyer_account_id,
         ${effectiveTcpSql} AS lot_project_listing_tcp,
         COALESCE(payment_summary.total_paid, 0) AS total_paid,
         ${actualRemainingBalanceSql} AS actual_remaining_balance,
@@ -798,6 +800,7 @@ const recomputeCommissionFromReleases = async (connection, commissionId, lotProj
 
   const commission = commissionRows[0];
   if (!commission) return null;
+  await applyCombinedCommissionDocumentCounts(connection, commissionRows);
 
   const [releaseRows] = await connection.query(
     `
@@ -1010,6 +1013,7 @@ export const getLotProjectCommissions = async (req, res) => {
       params
     );
 
+    await applyCombinedCommissionDocumentCounts(connection, rows);
     await syncReleaseStatuses(connection, rows);
     const releasesByCommission = await loadReleaseMilestones(connection, rows, releaseDateInfo);
     const records = rows.map(row => mapCommissionRow(row, releasesByCommission.get(row.lot_project_commission_id) || [],
@@ -1072,6 +1076,7 @@ const loadSellerRelease = async (connection, { releaseId, stage, commissionId, a
             c.payment_percent,
             l.lot_project_listing_unit_id,
             account.account_status,
+            account.lot_project_account_id AS buyer_account_id,
             cp.buyer_full_name,
             cp.soa_starting_date,
             COALESCE(cp.soa_is_historical_entry, 0) AS soa_is_historical_entry,
@@ -1111,6 +1116,7 @@ const loadSellerRelease = async (connection, { releaseId, stage, commissionId, a
           FOR UPDATE
         `, [...(scopeHistoricalPayments ? [accountId] : []), ...(historicalDate ? [historicalDate] : []), commissionId, projectId,
     ...(releaseId ? [releaseId] : [stage, accountId])]);
+  await applyCombinedCommissionDocumentCounts(connection, rows);
   return rows[0] || null;
 };
 

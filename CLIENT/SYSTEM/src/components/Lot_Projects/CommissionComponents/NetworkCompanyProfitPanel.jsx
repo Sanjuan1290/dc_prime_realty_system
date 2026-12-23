@@ -33,7 +33,7 @@ export const NetworkProfitAcknowledgement = ({ profit, stage, onClose }) => {
   return <CommissionReceiptPreview onClose={onClose} {...buildNetworkProfitAcknowledgment(profit, stage)} />
 }
 
-export default function NetworkCompanyProfitPanel({ projectSlug, canRelease = false, canUnhold = false, embedded = false, profitRecord = null, sellers = [], paymentPercent = 0, cancellationPayments, tcp }) {
+export default function NetworkCompanyProfitPanel({ projectSlug, canRelease = false, canUnhold = false, canPrint = false, embedded = false, profitRecord = null, sellers = [], paymentPercent = 0, cancellationPayments, tcp }) {
   const queryClient = useQueryClient()
   const [releaseChoice, setReleaseChoice] = useState(null)
   const [method, setMethod] = useState('bank_transfer')
@@ -142,7 +142,7 @@ export default function NetworkCompanyProfitPanel({ projectSlug, canRelease = fa
                         </button>
                       ) : null}
                       {stage.status === 'Released' ? <>
-                        <button type="button" onClick={() => setPrintChoice({ profit: profitRecord, stage })} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-black"><FiPrinter className="mr-1 inline"/>Print Acknowledgment</button>
+                        {canPrint && <button type="button" onClick={() => setPrintChoice({ profit: profitRecord, stage })} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-black"><FiPrinter className="mr-1 inline"/>Print Acknowledgment</button>}
                         <button type="button" onClick={() => setSignedChoice({ profit: profitRecord, stage })} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-black"><FiFileText className="mr-1 inline"/>Signed Company Receipt</button>
                       </> : canRelease && (stage.canRelease || stage.awaitingReleaseDate) ?
                         <button type="button" disabled={!stage.canRelease} title={!stage.canRelease ? `Next scheduled release: ${profitRecord.releaseDateInfo?.nextReleaseDate || '-'}` : undefined} onClick={() => { setReleaseChoice({ profit: profitRecord, stage }); setReceiptDetails(emptyReleaseReceipt()); setReceiptError(''); setNotice(null) }} className="rounded-lg bg-blue-700 px-3 py-1.5 font-black text-white disabled:cursor-not-allowed disabled:bg-slate-300">Release</button>
@@ -170,7 +170,7 @@ export default function NetworkCompanyProfitPanel({ projectSlug, canRelease = fa
               {stage.status === 'Released' ? 'Completed' : stage.status !== 'Pending' ? stage.status : stage.canRelease ? 'Eligible' : stage.awaitingReleaseDate ? 'Awaiting Release Date' : 'Pending'}
             </p>
             {stage.status === 'Released' ? <div className="mt-2 flex flex-wrap gap-1">
-              <button type="button" onClick={() => setPrintChoice({ profit, stage })} className="rounded border bg-white px-2 py-1 text-xs font-bold"><FiPrinter className="mr-1 inline"/>Print</button>
+              {canPrint && <button type="button" onClick={() => setPrintChoice({ profit, stage })} className="rounded border bg-white px-2 py-1 text-xs font-bold"><FiPrinter className="mr-1 inline"/>Print</button>}
               <button type="button" onClick={() => setSignedChoice({ profit, stage })} className="rounded border bg-white px-2 py-1 text-xs font-bold"><FiFileText className="mr-1 inline"/>Signed Company Receipt</button>
             </div> : canRelease && (stage.canRelease || stage.awaitingReleaseDate) ? <button type="button" disabled={!stage.canRelease} title={!stage.canRelease ? `Next scheduled release: ${profit.releaseDateInfo?.nextReleaseDate || '-'}` : undefined} onClick={() => { setReleaseChoice({ profit, stage }); setReceiptDetails(emptyReleaseReceipt()); setReceiptError(''); setNotice(null) }} className="mt-2 rounded bg-blue-700 px-3 py-1.5 text-xs font-bold text-white disabled:cursor-not-allowed disabled:bg-slate-300">Release</button> : null}
           </div>)}

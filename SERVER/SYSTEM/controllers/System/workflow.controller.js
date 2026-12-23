@@ -8,6 +8,7 @@ import { AUDIT_CASE_SEVERITIES } from '../../config/reviewPriorities.js';
 import { priorityActionsFor, protectedRequestAccess, validatePriorityChange } from '../../services/reviewPriority.service.js';
 import { priorityCountColumns, priorityCountsFrom, reviewActionOptions, reviewQueueFilters, reviewSubmissionOrder } from '../../services/reviewQueueFilters.service.js';
 import { approveProtectedChange } from '../../services/protectedChange.service.js';
+import { applyApprovedSoaPenaltyPolicy } from '../Lot_Projects/ListingProfile/PaymentsSOA.controller.js';
 import { notifyCorrectionOwners, resolveAuditCaseWithNotes, findNoEditAuditResolution } from '../../services/auditCaseWorkflow.service.js';
 import { getAuditCorrectionRole, canApplyAuditCaseCorrection } from '../../services/auditCaseAuthorization.service.js';
 import { getReviewActionLabel, REVIEW_ACTIONS } from '../../config/reviewActions.js';
@@ -1009,6 +1010,13 @@ export const reviewProtectedChangeRequest = async (req,res) => {
   try{
     const decision=String(req.body?.decision||'').trim().toLowerCase(); if(!['approve','reject','return'].includes(decision))return res.status(400).json({message:'Decision must be approve, reject or return.'});
     await connection.beginTransaction(); const row=await approveProtectedChange(connection,{requestId:req.params.requestId,actor:req.authUser,approve:decision==='approve',decision,note:req.body?.note});
+    if (row.status === 'approved' && row.action_key === 'soa.penalty_policy') {
+      await applyApprovedSoaPenaltyPolicy(connection, req, row);
+      await connection.commit();
+      return res.json({ message: 'Penalty settings applied and sent to the Auditor.', data: {
+        requestId: row.protected_change_request_id, requestNumber: row.request_number, status: 'used',
+      } });
+    }
     await connection.commit(); return res.json({message:`Protected change ${row.status}.`,data:{requestId:row.protected_change_request_id,requestNumber:row.request_number,status:row.status}});
   }catch(error){try{await connection.rollback()}catch{}return res.status(error.statusCode||500).json({code:error.code,message:errorMessage(error)});}finally{connection.release();}
 };

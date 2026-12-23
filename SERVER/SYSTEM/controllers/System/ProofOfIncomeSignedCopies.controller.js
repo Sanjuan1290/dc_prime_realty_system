@@ -26,6 +26,8 @@ import {
   resolveProjectStorageCode,
 } from '../../services/storageCodes.service.js';
 
+import { canAccessProject } from '../../services/projectAccess.service.js';
+
 const clean = (value) => String(value ?? '').trim();
 
 const normalizeUploadedFile = (body = {}) => {
@@ -45,20 +47,20 @@ const normalizeUploadedFile = (body = {}) => {
   };
 };
 
-const requireManager = async (req, res) => {
+const requireReceiptPermission = async (req, res, permission) => {
   const user = await getAuthenticatedUser(req);
   if (!user) {
-    res.status(401).json({ message: 'Please login before managing signed Proof of Income copies.' });
+    res.status(401).json({ message: 'Please login before accessing signed Proof of Income copies.' });
     return null;
   }
-  if (!roleHasPermission(user, PERMISSIONS.SYSTEM_ACCREDITED_UPLOAD_PROOF)) {
-    res.status(403).json({ message: 'You do not have permission to manage signed Proof of Income copies.' });
+  if (!roleHasPermission(user, permission)) {
+    res.status(403).json({ message: 'You do not have permission for this signed Proof of Income action.' });
     return null;
   }
   return user;
 };
 
-const getContext = async (connection, sellerId, receiptId) => {
+const getContext = async (connection, user, sellerId, receiptId) => {
   if (!(await tableExists(connection, 'lot_project_commission_receipt_files'))) {
     return { errorStatus: 500, errorMessage: 'Signed Proof of Income migration is required.' };
   }
@@ -81,6 +83,7 @@ const getContext = async (connection, sellerId, receiptId) => {
       FROM lot_project_commission_receipts receipt
       INNER JOIN lot_project_commissions commission
         ON commission.lot_project_commission_id = receipt.lot_project_commission_id
+        AND commission.lot_project_id = receipt.lot_project_id
       INNER JOIN lot_projects project
         ON project.lot_project_id = receipt.lot_project_id
       INNER JOIN lot_project_listings listing
@@ -89,6 +92,8 @@ const getContext = async (connection, sellerId, receiptId) => {
         ON profile.lot_project_client_profile_id = receipt.lot_project_client_profile_id
       LEFT JOIN lot_project_accounts account
         ON account.lot_project_account_id = COALESCE(receipt.lot_project_account_id, commission.lot_project_account_id)
+        AND account.lot_project_id = receipt.lot_project_id
+        AND account.lot_project_client_profile_id = receipt.lot_project_client_profile_id
       WHERE receipt.lot_project_commission_receipt_id = ?
         AND receipt.accredited_seller_id = ?
         AND receipt.receipt_status = 'active'
@@ -99,6 +104,9 @@ const getContext = async (connection, sellerId, receiptId) => {
 
   const receipt = rows[0];
   if (!receipt) return { errorStatus: 404, errorMessage: 'Proof of Income receipt not found.' };
+  if (!(await canAccessProject(user, receipt.lot_project_id, connection))) {
+    return { errorStatus: 403, errorMessage: 'You do not have access to this project.' };
+  }
   receipt.resolved_account_id = Number(receipt.lot_project_account_id || receipt.commission_account_id || 0);
   if (!receipt.resolved_account_id || !clean(receipt.account_reference)) {
     return { errorStatus: 409, errorMessage: 'This Proof of Income receipt is not linked to a valid buyer account. Repair the account relationship before uploading a signed copy.' };
@@ -144,12 +152,12 @@ const mapSignedCopy = (sellerId, receiptId, row = {}) => row?.lot_project_commis
 export const getAccreditedSellerProofOfIncomeSignedCopy = async (req, res) => {
   const connection = await db.getConnection();
   try {
-    const user = await requireManager(req, res);
+    const user = await requireReceiptPermission(req, res, PERMISSIONS.SYSTEM_ACCREDITED_VIEW);
     if (!user) return;
     const sellerId = Number(req.params.sellerId || 0);
     const receiptId = Number(req.params.receiptId || 0);
     if (!sellerId || !receiptId) return res.status(400).json({ message: 'Seller id and receipt id are required.' });
-    const context = await getContext(connection, sellerId, receiptId);
+    const context = await getContext(connection, user, sellerId, receiptId);
     if (context.errorStatus) return res.status(context.errorStatus).json({ message: context.errorMessage });
     const file = await recheckPendingMalwareScan(connection, 'seller_receipt', await getActiveFile(connection, receiptId), req);
     return res.json({
@@ -177,12 +185,12 @@ export const getAccreditedSellerProofOfIncomeSignedCopy = async (req, res) => {
 export const createAccreditedSellerProofOfIncomeSignedCopyUploadSignature = async (req, res) => {
   const connection = await db.getConnection();
   try {
-    const user = await requireManager(req, res);
+    const user = await requireReceiptPermission(req, res, PERMISSIONS.SYSTEM_ACCREDITED_UPLOAD_PROOF);
     if (!user) return;
     const sellerId = Number(req.params.sellerId || 0);
     const receiptId = Number(req.params.receiptId || 0);
     if (!sellerId || !receiptId) return res.status(400).json({ message: 'Seller id and receipt id are required.' });
-    const context = await getContext(connection, sellerId, receiptId);
+    const context = await getContext(connection, user, sellerId, receiptId);
     if (context.errorStatus) return res.status(context.errorStatus).json({ message: context.errorMessage });
 
     const file = validateDocumentUploadRequest(req.body || {});
@@ -250,12 +258,12 @@ export const createAccreditedSellerProofOfIncomeSignedCopyUploadSignature = asyn
 export const saveAccreditedSellerProofOfIncomeSignedCopy = async (req, res) => {
   const connection = await db.getConnection();
   try {
-    const user = await requireManager(req, res);
+    const user = await requireReceiptPermission(req, res, PERMISSIONS.SYSTEM_ACCREDITED_UPLOAD_PROOF);
     if (!user) return;
     const sellerId = Number(req.params.sellerId || 0);
     const receiptId = Number(req.params.receiptId || 0);
     if (!sellerId || !receiptId) return res.status(400).json({ message: 'Seller id and receipt id are required.' });
-    const context = await getContext(connection, sellerId, receiptId);
+    const context = await getContext(connection, user, sellerId, receiptId);
     if (context.errorStatus) return res.status(context.errorStatus).json({ message: context.errorMessage });
 
     const file = normalizeUploadedFile(req.body || {});
@@ -389,12 +397,12 @@ export const saveAccreditedSellerProofOfIncomeSignedCopy = async (req, res) => {
 export const getAccreditedSellerProofOfIncomeSignedCopyAccessUrl = async (req, res) => {
   const connection = await db.getConnection();
   try {
-    const user = await requireManager(req, res);
+    const user = await requireReceiptPermission(req, res, PERMISSIONS.SYSTEM_ACCREDITED_VIEW);
     if (!user) return;
     const sellerId = Number(req.params.sellerId || 0);
     const receiptId = Number(req.params.receiptId || 0);
     if (!sellerId || !receiptId) return res.status(400).json({ message: 'Seller id and receipt id are required.' });
-    const context = await getContext(connection, sellerId, receiptId);
+    const context = await getContext(connection, user, sellerId, receiptId);
     if (context.errorStatus) return res.status(context.errorStatus).json({ message: context.errorMessage });
     const file = await recheckPendingMalwareScan(connection, 'seller_receipt', await getActiveFile(connection, receiptId), req);
     if (!file) return res.status(404).json({ message: 'Signed Proof of Income not found.' });
@@ -424,12 +432,12 @@ export const getAccreditedSellerProofOfIncomeSignedCopyAccessUrl = async (req, r
 export const getAccreditedSellerProofOfIncomeSignedCopyContent = async (req, res) => {
   const connection = await db.getConnection();
   try {
-    const user = await requireManager(req, res);
+    const user = await requireReceiptPermission(req, res, PERMISSIONS.SYSTEM_ACCREDITED_VIEW);
     if (!user) return;
     const sellerId = Number(req.params.sellerId || 0);
     const receiptId = Number(req.params.receiptId || 0);
     if (!sellerId || !receiptId) return res.status(400).json({ message: 'Seller id and receipt id are required.' });
-    const context = await getContext(connection, sellerId, receiptId);
+    const context = await getContext(connection, user, sellerId, receiptId);
     if (context.errorStatus) return res.status(context.errorStatus).json({ message: context.errorMessage });
     const file = await recheckPendingMalwareScan(connection, 'seller_receipt', await getActiveFile(connection, receiptId), req);
     if (!file) return res.status(404).json({ message: 'Signed Proof of Income not found.' });
@@ -457,12 +465,12 @@ export const deleteAccreditedSellerProofOfIncomeSignedCopy = async (req, res) =>
   const connection = await db.getConnection();
   let transactionStarted = false;
   try {
-    const user = await requireManager(req, res);
+    const user = await requireReceiptPermission(req, res, PERMISSIONS.SYSTEM_ACCREDITED_UPLOAD_PROOF);
     if (!user) return;
     const sellerId = Number(req.params.sellerId || 0);
     const receiptId = Number(req.params.receiptId || 0);
     if (!sellerId || !receiptId) return res.status(400).json({ message: 'Seller id and receipt id are required.' });
-    const context = await getContext(connection, sellerId, receiptId);
+    const context = await getContext(connection, user, sellerId, receiptId);
     if (context.errorStatus) return res.status(context.errorStatus).json({ message: context.errorMessage });
 
     await connection.beginTransaction();

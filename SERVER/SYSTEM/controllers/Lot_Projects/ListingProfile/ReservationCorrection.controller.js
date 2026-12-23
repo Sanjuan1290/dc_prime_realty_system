@@ -423,6 +423,11 @@ const normalizeTerms = (bundle, destinationListing, overrides = {}) => {
   }
 
   if (!terms.sellerId) throw Object.assign(new Error('The current reservation does not have a valid assigned seller.'), { statusCode: 409 })
+  if (terms.dailyPenaltyRate !== number(bundle.soa_penalty_rate_percent, 0.05)
+    || terms.penaltyGraceDays !== Math.max(0, Math.round(number(bundle.soa_penalty_grace_days, 0)))
+    || terms.penaltyEffectiveFrom !== dateOnly(bundle.soa_penalty_effective_from)) {
+    throw Object.assign(new Error('Request changes to penalty settings through Payments / SOA.'), { statusCode: 409 })
+  }
   if (terms.saleDiscountPercentage < 0 || terms.saleDiscountPercentage > 100) throw Object.assign(new Error('Sale discount percentage must be between 0 and 100.'), { statusCode: 400 })
   if (terms.dpDiscountPercentage < 0 || terms.dpDiscountPercentage > 100) throw Object.assign(new Error('Downpayment discount percentage must be between 0 and 100.'), { statusCode: 400 })
   if (dpDiscountAmount != null && (!Number.isFinite(dpDiscountAmount) || dpDiscountAmount < 0 || money(dpDiscountAmount) !== dpDiscountAmount)) throw Object.assign(new Error('Enter a non-negative peso discount with up to two decimal places.'), { statusCode: 400 })

@@ -79,6 +79,7 @@ import {
   reversePaymentAllocations,
   getPaymentById,
   getListingPenaltySnapshots,
+  calculateScheduleDailyPenalty,
   refreshListingPenaltyCache,
   getStoredScheduleType,
   todayDateOnly,
@@ -107,6 +108,12 @@ import {
   SENSITIVE_ACTION_CODE_EXPIRY_MINUTES,
   verifyAndConsumeSensitiveAction,
 } from '../../../services/sensitiveActionVerification.service.js';
+
+const isValidSoaPolicyDate = value => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+};
 
 const createHttpError = (statusCode, message) => {
   const error = new Error(message);
@@ -2179,8 +2186,8 @@ export const updateLotProjectListingPayment = async (req, res) => {
   }
 };
 
-export const updateLotProjectListingSoaTerms = async (req, res) => {
-  const connection = await db.getConnection();
+const saveLotProjectListingSoaTerms = async (req, res, approvedChange = null, approvalConnection = null) => {
+  const connection = approvalConnection || await db.getConnection();
   let transactionStarted = false;
 
   try {
@@ -2194,8 +2201,10 @@ export const updateLotProjectListingSoaTerms = async (req, res) => {
     if (!listingLookup) return res.status(400).json({ message: 'Listing id is required.' });
 
     const lookup = getListingLookupWhere(listingLookup);
-    await connection.beginTransaction();
-    transactionStarted = true;
+    if (!approvalConnection) {
+      await connection.beginTransaction();
+      transactionStarted = true;
+    }
 
     const [listingRows] = await connection.query(
       `
@@ -2259,11 +2268,16 @@ export const updateLotProjectListingSoaTerms = async (req, res) => {
       listing.soa_penalty_grace_days ??
       1
     );
-    const penaltyEffectiveFromRaw = req.body.penaltyEffectiveFrom ?? req.body.soa_penalty_effective_from;
+    const penaltyEffectiveFromRaw = Object.hasOwn(req.body, 'penaltyEffectiveFrom')
+      ? req.body.penaltyEffectiveFrom : req.body.soa_penalty_effective_from;
     const currentPenaltyEffectiveFrom = dateOrNull(listing.soa_penalty_effective_from);
     const penaltyEffectiveFrom = penaltyEffectiveFromRaw === undefined ? currentPenaltyEffectiveFrom : dateOrNull(penaltyEffectiveFromRaw);
+    const currentPenaltyMethod = String(listing.soa_penalty_calculation_method || 'none').toLowerCase();
+    const penaltyPolicyRequested = ['dailyPenaltyRate', 'soa_penalty_rate_percent', 'penaltyGraceDays',
+      'soa_penalty_grace_days', 'penaltyEffectiveFrom', 'soa_penalty_effective_from'].some(key => Object.hasOwn(req.body, key));
+    const penaltyMethod = penaltyPolicyRequested ? 'daily' : currentPenaltyMethod;
     if (penaltyEffectiveFromRaw !== undefined && penaltyEffectiveFromRaw !== null && String(penaltyEffectiveFromRaw).trim() !== '' &&
-        !/^\d{4}-\d{2}-\d{2}$/.test(String(penaltyEffectiveFromRaw).trim().slice(0, 10))) {
+        !isValidSoaPolicyDate(String(penaltyEffectiveFromRaw).trim())) {
       return res.status(400).json({ message: 'Penalty Effective From must be a valid date.' });
     }
     if (penaltyEffectiveFromRaw !== undefined && !(await columnExists(connection, 'lot_project_client_profiles', 'soa_penalty_effective_from'))) {
@@ -2281,8 +2295,9 @@ export const updateLotProjectListingSoaTerms = async (req, res) => {
       return res.status(400).json({ message: 'Downpayment terms must be zero or greater.' });
     }
 
-    if (!Number.isInteger(monthlyTerms) || monthlyTerms < 1) {
-      return res.status(400).json({ message: 'Monthly terms must be at least 1.' });
+    const minimumMonthlyTerms = listing.soa_mode_of_payment === 'cash' ? 0 : 1;
+    if (!Number.isInteger(monthlyTerms) || monthlyTerms < minimumMonthlyTerms) {
+      return res.status(400).json({ message: `Monthly terms must be at least ${minimumMonthlyTerms}.` });
     }
 
     if (annualInterestRate < 0) {
@@ -2315,11 +2330,11 @@ export const updateLotProjectListingSoaTerms = async (req, res) => {
       Number(isHistoricalEntry) !== Number(currentHistoricalEntry);
     const firstDueDateChanged = firstDueDate !== currentFirstDueDate;
     const structuralTermsChanged = otherStructuralTermsChanged || firstDueDateChanged;
-    const penaltyTermsChanged =
+    const penaltyTermsChanged = penaltyPolicyRequested && (
       !sameNumber(dailyPenaltyRate, listing.soa_penalty_rate_percent) ||
       Number(penaltyGraceDays) !== Number(listing.soa_penalty_grace_days ?? 0) ||
       String(penaltyEffectiveFrom || '') !== String(currentPenaltyEffectiveFrom || '') ||
-      String(listing.soa_penalty_calculation_method || 'daily').toLowerCase() !== 'daily';
+      penaltyMethod !== currentPenaltyMethod);
 
     if (firstDueDate !== currentFirstDueDate || isHistoricalEntry !== currentHistoricalEntry) {
       const today = todayDateOnly();
@@ -2340,6 +2355,120 @@ export const updateLotProjectListingSoaTerms = async (req, res) => {
 
     if (firstDueDateChanged && firstDueDateLocked) {
       return res.status(409).json({message: 'First Due Date cannot be changed after a downpayment or installment payment is recorded.'});
+    }
+
+    const updatedListing = {
+      ...listing,
+      soa_dp_discount_percentage: dpDiscountPercentage,
+      soa_dp_discount_amount: dpDiscountAmount,
+      soa_downpayment_percentage: downpaymentPercentage,
+      soa_downpayment_terms: downpaymentTerms,
+      soa_reservation_fee_applied_to_downpayment: reservationFeeAppliedToDownpayment ? 1 : 0,
+      soa_monthly_terms: monthlyTerms,
+      soa_annual_interest_rate: annualInterestRate,
+      soa_interest_rate_overridden: interestRateOverridden ? 1 : 0,
+      soa_first_due_date: firstDueDate,
+      soa_is_historical_entry: isHistoricalEntry ? 1 : 0,
+      soa_penalty_calculation_method: penaltyMethod,
+      soa_penalty_rate_percent: dailyPenaltyRate,
+      soa_penalty_grace_days: penaltyGraceDays,
+      soa_penalty_effective_from: penaltyEffectiveFrom,
+    };
+    if (approvedChange && (!penaltyTermsChanged || String(approvedChange.entity_id) !== String(listing.lot_project_account_id)
+      || Number(approvedChange.lot_project_id) !== Number(project.lot_project_id))) {
+      throw createHttpError(409, 'This approval no longer matches the buyer account and penalty settings.');
+    }
+
+    let policyReview = null;
+    if (penaltyTermsChanged) {
+      const actionKey = 'soa.penalty_policy';
+      const entityType = 'lot_project_account';
+      const entityId = listing.lot_project_account_id;
+      const projectId = project.lot_project_id;
+      const entityLabel = `Unit ${listing.lot_project_listing_unit_id} · ${listing.account_reference}`;
+      const reason = String(req.body.penaltyPolicyReason || '').trim();
+      if (reason.length < 5 || reason.length > 1000) {
+        throw createHttpError(400, 'Enter a reason for the penalty settings change (5 to 1,000 characters).');
+      }
+      if (!['active', 'closed_fully_paid'].includes(listing.account_status)) {
+        throw createHttpError(409, 'Penalty settings can only be changed on an open or fully paid buyer account.');
+      }
+      await assertEntityNotReviewLocked(connection, { actor: user, entityType, entityId });
+      const asOfDate = approvedChange?.payload.asOfDate || todayDateOnly();
+      const schedules = await getExistingSoaScheduleRows(connection, projectId, listing.lot_project_listing_id,
+        listing.lot_project_client_profile_id, listing.lot_project_account_id);
+      const sumPenalty = snapshots => roundMoneyValue([...snapshots.values()]
+        .reduce((sum, item) => sum + Number(item.outstandingPenaltyAmount || 0), 0));
+      const beforeAmount = sumPenalty(await getListingPenaltySnapshots(
+        connection, projectId, listing.lot_project_listing_id, listing, schedules, asOfDate
+      ));
+      let afterAmount;
+      if (structuralTermsChanged && !paymentCount) {
+        const terms = getComputedSoaTerms(updatedListing);
+        const rows = createComputedSoaRows(terms);
+        afterAmount = roundMoneyValue(rows.reduce((sum, row) => sum + calculateScheduleDailyPenalty({
+          row: { ...row, due_date: row.dueDate, due_amount: row.dueAmount, principal_amount: row.principalAmount },
+          clientProfile: updatedListing, asOfDate,
+        }).outstandingPenaltyAmount, 0));
+      } else {
+        let proposedSchedules = schedules;
+        if (structuralTermsChanged) {
+          const terms = getComputedSoaTerms(updatedListing, []);
+          const changes = new Map(planSoaDueDateUpdates(schedules, createComputedSoaRows(terms)).map(row => [row.id, row.dueDate]));
+          proposedSchedules = schedules.map(row => ({ ...row, due_date: changes.get(Number(row.lot_project_payment_schedule_id)) || row.due_date }));
+        }
+        afterAmount = sumPenalty(await getListingPenaltySnapshots(
+          connection, projectId, listing.lot_project_listing_id, updatedListing, proposedSchedules, asOfDate
+        ));
+      }
+      const priorTerms = {
+        dailyPenaltyRate: Number(listing.soa_penalty_rate_percent || 0),
+        penaltyGraceDays: Number(listing.soa_penalty_grace_days || 0),
+        penaltyEffectiveFrom: currentPenaltyEffectiveFrom,
+        penaltyMethod: currentPenaltyMethod,
+        firstDueDate: currentFirstDueDate,
+        dpDiscountPercentage: Number(listing.soa_dp_discount_percentage || 0),
+        downpaymentPercentage: Number(listing.soa_downpayment_percentage ?? 30),
+        downpaymentTerms: Number(listing.soa_downpayment_terms ?? 3),
+        monthlyTerms: Number(listing.soa_monthly_terms ?? 36),
+        reservationFeeAppliedToDownpayment: Boolean(Number(listing.soa_reservation_fee_applied_to_downpayment)),
+        isHistoricalEntry: currentHistoricalEntry,
+      };
+      const proposedTerms = {
+        dailyPenaltyRate, penaltyGraceDays, penaltyEffectiveFrom, penaltyMethod, firstDueDate,
+        dpDiscountPercentage, downpaymentPercentage, downpaymentTerms, monthlyTerms,
+        reservationFeeAppliedToDownpayment, isHistoricalEntry,
+      };
+      const account = { accountId: entityId, accountReference: listing.account_reference,
+        unitId: listing.lot_project_listing_unit_id };
+      const before = { ...account, ...priorTerms, outstandingPenalty: beforeAmount, asOfDate };
+      const after = { ...account, ...proposedTerms, outstandingPenalty: afterAmount,
+        penaltyDifference: roundMoneyValue(afterAmount - beforeAmount), asOfDate, reason };
+      const payload = { before, after, asOfDate, projectSlug: slug, listingId: listing.lot_project_listing_id };
+      if (approvedChange) {
+        await consumeProtectedChange(connection, {
+          requestId: approvedChange.protected_change_request_id,
+          actor: { id: approvedChange.requested_by_user_id }, actionKey, entityType, entityId, payload,
+        });
+      } else if (user.role !== 'accounting_head' && !isOwnerAdministrator(user)) {
+        const request = await createProtectedChangeRequest(connection, {
+          actor: user, actionKey, department: 'accounting', projectId, entityType, entityId, entityLabel,
+          payload, reason, exclusiveEntityRequest: true,
+        });
+        await connection.commit();
+        transactionStarted = false;
+        return res.status(202).json({
+          success: true, approval_required: true, data: request,
+          message: `${request.requestNumber} was sent to the Accounting Head. The approved request will apply the changes.`,
+        });
+      }
+      policyReview = { actionKey, department: 'accounting', projectId, entityType, entityId, entityLabel,
+        beforeSnapshot: before, afterSnapshot: after, actor: approvedChange ? {
+          id: approvedChange.requested_by_user_id, role: approvedChange.requesterRole,
+        } : user,
+        headPreApprovedByUserId: approvedChange?.reviewed_by_head_user_id,
+        approvalPriority: approvedChange?.priority,
+      };
     }
 
     const updateColumns = [];
@@ -2364,10 +2493,12 @@ export const updateLotProjectListingSoaTerms = async (req, res) => {
     await addProfileUpdate('soa_interest_rate_overridden', interestRateOverridden ? 1 : 0);
     await addProfileUpdate('soa_first_due_date', firstDueDate);
     await addProfileUpdate('soa_is_historical_entry', isHistoricalEntry ? 1 : 0);
-    await addProfileUpdate('soa_penalty_calculation_method', 'daily');
-    await addProfileUpdate('soa_penalty_rate_percent', dailyPenaltyRate);
-    await addProfileUpdate('soa_penalty_grace_days', penaltyGraceDays);
-    await addProfileUpdate('soa_penalty_effective_from', penaltyEffectiveFrom);
+    if (penaltyTermsChanged) {
+      await addProfileUpdate('soa_penalty_calculation_method', penaltyMethod);
+      await addProfileUpdate('soa_penalty_rate_percent', dailyPenaltyRate);
+      await addProfileUpdate('soa_penalty_grace_days', penaltyGraceDays);
+      await addProfileUpdate('soa_penalty_effective_from', penaltyEffectiveFrom);
+    }
 
     if (updateColumns.length > 0) {
       await connection.query(
@@ -2388,23 +2519,6 @@ export const updateLotProjectListingSoaTerms = async (req, res) => {
     }
 
     if (structuralTermsChanged && await tableExists(connection, 'lot_project_payment_schedules')) {
-      const updatedListing = {
-        ...listing,
-        soa_dp_discount_percentage: dpDiscountPercentage,
-        soa_dp_discount_amount: dpDiscountAmount,
-        soa_downpayment_percentage: downpaymentPercentage,
-        soa_downpayment_terms: downpaymentTerms,
-        soa_reservation_fee_applied_to_downpayment: reservationFeeAppliedToDownpayment ? 1 : 0,
-        soa_monthly_terms: monthlyTerms,
-        soa_annual_interest_rate: annualInterestRate,
-        soa_interest_rate_overridden: interestRateOverridden ? 1 : 0,
-        soa_first_due_date: firstDueDate,
-        soa_is_historical_entry: isHistoricalEntry ? 1 : 0,
-        soa_penalty_calculation_method: 'daily',
-        soa_penalty_rate_percent: dailyPenaltyRate,
-        soa_penalty_grace_days: penaltyGraceDays,
-        soa_penalty_effective_from: penaltyEffectiveFrom,
-      };
       const terms = getComputedSoaTerms(updatedListing, []);
       const computedRows = recomputeComputedSoaBalances(createComputedSoaRows(terms), terms);
 
@@ -2507,7 +2621,7 @@ export const updateLotProjectListingSoaTerms = async (req, res) => {
       const refreshedListing = {
         ...listing,
         soa_first_due_date: firstDueDate,
-        soa_penalty_calculation_method: 'daily',
+        soa_penalty_calculation_method: penaltyMethod,
         soa_penalty_rate_percent: dailyPenaltyRate,
         soa_penalty_grace_days: penaltyGraceDays,
         soa_penalty_effective_from: penaltyEffectiveFrom,
@@ -2545,8 +2659,11 @@ export const updateLotProjectListingSoaTerms = async (req, res) => {
       },
     });
 
-    await connection.commit();
-    transactionStarted = false;
+    if (policyReview) await createOperationalReview(connection, policyReview);
+    if (!approvalConnection) {
+      await connection.commit();
+      transactionStarted = false;
+    }
 
     return res.json({
       success: true,
@@ -2577,8 +2694,28 @@ export const updateLotProjectListingSoaTerms = async (req, res) => {
     return res.status(error.statusCode || 500).json({ message: getErrorMessage(error) });
   } finally {
     if (transactionStarted) await connection.rollback();
-    connection.release();
+    if (!approvalConnection) connection.release();
   }
+};
+
+export const updateLotProjectListingSoaTerms = (req, res) => saveLotProjectListingSoaTerms(req, res);
+
+export const applyApprovedSoaPenaltyPolicy = async (connection, req, row) => {
+  const payload = typeof row.request_payload_json === 'string' ? JSON.parse(row.request_payload_json) : row.request_payload_json;
+  const [[requester]] = await connection.query('SELECT role FROM users WHERE id = ?', [row.requested_by_user_id]);
+  if (!requester) throw createHttpError(409, 'The original requester is no longer available.');
+  const { reason, ...terms } = payload.after;
+  let result;
+  let status = 200;
+  await saveLotProjectListingSoaTerms({
+    ...req, headers: req.headers,
+    params: { projectSlug: payload.projectSlug, listingId: payload.listingId },
+    body: { ...terms, penaltyPolicyReason: reason },
+  }, {
+    status(code) { status = code; return this; },
+    json(data) { result = data; return this; },
+  }, { ...row, payload, requesterRole: requester.role }, connection);
+  if (status !== 200 || !result?.success) throw createHttpError(status === 200 ? 500 : status, result?.message || 'Could not apply the approved penalty settings.');
 };
 
 

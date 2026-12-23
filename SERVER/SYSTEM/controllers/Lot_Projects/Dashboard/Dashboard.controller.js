@@ -200,6 +200,7 @@ const mergeTrendRows = (dateRange, salesRows = [], collectionRows = [], discount
     totalSales: 0,
     collectionCount: 0,
     collected: 0,
+    principalCollected: 0,
     discountApplied: 0,
     cashCollectibles: 0,
     netCashCollectibles: 0,
@@ -225,6 +226,7 @@ const mergeTrendRows = (dateRange, salesRows = [], collectionRows = [], discount
     const current = byPeriod.get(period) || makeBucket(period);
     current.collectionCount += toNumber(row.collection_count);
     current.collected += toNumber(row.collected_amount);
+    current.principalCollected += toNumber(row.principal_amount ?? row.collected_amount);
     byPeriod.set(period, current);
   }
 
@@ -254,11 +256,11 @@ const mergeTrendRows = (dateRange, salesRows = [], collectionRows = [], discount
       totalSales: roundMoney(item.totalSales),
       collected: roundMoney(item.collected),
       discountApplied: roundMoney(item.discountApplied),
-      cashCollectibles: roundMoney(Math.max(item.totalSales - item.collected, 0)),
-      netCashCollectibles: item.outstandingValue ?? roundMoney(Math.max(item.totalSales - item.collected - item.discountApplied, 0)),
+      cashCollectibles: roundMoney(Math.max(item.totalSales - item.principalCollected, 0)),
+      netCashCollectibles: item.outstandingValue ?? roundMoney(Math.max(item.totalSales - item.principalCollected - item.discountApplied, 0)),
       netSales: roundMoney(Math.max(item.totalSales - item.discountApplied, 0)),
-      settledValue: roundMoney(item.collected + item.discountApplied),
-      outstandingValue: item.outstandingValue ?? roundMoney(Math.max(item.totalSales - item.collected - item.discountApplied, 0)),
+      settledValue: roundMoney(item.principalCollected + item.discountApplied),
+      outstandingValue: item.outstandingValue ?? roundMoney(Math.max(item.totalSales - item.principalCollected - item.discountApplied, 0)),
       payableCommission: roundMoney(item.payableCommission),
     }));
 };
@@ -1369,7 +1371,9 @@ export const getLotProjectDashboard = async (req, res) => {
       ? accountLedger.collectionRows.reduce((sum, row) => sum + row.collected_amount, 0) : toNumber(moneySummary.totalCashCollected);
     const discountApplied = accountLedger
       ? accountLedger.discountRows.reduce((sum, row) => sum + row.discount_amount, 0) : toNumber(moneySummary.discountApplied);
-    const settledValue = accountLedger ? totalCashCollected + discountApplied : toNumber(moneySummary.settledValue);
+    const principalCollected = accountLedger
+      ? accountLedger.collectionRows.reduce((sum, row) => sum + row.principal_amount, 0) : totalCashCollected;
+    const settledValue = accountLedger ? principalCollected + discountApplied : toNumber(moneySummary.settledValue);
     const cashCollectibles = accountLedger?.gross ?? Math.max(toNumber(moneySummary.cashCollectibles), 0);
     const netCashCollectibles = accountLedger?.net ?? Math.max(toNumber(moneySummary.netCashCollectibles), 0);
     const totalNetSales = Math.max(accountLedger ? totalSales - discountApplied : toNumber(moneySummary.totalNetSales), 0);
@@ -1420,6 +1424,9 @@ export const getLotProjectDashboard = async (req, res) => {
           totalGrossSales: hasReservationHistory ? roundMoney(salesTrendRows.reduce((sum, row) => sum + toNumber(row.gross_total), 0)) : totalSales,
           totalCollected: totalCashCollected,
           totalCashCollected,
+          principalCollected,
+          interestCollected: accountLedger?.collectionRows.reduce((sum, row) => sum + row.interest_amount, 0) || 0,
+          penaltyCollected: accountLedger?.collectionRows.reduce((sum, row) => sum + row.penalty_amount, 0) || 0,
           discountApplied,
           currentCollectiblesDiscount: accountLedger?.currentDiscount ?? Math.max(cashCollectibles - netCashCollectibles, 0),
           settledValue,
@@ -1439,7 +1446,7 @@ export const getLotProjectDashboard = async (req, res) => {
           cancelledInventoryValue: toNumber(summary.cancelledInventoryValue),
           pendingSales: netCashCollectibles,
           outstandingBalance: netCashCollectibles,
-          collectionProgress: totalSales > 0 ? Math.min((totalCashCollected / totalSales) * 100, 100) : 0,
+          collectionProgress: totalSales > 0 ? Math.min((principalCollected / totalSales) * 100, 100) : 0,
           cashCollectionProgress: totalSales > 0 ? Math.min((totalCashCollected / totalSales) * 100, 100) : 0,
           settlementProgress: totalSales > 0 ? Math.min((settledValue / totalSales) * 100, 100) : 0,
           listedLotValue: toNumber(summary.listedLotValue),
@@ -1498,15 +1505,18 @@ export const getLotProjectDashboard = async (req, res) => {
         })),
         recentUnits: recentRows.filter((row) => !cancelledIds.has(String(row.current_account_id))).map((row) => {
           const tcp = toNumber(row.lot_project_listing_tcp);
-          const cashCollected = toNumber(row.total_paid);
-          const unitDiscountApplied = toNumber(row.discount_applied);
-          const unitSettledValue = Math.min(toNumber(row.settled_value), tcp);
+          const settlement = accountLedger?.history.get(String(row.current_account_id));
+          const cashCollected = settlement?.cash ?? toNumber(row.total_paid);
+          const unitDiscountApplied = settlement?.discount ?? toNumber(row.discount_applied);
+          const unitSettledValue = Math.min(settlement ? settlement.principal + unitDiscountApplied : toNumber(row.settled_value), tcp);
           const scheduleBalance = row.actual_remaining_balance === null || row.actual_remaining_balance === undefined
             ? Math.max(tcp - unitSettledValue, 0)
             : Math.max(toNumber(row.actual_remaining_balance), 0);
-          const isFullyPaid = row.lot_project_listing_sold_substatus === 'fully_paid' || (tcp > 0 && scheduleBalance <= 0.009);
+          const isFullyPaid = row.lot_project_listing_sold_substatus === 'fully_paid'
+            || (tcp > 0 && (settlement?.balance ?? scheduleBalance) <= 0.009);
           const hasClientAccount = Boolean(row.lot_project_client_profile_id);
-          const pendingBalance = hasClientAccount ? (isFullyPaid ? 0 : scheduleBalance) : null;
+          const balance = isFullyPaid ? 0 : settlement?.balance ?? Math.max(tcp - unitSettledValue, 0);
+          const pendingBalance = hasClientAccount ? (settlement ? balance : isFullyPaid ? 0 : scheduleBalance) : null;
           const overdueCount = hasClientAccount && !isFullyPaid ? toNumber(row.overdue_schedule_count) : 0;
           const overdueAmount = overdueCount > 0 ? toNumber(row.overdue_amount) : 0;
           const requiredDocumentCount = hasClientAccount ? toNumber(row.required_document_count) : 0;
@@ -1537,7 +1547,7 @@ export const getLotProjectDashboard = async (req, res) => {
             cashCollected,
             discountApplied: unitDiscountApplied,
             settledValue: isFullyPaid ? tcp : unitSettledValue,
-            balance: isFullyPaid ? 0 : Math.max(tcp - unitSettledValue, 0),
+            balance,
             scheduleBalance,
             pendingBalance,
             hasClientAccount,

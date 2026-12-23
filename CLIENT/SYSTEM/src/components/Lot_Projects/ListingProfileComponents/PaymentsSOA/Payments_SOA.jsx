@@ -546,7 +546,12 @@ const SoaTermsModal = ({ listing = {}, payments = [], isSaving = false, serverAl
     dailyPenaltyRate: initialDailyPenaltyRate,
     penaltyGraceDays: String(getListingValue(listing, ['soaPenaltyGraceDays'], 0)),
     penaltyEffectiveFrom: String(getListingValue(listing, ['soaPenaltyEffectiveFrom'], '') || ''),
+    penaltyPolicyReason: '',
   }))
+  const penaltyChanged = Number(form.dailyPenaltyRate) !== Number(initialDailyPenaltyRate)
+    || Number(form.penaltyGraceDays) !== Number(getListingValue(listing, ['soaPenaltyGraceDays'], 0))
+    || form.penaltyEffectiveFrom !== String(getListingValue(listing, ['soaPenaltyEffectiveFrom'], '') || '')
+    || String(getListingValue(listing, ['soaPenaltyCalculationMethod'], 'daily')).toLowerCase() !== 'daily'
   const [penaltyRateMode, setPenaltyRateMode] = useState(() =>
     DAILY_PENALTY_RATE_OPTIONS.includes(Number(initialDailyPenaltyRate)) ? 'preset' : 'custom'
   )
@@ -570,6 +575,7 @@ const SoaTermsModal = ({ listing = {}, payments = [], isSaving = false, serverAl
   const listingStartingDate = String(getListingValue(listing, ['soaStartingDate', 'starting_date'], '') || '')
   const soaInterestRate = Number(getListingValue(listing, ['soaAnnualInterestRate', 'annualInterestRate'], 0))
   const interestRateSource = listing.soaInterestRateOverridden ? 'custom' : 'listing'
+  const minimumMonthlyTerms = String(getListingValue(listing, ['soaModeOfPayment', 'modeOfPayment'], '')).toLowerCase() === 'cash' ? 0 : 1
   const hasRecordedPayments = Number(getListingValue(listing, ['payment_count'], 0)) > 0
   const firstDueDateLocked = payments.some(locksSoaFirstDueDate)
   const firstDueMinimum = listingStartingDate || undefined
@@ -596,8 +602,8 @@ const SoaTermsModal = ({ listing = {}, payments = [], isSaving = false, serverAl
       setModalAlert({ type: 'error', message: 'Downpayment terms must be zero or greater.' })
       return null
     }
-    if (!Number.isInteger(monthlyTerms) || monthlyTerms < 1) {
-      setModalAlert({ type: 'error', message: 'Monthly terms must be at least 1.' })
+    if (!Number.isInteger(monthlyTerms) || monthlyTerms < minimumMonthlyTerms) {
+      setModalAlert({ type: 'error', message: `Monthly terms must be at least ${minimumMonthlyTerms}.` })
       return null
     }
 
@@ -655,6 +661,10 @@ const SoaTermsModal = ({ listing = {}, payments = [], isSaving = false, serverAl
       return
     }
 
+    if (penaltyChanged && form.penaltyPolicyReason.trim().length < 5) {
+      setModalAlert({ type: 'error', message: 'Enter a reason for the penalty settings change.' })
+      return
+    }
     setModalAlert({ type: 'loading', message: 'Preparing SOA terms review...' })
     onSave({
       ...paymentTerms,
@@ -667,6 +677,7 @@ const SoaTermsModal = ({ listing = {}, payments = [], isSaving = false, serverAl
       dailyPenaltyRate: scheduleTerms.dailyPenaltyRate,
       penaltyGraceDays: scheduleTerms.penaltyGraceDays,
       penaltyEffectiveFrom: scheduleTerms.penaltyEffectiveFrom || null,
+      penaltyPolicyReason: form.penaltyPolicyReason.trim(),
     })
   }
 
@@ -823,6 +834,13 @@ const SoaTermsModal = ({ listing = {}, payments = [], isSaving = false, serverAl
                 </select>
               </label>
               <Field label="Penalty Effective From (Optional)" type="date" value={form.penaltyEffectiveFrom} onChange={(value) => updateForm('penaltyEffectiveFrom', value)} helper="No daily penalty is calculated before this date. Use this for historical accounts that existed before the penalty policy started. Leave blank to use the row due date plus grace period." />
+              {penaltyChanged && (
+                <label className="flex flex-col gap-1.5 sm:col-span-2">
+                  <span className="text-sm font-black text-slate-700">Reason for changing penalty settings</span>
+                  <textarea value={form.penaltyPolicyReason} onChange={event => updateForm('penaltyPolicyReason', event.target.value)}
+                    maxLength={1000} rows={3} disabled={isSaving} className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                </label>
+              )}
             </div>
           )}
         </div>
@@ -1102,7 +1120,7 @@ const PaymentsSOA = ({
       }),
     onSuccess: async (result) => {
       setShowSoaTermsModal(false)
-      setAlert({ type: 'success', message: result?.message || 'SOA terms saved successfully.' })
+      setAlert({ type: result?.approval_required ? 'info' : 'success', message: result?.message || 'SOA terms saved successfully.' })
       await refreshProfile()
     },
     onError: (error) => {

@@ -35,7 +35,7 @@ test('seller and Network have matching Proof of Income actions with separate fin
   const library=read('CLIENT/SYSTEM/src/components/Lot_Projects/CommissionComponents/NetworkProfitAcknowledgementLibrary.jsx')
   const modal=read('CLIENT/SYSTEM/src/components/Lot_Projects/CommissionComponents/NetworkProfitProofOfIncomeModal.jsx')
   const controller=read('SERVER/SYSTEM/controllers/Lot_Projects/Commissions/NetworkCompanyProfit.controller.js')
-  assert.match(accredited, /Print Proof of Income<\/button>/)
+  assert.match(accredited, /canPrint \? 'Print Proof of Income' : 'View Proof of Income'/)
   assert.match(accredited, /canPrint=\{canPrint\}/)
   assert.match(library, /pageGroups\.map/)
   assert.match(library, /Print Proof of Income/)

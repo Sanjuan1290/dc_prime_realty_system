@@ -228,7 +228,7 @@ const ReleaseConfirmDialog = ({
   )
 }
 
-const ReleaseDetailsModal = ({ commissionGroup, projectSlug, onClose, onAction, defaultCommissionId, canViewProfile = false, canRelease = false, canViewSigned = false, canUploadSigned = false, canHold = false, canUnhold = false, isSaving = false, serverNotice = null, onClearServerNotice }) => {
+const ReleaseDetailsModal = ({ commissionGroup, projectSlug, onClose, onAction, defaultCommissionId, canViewProfile = false, canRelease = false, canViewSigned = false, canUploadSigned = false, canPrint = false, canHold = false, canUnhold = false, isSaving = false, serverNotice = null, onClearServerNotice }) => {
   const sellers = Array.isArray(commissionGroup?.sellers) ? commissionGroup.sellers : []
   // Network profit remains a separate financial ledger; this selector only joins the UI.
   // Match by the buyer ACCOUNT ID, never by unit or seller name (both may repeat).
@@ -288,7 +288,7 @@ const ReleaseDetailsModal = ({ commissionGroup, projectSlug, onClose, onAction, 
     setReceiptLoading(true)
     setNotice(null)
     try {
-      const data = await fetchJson(`/projects/lot-projects/${projectSlug}/commissions/${commission.commissionId || commission.id}/releases/${stage.releaseId}/receipt`)
+      const data = await fetchJson(`/projects/lot-projects/${projectSlug}/commissions/${commission.commissionId || commission.id}/releases/${stage.releaseId}/receipt${purpose === 'print' ? '?purpose=print' : ''}`)
       const payload = data?.data
       if (!payload?.receipt?.receiptId || !payload?.accreditedSellerId) throw new Error('No saved receipt was found for this release.')
       if (purpose === 'signed') {
@@ -545,7 +545,7 @@ const ReleaseDetailsModal = ({ commissionGroup, projectSlug, onClose, onAction, 
                 </div>
               </section>
               <CommissionBatchActionsPanel commissionGroup={commissionGroup} sellers={sellers} profits={companyProfits}
-                projectSlug={projectSlug} canRelease={canRelease} profitUnavailable={isProfitError} />
+                projectSlug={projectSlug} canRelease={canRelease} canPrint={canPrint} profitUnavailable={isProfitError} />
             </>
           ) : selectedProfit ? (
             <NetworkCompanyProfitPanel
@@ -554,6 +554,7 @@ const ReleaseDetailsModal = ({ commissionGroup, projectSlug, onClose, onAction, 
               profitRecord={selectedProfit}
               projectSlug={projectSlug}
               canRelease={canRelease}
+              canPrint={canPrint}
               canUnhold={canUnhold}
               paymentPercent={commissionGroup?.paymentPercent ?? commission.paymentPercent ?? 0}
               cancellationPayments={commissionGroup?.cancellationPayments}
@@ -670,10 +671,10 @@ const ReleaseDetailsModal = ({ commissionGroup, projectSlug, onClose, onAction, 
                         <td className="px-4 py-3">
                           <div className="flex flex-wrap gap-2">
                             {isReleased ? <>
-                              <button type="button" onClick={() => openSellerReceipt(stage, 'print')} disabled={receiptLoading || isSaving}
+                              {canPrint && <button type="button" onClick={() => openSellerReceipt(stage, 'print')} disabled={receiptLoading || isSaving}
                                 className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-[11px] font-black disabled:opacity-50">
                                 <FiPrinter className="h-3.5 w-3.5"/> Print Acknowledgment
-                              </button>
+                              </button>}
                               <button type="button" onClick={() => openSellerReceipt(stage, 'signed')} disabled={receiptLoading || isSaving || !canViewSigned}
                                 title={!canViewSigned ? 'Accredited Seller document-view permission is required.' : undefined}
                                 className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-[11px] font-black disabled:opacity-50">

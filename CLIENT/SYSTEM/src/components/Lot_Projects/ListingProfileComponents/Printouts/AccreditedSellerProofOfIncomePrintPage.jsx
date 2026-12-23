@@ -1,4 +1,5 @@
 import PrintPageShell from './PrintPageShell'
+import { useScopedProofOfIncomePrint } from './useScopedProofOfIncomePrint'
 
 const readProofPayload = () => {
   try {
@@ -237,15 +238,17 @@ export const CommissionReceiptPrint = ({ seller = {}, receipt = {} }) => {
 }
 
 const AccreditedSellerProofOfIncomePrintPage = () => {
-  const { seller = {}, receipt = null } = readProofPayload()
+  const payload = readProofPayload()
+  const receiptId = payload.receiptId || payload.receipt?.receiptId
+  const { seller, receipts: [receipt], message } = useScopedProofOfIncomePrint(payload, receiptId ? [receiptId] : [])
 
   return (
-    <PrintPageShell title="Acknowledgement Receipt for Fund Release">
+    <PrintPageShell title="Acknowledgement Receipt for Fund Release" printDisabled={!receipt} printDisabledMessage={message}>
       {receipt ? (
         <CommissionReceiptPrint seller={seller} receipt={receipt} />
       ) : (
         <section className="print-page mx-auto min-h-[297mm] w-[210mm] bg-white p-[20mm] text-center text-sm text-slate-600 shadow-lg print:shadow-none">
-          No commission receipt was selected for printing.
+          {message}
         </section>
       )}
     </PrintPageShell>

@@ -59,7 +59,8 @@ test('Seller released stage shows Print Acknowledgment and Signed Copy in Commis
 });
 
 test('seller receipt lookup requires project-scope, exact commission, stage, active receipt and paid stage', () => {
-  assert.match(projectRoutes, /commissions\/:commissionId\/releases\/:releaseId\/receipt', requirePermission\(PERMISSIONS\.LOT_COMMISSIONS_VIEW\)/);
+  assert.match(projectRoutes, /commissions\/:commissionId\/releases\/:releaseId\/receipt',\s+requirePermission\(PERMISSIONS\.LOT_COMMISSIONS_VIEW\)/);
+  assert.match(projectRoutes, /req\.query\.purpose === 'print' \? requirePermission\(PERMISSIONS\.LOT_PRINTOUTS_USE\)/);
   assert.match(receiptController, /commission\.lot_project_id = \?/);
   assert.match(receiptController, /commission\.lot_project_commission_id = \?/);
   assert.match(receiptController, /stage\.lot_project_commission_release_id = \?/);

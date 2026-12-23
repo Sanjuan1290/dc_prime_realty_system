@@ -38,6 +38,7 @@ export const getCommissionReleaseReceipt = async (req, res) => {
       WHERE commission.lot_project_id = ? AND commission.lot_project_commission_id = ?
         AND stage.lot_project_commission_release_id = ?
         AND receipt.lot_project_commission_id = commission.lot_project_commission_id
+        AND receipt.lot_project_id = commission.lot_project_id
         AND (receipt.lot_project_account_id IS NULL OR receipt.lot_project_account_id = commission.lot_project_account_id)
         AND receipt.receipt_status = 'active' AND stage.release_status = 'Released'
       LIMIT 1`, [project.lot_project_id, commissionId, stageId]);

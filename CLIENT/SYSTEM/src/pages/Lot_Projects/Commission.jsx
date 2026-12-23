@@ -581,6 +581,7 @@ const Commission = () => {
           onAction={handleCommissionAction}
           canRelease={!reviewView && canRelease}
           canViewSigned={hasPermission(user, PERMISSIONS.SYSTEM_ACCREDITED_VIEW)}
+          canPrint={hasPermission(user, PERMISSIONS.LOT_PRINTOUTS_USE)}
           canUploadSigned={!reviewView && hasPermission(user, PERMISSIONS.SYSTEM_ACCREDITED_UPLOAD_PROOF)}
           canHold={!reviewView && canHold}
           canUnhold={!reviewView && canUnhold}

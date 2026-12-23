@@ -89,7 +89,7 @@ test('proof and acknowledgement UI clearly separates unsigned printing from sign
   const ackPrint = read('CLIENT/SYSTEM/src/components/Lot_Projects/ListingProfileComponents/Printouts/PaymentAcknowledgementReceiptsPrintPage.jsx');
   assert.match(accredited, /Print All Unsigned Receipts/);
   assert.match(accredited, /Print All Signed Receipts/);
-  assert.match(accredited, />Print<\/button>/);
+  assert.match(accredited, /canPrint \? "Print" : "View"/);
   assert.match(accredited, /Unsigned Receipt/);
   assert.match(accredited, /Signed Receipt/);
   assert.match(accredited, /Signed Proof of Income/);
