@@ -14,7 +14,6 @@ const releaseModal = read('CLIENT/SYSTEM/src/components/Lot_Projects/CommissionC
 const releaseDoubleCheck = read('CLIENT/SYSTEM/src/components/Shared/DoubleCheckComponents/CommissionReleaseDoubleCheck.jsx');
 const proofDoubleCheck = read('CLIENT/SYSTEM/src/components/Shared/DoubleCheckComponents/ProofOfIncomeDoubleCheck.jsx');
 const accreditedController = read('SERVER/SYSTEM/controllers/System/accredited.controller.js');
-const accreditedPage = read('CLIENT/SYSTEM/src/pages/System/Accredited.jsx');
 const listingsController = read('SERVER/SYSTEM/controllers/Lot_Projects/Listings/Listings.controller.js');
 const migration = read('SERVER/SYSTEM/migrations/20260818_commission_historical_releases.sql');
 
@@ -109,18 +108,12 @@ test('commission final review shows release type, actual release date, and histo
   assert.match(releaseDoubleCheck, /Audit Log keeps the current administrator and encoding time/);
 });
 
-test('Proof of Income keeps receipt date separate while defaulting a common actual release date', () => {
-  assert.match(accreditedPage, /selectedActualReleaseDates/);
-  assert.match(accreditedPage, /suggestedReceiptDate = selectedActualReleaseDates\.length === 1 \? selectedActualReleaseDates\[0\] : todayISO\(\)/);
-  assert.match(accreditedPage, /receiptDateTouched/);
-  // The shared receipt component now owns the date input and its range constraints.
+test('recording missing Proof of Income keeps receipt date separate from the actual release date', () => {
   const receiptFields = read('CLIENT/SYSTEM/src/components/Lot_Projects/CommissionComponents/ReleaseReceiptFields.jsx');
-  assert.match(accreditedPage, /releaseDate=\{latestSelectedActualReleaseDate \|\| undefined\}/);
-  assert.match(accreditedPage, /<ReleaseReceiptFields value=\{form\}/);
+  assert.match(releaseModal, /<ReleaseReceiptFields value=\{missingReceiptDetails\}/);
+  assert.match(releaseModal, /releaseDate=\{String\(missingReceiptChoice\.actualReleaseDate \|\| ''\)\.slice\(0, 10\)\}/);
   assert.match(receiptFields, /min=\{releaseDate \|\| undefined\}/);
   assert.match(receiptFields, /max=\{todayInManila\(\)\}/);
-  assert.match(accreditedPage, /selectedActualReleaseDates.length > 1/);
-  assert.match(accreditedPage, /latest selected release date/);
   assert.match(accreditedController, /if \(!parseIsoDateOnly\(receiptDate\)\)/);
   assert.match(accreditedController, /if \(receiptDate > todayDateOnly\(\)\)/);
   assert.match(accreditedController, /Receipt date cannot be in the future/);

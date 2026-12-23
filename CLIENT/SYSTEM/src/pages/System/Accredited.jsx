@@ -1,8 +1,7 @@
-import ReleaseReceiptFields, { validateReleaseReceipt } from '../../components/Lot_Projects/CommissionComponents/ReleaseReceiptFields';
 import CommissionUnitLink from '../../components/Lot_Projects/CommissionComponents/CommissionUnitLink';
 import NetworkProfitAcknowledgementLibrary from '../../components/Lot_Projects/CommissionComponents/NetworkProfitAcknowledgementLibrary'
-import { useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { NavLink, useLocation } from "react-router-dom";
 import PageHeader from "../../components/Shared/PageHeader";
 import StatusAlert from "../../components/Shared/StatusAlert";
@@ -12,7 +11,7 @@ import useCurrentUser from "../../utils/useCurrentUser";
 import { FaUserPlus } from "react-icons/fa";
 import { FiCalendar, FiDownload, FiExternalLink, FiFileText, FiHome, FiEye, FiLoader, FiPrinter, FiSearch, FiUsers, FiX } from "react-icons/fi";
 import { formatDateTime } from "../../utils/formatDateTime";
-import {useFetch as fetchApi, useFetchPost as postApi, getDoubleCheckNotice} from "../../utils/useFetch";
+import { useFetch as fetchApi } from "../../utils/useFetch";
 import { PERMISSIONS, hasPermission, hasProjectScope } from "../../config/permissions";
 import { openSignedReceiptPrintPreview } from "../../components/Lot_Projects/ListingProfileComponents/Printouts/signedReceiptPrint";
 import { canOpenMalwareScannedFile, getMalwareScanStatus, malwareScanLabel } from "../../utils/cloudinaryUploadSecurity";
@@ -437,20 +436,9 @@ const IncomeRangeReportPanel = ({ seller, sellerId, viewer, receipts = EMPTY_LIS
   );
 };
 
-const ProofOfIncomeReceiptModal = ({ seller, viewer, onClose, onGenerated, canPrint = false, canUpload = false }) => {
+const ProofOfIncomeReceiptModal = ({ seller, viewer, onClose, canPrint = false, canUpload = false }) => {
   const queryClient = useQueryClient();
   const sellerId = Number(seller?.accredited_seller_id || 0);
-  const [selectedCommissionId, setSelectedCommissionId] = useState("");
-  const [selectedReleaseIds, setSelectedReleaseIds] = useState([]);
-  const [form, setForm] = useState({
-    bankName: "",
-    accountNumber: "",
-    receiptDate: todayISO(),
-    referenceNumber: "",
-    witnessName: "",
-  });
-  const [receiptDateTouched, setReceiptDateTouched] = useState(false);
-  const [paymentMethod, setPaymentMethod] = useState('bank_transfer');
   const [localAlert, setLocalAlert] = useState(null);
   const [receiptSearch, setReceiptSearch] = useState("");
   const [activeMode, setActiveMode] = useState("receipt");
@@ -475,43 +463,6 @@ const ProofOfIncomeReceiptModal = ({ seller, viewer, onClose, onGenerated, canPr
     () => receipts.filter((receipt) => matchesProofOfIncomeSearch(receipt, receiptSearch)),
     [receiptSearch, receipts]
   );
-
-  const explicitlySelectedGroup = useMemo(
-    () => filteredAvailableGroups.find((group) => String(group.commissionId) === String(selectedCommissionId)) || null,
-    [filteredAvailableGroups, selectedCommissionId]
-  );
-  const selectedGroup = explicitlySelectedGroup || filteredAvailableGroups[0] || null;
-  const effectiveReleaseIds = useMemo(
-    () => explicitlySelectedGroup
-      ? selectedReleaseIds
-      : (selectedGroup?.releases || []).map((release) => Number(release.releaseId)),
-    [explicitlySelectedGroup, selectedGroup, selectedReleaseIds]
-  );
-
-  const selectedReleasesForReceipt = useMemo(() => {
-    if (!selectedGroup) return EMPTY_LIST;
-    const ids = new Set(effectiveReleaseIds.map(Number));
-    return (selectedGroup.releases || []).filter((release) => ids.has(Number(release.releaseId)));
-  }, [effectiveReleaseIds, selectedGroup]);
-
-  const selectedAmount = useMemo(
-    () => selectedReleasesForReceipt.reduce((sum, release) => sum + Number(release.amount || 0), 0),
-    [selectedReleasesForReceipt]
-  );
-
-  const selectedActualReleaseDates = useMemo(
-    () => [...new Set(selectedReleasesForReceipt.map((release) => String(release.actualReleaseDate || '').slice(0, 10)).filter(Boolean))],
-    [selectedReleasesForReceipt]
-  );
-  const latestSelectedActualReleaseDate = selectedActualReleaseDates.length
-    ? [...selectedActualReleaseDates].sort().at(-1)
-    : '';
-  const suggestedReceiptDate = selectedActualReleaseDates.length === 1 ? selectedActualReleaseDates[0] : todayISO();
-
-  useEffect(() => {
-    if (receiptDateTouched) return;
-    setForm((current) => current.receiptDate === suggestedReceiptDate ? current : { ...current, receiptDate: suggestedReceiptDate });
-  }, [receiptDateTouched, suggestedReceiptDate]);
 
   const printReceipt = (receipt) => {
     const stored = safeLocalStorage.setItem(
@@ -563,93 +514,6 @@ const ProofOfIncomeReceiptModal = ({ seller, viewer, onClose, onGenerated, canPr
   };
 
 
-  const createReceiptMutation = useMutation({
-    mutationFn: (body) => {
-      const selectedReleaseSet = new Set((body.releaseIds || []).map(Number));
-      const selectedReleases = (selectedGroup?.releases || []).filter((release) => selectedReleaseSet.has(Number(release.releaseId)));
-      return postApi(`/accredited/${sellerId}/proof-of-income-receipts`, body, {
-        doubleCheck: {
-          type: 'proof-of-income',
-          summary: `${getAccreditedDisplayName(receiptSeller)} · ${selectedGroup?.unitId || selectedGroup?.unitCode || selectedGroup?.property || 'Selected property'} · ${money(selectedAmount)}`,
-          data: {
-            seller: { name: getAccreditedDisplayName(receiptSeller) },
-            property: {
-              project: selectedGroup?.projectName || selectedGroup?.project || '-',
-              unit: selectedGroup?.unitId || selectedGroup?.unitCode || '-',
-              buyer: selectedGroup?.buyerName || selectedGroup?.buyer || '-',
-            },
-            selectedReleases,
-            totalAmount: selectedAmount,
-            receiptDetails: {
-              paymentMethod: body.paymentMethod,
-              bankName: body.paymentMethod === 'cash' ? 'Not applicable (Cash)' : body.bankName,
-              accountNumber: body.paymentMethod === 'cash' ? 'Not applicable' : body.accountNumber,
-              receiptDate: body.receiptDate,
-              referenceNumber: body.paymentMethod === 'cash' ? 'Generated automatically on save' : body.referenceNumber,
-              witnessName: body.witnessName,
-            },
-          },
-        },
-      });
-    },
-    onMutate: () => setLocalAlert({ type: "loading", message: "Preparing proof of income review..." }),
-    onSuccess: (result) => {
-      setLocalAlert({ type: "success", message: result?.message || "Proof of income receipt generated." });
-      setReceiptDateTouched(false);
-      queryClient.setQueryData(["seller-proof-of-income-receipts", sellerId], result?.data ? { success: true, data: result.data } : undefined);
-      queryClient.invalidateQueries({ queryKey: ["seller-proof-of-income-receipts", sellerId] });
-      queryClient.invalidateQueries({ queryKey: ["accredited"] });
-      onGenerated?.(result);
-      if (result?.receipt) printReceipt(result.receipt);
-    },
-    onError: (error) => {
-      setLocalAlert(getDoubleCheckNotice(error, "Failed to generate proof of income receipt."));
-    },
-  });
-
-  const updateForm = (key, value) => {
-    setForm((current) => ({ ...current, [key]: value }));
-    if (localAlert?.type === "error") setLocalAlert(null);
-  };
-
-  const chooseGroup = (group) => {
-    setSelectedCommissionId(String(group.commissionId));
-    setSelectedReleaseIds(group.releases.map((release) => Number(release.releaseId)));
-    setReceiptDateTouched(false);
-    setLocalAlert(null);
-  };
-
-  const toggleRelease = (releaseId) => {
-    if (!selectedGroup) return;
-
-    const id = Number(releaseId);
-    const currentIds = effectiveReleaseIds.map(Number);
-    setSelectedCommissionId(String(selectedGroup.commissionId));
-    setSelectedReleaseIds(
-      currentIds.includes(id) ? currentIds.filter((item) => item !== id) : [...currentIds, id]
-    );
-  };
-
-  const handleGenerate = () => {
-    if (!selectedGroup) {
-      setLocalAlert({ type: "warning", message: "No released commission is available for a new receipt." });
-      return;
-    }
-    if (!effectiveReleaseIds.length) {
-      setLocalAlert({ type: "error", message: "Select at least one released commission stage." });
-      return;
-    }
-
-    const invalid = validateReleaseReceipt(form, latestSelectedActualReleaseDate, paymentMethod);
-    if (invalid) { setLocalAlert({type:'error',message:invalid}); return; }
-    createReceiptMutation.mutate({
-      paymentMethod,
-      commissionId: Number(selectedGroup.commissionId),
-      releaseIds: effectiveReleaseIds,
-      ...form,
-    });
-  };
-
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/65 p-4">
       <div className="flex max-h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
@@ -657,10 +521,10 @@ const ProofOfIncomeReceiptModal = ({ seller, viewer, onClose, onGenerated, canPr
           <div>
             <h2 className="text-xl font-black text-slate-950">Print Proof of Income</h2>
             <p className="mt-1 text-sm font-semibold text-slate-500">
-              {getAccreditedDisplayName(receiptSeller)} · {activeMode === "range" ? "Review released income and print matching acknowledgement receipts in one PDF." : "Combine released stages from one property into one receipt."}
+              {getAccreditedDisplayName(receiptSeller)} · {activeMode === "range" ? "Review released income and print matching acknowledgement receipts in one PDF." : "View and print receipts generated when commissions are released."}
             </p>
           </div>
-          <button type="button" onClick={onClose} disabled={createReceiptMutation.isPending} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50" aria-label="Close proof of income modal">
+          <button type="button" onClick={onClose} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50" aria-label="Close proof of income modal">
             <FiX className="h-5 w-5" />
           </button>
         </div>
@@ -689,7 +553,7 @@ const ProofOfIncomeReceiptModal = ({ seller, viewer, onClose, onGenerated, canPr
             <>
           {receiptQuery.isLoading ? <StatusAlert type="loading" message="Loading released commissions and receipt history..." /> : null}
           {receiptQuery.isError ? <StatusAlert type="error" message={receiptQuery.error?.message || "Failed to load proof of income records."} /> : null}
-          {localAlert ? <StatusAlert type={localAlert.type} message={localAlert.message} onClose={localAlert.type === "loading" ? undefined : () => setLocalAlert(null)} className="mb-4" /> : null}
+          {localAlert ? <StatusAlert type={localAlert.type} message={localAlert.message} onClose={() => setLocalAlert(null)} className="mb-4" /> : null}
 
           {!receiptQuery.isLoading && !receiptQuery.isError ? (
             <div className="mb-5">
@@ -715,100 +579,47 @@ const ProofOfIncomeReceiptModal = ({ seller, viewer, onClose, onGenerated, canPr
             </div>
           ) : null}
 
-          {!receiptQuery.isLoading && !receiptQuery.isError ? (
-            <div className="grid gap-6 xl:grid-cols-[1.15fr_0.85fr]">
-              <section>
-                <div className="flex items-end justify-between gap-3">
-                  <div>
-                    <h3 className="text-base font-black text-slate-950">Released commissions not yet receipted</h3>
-                    <p className="mt-1 text-sm font-semibold text-slate-500">Each card represents one seller commission for one buyer and unit.</p>
-                  </div>
-                  <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-black text-blue-700">{receiptSearch.trim() ? `${filteredAvailableGroups.length} of ${availableGroups.length} groups` : `${availableGroups.length} group${availableGroups.length === 1 ? "" : "s"}`}</span>
+          {!receiptQuery.isLoading && !receiptQuery.isError && availableGroups.length > 0 ? (
+            <section>
+              <div className="flex items-end justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-black text-slate-950">Released commissions missing a receipt</h3>
+                  <p className="mt-1 text-sm font-semibold text-slate-500">Use Release Details to record a missing receipt for an earlier release.</p>
                 </div>
+                <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-black text-blue-700">{receiptSearch.trim() ? `${filteredAvailableGroups.length} of ${availableGroups.length} groups` : `${availableGroups.length} group${availableGroups.length === 1 ? "" : "s"}`}</span>
+              </div>
 
-                <div className="mt-4 grid gap-3">
-                  {filteredAvailableGroups.length ? filteredAvailableGroups.map((group) => {
-                    const active = String(group.commissionId) === String(selectedGroup?.commissionId);
-                    return (
-                      <button key={group.commissionId} type="button" onClick={() => chooseGroup(group)} className={`rounded-2xl border p-4 text-left transition ${active ? "border-blue-400 bg-blue-50 ring-4 ring-blue-50" : "border-slate-200 bg-white hover:border-blue-200 hover:bg-slate-50"}`}>
-                        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                          <div>
-                            <p className="font-black text-slate-950">{group.projectName} · {group.unitId}</p>
-                            {displayOldUnitIds(group.oldUnitIds) ? <p className="mt-1 text-xs font-semibold text-slate-500">Old Unit ID: {displayOldUnitIds(group.oldUnitIds)}</p> : null}
-                            <p className="mt-1 text-sm font-semibold text-slate-600">Buyer: {group.buyerName || "-"}</p>
-                            <p className="mt-1 text-xs font-semibold text-slate-500">{roleLabels[group.commissionRole] || group.commissionRole} · {Number(group.commissionRate || 0).toFixed(4)}%</p>
-                          </div>
-                          <div className="text-left sm:text-right">
-                            <p className="text-xs font-black uppercase tracking-wide text-slate-500">Available amount</p>
-                            <p className="mt-1 text-lg font-black text-emerald-700">{money(group.totalAmount)}</p>
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  }) : (
-                    <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-5 py-10 text-center text-sm font-semibold text-slate-500">
-                      {receiptSearch.trim() ? "No unrecepted commissions match this search." : "No released commission stages are waiting for a receipt."}
+              <div className="mt-4 grid gap-3 xl:grid-cols-2">
+                {filteredAvailableGroups.length ? filteredAvailableGroups.map((group) => (
+                  <article key={group.commissionId} className="rounded-2xl border border-slate-200 bg-white p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <p className="font-black text-slate-950">{group.projectName} · {group.unitId}</p>
+                        {displayOldUnitIds(group.oldUnitIds) ? <p className="mt-1 text-xs font-semibold text-slate-500">Old Unit ID: {displayOldUnitIds(group.oldUnitIds)}</p> : null}
+                        <p className="mt-1 text-sm font-semibold text-slate-600">Buyer: {group.buyerName || "-"}</p>
+                        <p className="mt-1 text-xs font-semibold text-slate-500">{roleLabels[group.commissionRole] || titleCase(group.commissionRole)} · {Number(group.commissionRate || 0).toFixed(4)}%</p>
+                      </div>
+                      <p className="font-black text-slate-900">{money(group.totalAmount)}</p>
                     </div>
-                  )}
-                </div>
-
-                {selectedGroup ? (
-                  <div className="mt-5 overflow-hidden rounded-2xl border border-slate-200">
-                    <div className="border-b border-slate-200 bg-slate-50 px-4 py-3">
-                      <h4 className="font-black text-slate-950">Stages to include</h4>
-                      <p className="text-xs font-semibold text-slate-500">Selected stages are summed automatically.</p>
-                    </div>
-                    <div className="divide-y divide-slate-100">
-                      {selectedGroup.releases.map((release) => (
-                        <label key={release.releaseId} className="flex cursor-pointer items-center justify-between gap-4 px-4 py-3 hover:bg-slate-50">
-                          <span className="flex min-w-0 items-center gap-3">
-                            <input type="checkbox" checked={effectiveReleaseIds.includes(Number(release.releaseId))} onChange={() => toggleRelease(release.releaseId)} className="h-4 w-4 rounded border-slate-300 text-blue-600" />
-                            <span>
-                              <span className="block font-black text-slate-800">{release.stage}</span>
-                              <span className="block text-xs font-semibold text-slate-500">{releaseMilestoneLabel(release)}</span>
-                              <span className="block text-xs font-semibold text-slate-400">Released {release.actualReleaseDate || "-"} · Cumulative gross {money(release.cumulativeGrossTarget)}</span>
-                            </span>
+                    <ul className="mt-3 space-y-1 border-t border-slate-100 pt-3 text-xs font-semibold text-slate-600">
+                      {group.releases.map((release) => (
+                        <li key={release.releaseId} className="flex flex-wrap justify-between gap-x-3">
+                          <span>
+                            {release.stage} · {releaseMilestoneLabel(release)}
+                            <span className="block text-slate-500">Released {release.actualReleaseDate || "-"} · Cumulative gross {money(release.cumulativeGrossTarget)}</span>
                           </span>
-                          <span className="shrink-0 font-black text-slate-950">{money(release.amount)}</span>
-                        </label>
+                          <span>{money(release.amount)}</span>
+                        </li>
                       ))}
-                    </div>
-                    <div className="flex items-center justify-between border-t border-slate-200 bg-emerald-50 px-4 py-3">
-                      <span className="text-sm font-black text-emerald-800">Receipt total</span>
-                      <span className="text-xl font-black text-emerald-900">{money(selectedAmount)}</span>
-                    </div>
-                  </div>
-                ) : null}
-              </section>
-
-              <section>
-                <div className="rounded-2xl border border-slate-200 p-5">
-                  <h3 className="text-base font-black text-slate-950">Receipt details</h3>
-                  <p className="mt-1 text-sm font-semibold text-slate-500">The amount comes from the selected released stages.</p>
-
-                  <label className="mt-4 block text-xs font-black uppercase text-slate-600">Payment Method
-                    <select className="mt-1 h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold" value={paymentMethod} onChange={e=>{
-                      setPaymentMethod(e.target.value);
-                      setForm(current=>({...current, bankName:'', accountNumber:'', referenceNumber:''}));
-                      setLocalAlert(null);
-                    }}>
-                      <option value="bank_transfer">Bank Transfer</option><option value="cash">Cash</option><option value="check">Check</option><option value="other">Other</option>
-                    </select>
-                  </label>
-                  <ReleaseReceiptFields value={form} onChange={next => {if(next.receiptDate !== form.receiptDate) setReceiptDateTouched(true); setForm(next)}} paymentMethod={paymentMethod}
-                    releaseDate={latestSelectedActualReleaseDate || undefined} title="Proof of Income Receipt Details"
-                    description="Record a document for commission releases already paid. This does not create another payout." />
-                  {selectedActualReleaseDates.length > 1 ? <p className="mt-2 text-xs font-semibold text-amber-700">
-                    The receipt date must be on or after {latestSelectedActualReleaseDate}, the latest selected release date.
-                  </p> : null}
-
-                  <button type="button" onClick={handleGenerate} disabled={!selectedGroup || !effectiveReleaseIds.length || createReceiptMutation.isPending} className="mt-5 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-black text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-blue-300">
-                    {createReceiptMutation.isPending ? <FiLoader className="h-4 w-4 animate-spin" /> : <FiPrinter className="h-4 w-4" />}
-                    {createReceiptMutation.isPending ? "Opening Review..." : `Proceed to Final Review — ${money(selectedAmount)}`}
-                  </button>
-                </div>
-              </section>
-            </div>
+                    </ul>
+                  </article>
+                )) : (
+                  <p className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-5 py-6 text-center text-sm font-semibold text-slate-500 xl:col-span-2">
+                    No releases with missing receipts match this search.
+                  </p>
+                )}
+              </div>
+            </section>
           ) : null}
 
           {!receiptQuery.isLoading && !receiptQuery.isError ? (
@@ -816,7 +627,6 @@ const ProofOfIncomeReceiptModal = ({ seller, viewer, onClose, onGenerated, canPr
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <h3 className="text-base font-black text-slate-950">Generated receipt history</h3>
-                  <p className="mt-1 text-sm font-semibold text-slate-500">A released stage cannot be placed on another receipt.</p>
                 </div>
                 <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-black text-slate-600">{receiptSearch.trim() ? `${filteredReceipts.length} of ${receipts.length} receipts` : `${receipts.length} receipt${receipts.length === 1 ? "" : "s"}`}</span>
               </div>
@@ -846,7 +656,7 @@ const ProofOfIncomeReceiptModal = ({ seller, viewer, onClose, onGenerated, canPr
         </div>
 
         <div className="flex shrink-0 justify-end border-t border-slate-200 px-6 py-4">
-          <button type="button" onClick={onClose} disabled={createReceiptMutation.isPending} className="h-10 rounded-xl border border-slate-300 bg-white px-5 text-sm font-black text-slate-700 transition hover:bg-slate-50 disabled:opacity-50">Close</button>
+          <button type="button" onClick={onClose} className="h-10 rounded-xl border border-slate-300 bg-white px-5 text-sm font-black text-slate-700 transition hover:bg-slate-50 disabled:opacity-50">Close</button>
         </div>
       </div>
 
@@ -1090,7 +900,6 @@ const Accredited = () => {
           canPrint={canPrint}
           canUpload={canUploadProof}
           onClose={() => setProofSeller(null)}
-          onGenerated={(result) => setAlert({ type: "success", message: result?.message || "Proof of income receipt generated." })}
         />
       ) : null}
     </main>

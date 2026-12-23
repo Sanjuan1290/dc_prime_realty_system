@@ -61,12 +61,14 @@ test('dropdown defaults to batch actions after loading while preserving seller s
   assert.match(src,/setManualBeneficiary\(event\.target\.value\)/);
   assert.match(src,/Loading Company Profit\.\.\./);
 });
-test('Proof of Income and individual/batch forms use the same method-aware receipt inputs',()=>{
+test('commission releases and legacy receipt recovery use the method-aware inputs while printing saved receipts',()=>{
   const src=read('CLIENT/SYSTEM/src/pages/System/Accredited.jsx');
   const fields=read('CLIENT/SYSTEM/src/components/Lot_Projects/CommissionComponents/ReleaseReceiptFields.jsx');
   const seller=read('CLIENT/SYSTEM/src/components/Lot_Projects/CommissionComponents/ReleaseDetailsModal/ReleaseDetailsModal.jsx');
-  assert.match(src,/<ReleaseReceiptFields value=\{form\}/);
-  assert.match(src,/paymentMethod,\s*commissionId:/);
+  assert.doesNotMatch(src, /ReleaseReceiptFields|handleGenerate/);
+  assert.match(src, /Generated receipt history/);
+  assert.match(src, /printReceipt\(receipt\)/);
+  assert.match(seller, /<ReleaseReceiptFields value=\{missingReceiptDetails\} paymentMethod=\{missingPaymentMethod\}/);
   assert.match(seller,/paymentMethod=\{paymentMethod\}/);
   assert.match(fields,/cash \? <div/);
   assert.match(fields,/Generated automatically after saving/);

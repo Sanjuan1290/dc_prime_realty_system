@@ -101,6 +101,7 @@ const summaryToneClasses = {
   emerald: 'bg-emerald-50 text-emerald-700 ring-emerald-100',
   cyan: 'bg-cyan-50 text-cyan-700 ring-cyan-100',
   slate: 'bg-slate-100 text-slate-700 ring-slate-200',
+  rose: 'bg-rose-50 text-rose-700 ring-rose-100',
 }
 
 const SummaryCard = ({ icon: Icon, label, value, helper, tone = 'blue' }) => (
@@ -790,7 +791,7 @@ const SellerGroupDetails = ({ expectedGroupType }) => {
               }
             />
 
-            <div className="grid gap-3 p-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+            <div className="grid gap-3 p-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               <SummaryCard
                 icon={FiUsers}
                 label={isExternal ? 'Network Accounts' : 'Active Members'}
@@ -834,6 +835,20 @@ const SellerGroupDetails = ({ expectedGroupType }) => {
                 value={money(analytics.remainingCommission)}
                 helper="Commission not yet released"
                 tone="slate"
+              />
+              <SummaryCard
+                icon={FiXCircle}
+                label="Cancelled Units"
+                value={analytics.cancelledUnits || 0}
+                helper="Lots with finalized cancellations"
+                tone="rose"
+              />
+              <SummaryCard
+                icon={FiDollarSign}
+                label="Cancelled Value"
+                value={money(analytics.cancelledValue)}
+                helper="Total cancelled contract value"
+                tone="rose"
               />
             </div>
 

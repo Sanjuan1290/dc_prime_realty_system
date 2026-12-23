@@ -694,8 +694,17 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
     }
     ok(await call(updateLotProjectListing, { body: payload, params: { listingId: ids[0] } }));
   };
+  const { getGroupProjectAnalytics } = await import('../controllers/System/sellerGroup.controller.js');
+  const groupCancellationTotals = async (date, projectId = project.insertId) => {
+    const { summary } = ok(await call(getGroupProjectAnalytics, {
+      params: { groupId: group.insertId, projectId },
+      query: { from: date, to: date },
+    }));
+    return { units: summary.cancelledUnits, value: summary.cancelledValue };
+  };
   await transition('pending_for_cancellation', 'start_cancellation');
   assert.deepEqual(await getStatuses(), ['pending_for_cancellation', 'pending_for_cancellation', 'pending_for_cancellation']);
+  assert.deepEqual(await groupCancellationTotals(reportDate), { units: 0, value: 0 });
   const pending = await loadSalesAnalytics(admin, { projectIds: [project.insertId], from: reportDate, to: reportDate });
   assert.equal(pending.total.units, 3);
   assert.equal(pending.modes.installment.pendingCancellationUnits, 3);
@@ -755,8 +764,12 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   assert.equal(activityAfterCancellation.transactions, 1);
   assert.equal(activityAfterCancellation.units, 0);
   assert.equal(activityAfterCancellation.cancelledUnits, 3);
+  assert.deepEqual(await groupCancellationTotals(reportDate), { units: 3, value: 1365000 });
+  assert.deepEqual(await groupCancellationTotals(receiptDate), { units: 0, value: 0 });
+  assert.deepEqual(await groupCancellationTotals(reportDate, anotherProject.insertId), { units: 0, value: 0 });
   await transition('available', 'reset_to_available', { confirmSaleDataDeletion: true });
   assert.deepEqual(await getStatuses(), ['available', 'available', 'available']);
+  assert.deepEqual(await groupCancellationTotals(reportDate), { units: 3, value: 1365000 });
   const archivedPackageEdit = await makeBulkRows(ids, { classification: 'Agricultural' });
   const archivedPackagePreview = await validateBulk(archivedPackageEdit);
   assert.equal(archivedPackagePreview.valid, false);

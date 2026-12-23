@@ -2131,6 +2131,38 @@ export const getGroupProjectAnalytics = async (req, res) => {
        WHERE ${baseSalesWhere}`,
       [projectId, groupId, range.fromDate, range.toDate]
     );
+    let cancellationSummary = {};
+    if (await tableExists(connection, 'lot_project_reservation_history')) {
+      const hasSellerSnapshot = await tableExists(connection, 'lot_project_reservation_demographics')
+        && await columnExists(connection, 'lot_project_reservation_demographics', 'seller_attribution');
+      const hasArchives = await tableExists(connection, 'lot_project_cancelled_sale_archives');
+      const hasPackages = await tableExists(connection, 'lot_project_combination_accounts');
+      const originSeller = hasSellerSnapshot ? "JSON_UNQUOTE(JSON_EXTRACT(d.seller_attribution, '$.origin'))" : 'NULL';
+      const packageSeller = hasPackages ? "JSON_UNQUOTE(JSON_EXTRACT(package.reservation_snapshot, '$.assignedSellerId'))" : 'NULL';
+      const archivedSeller = hasArchives ? "JSON_UNQUOTE(JSON_EXTRACT(archive.buyer_profile_snapshot, '$[0].assigned_accredited_seller_id'))" : 'NULL';
+      const unitCount = hasPackages
+        ? "COALESCE(NULLIF(JSON_LENGTH(JSON_EXTRACT(package.reservation_snapshot, '$.members')), 0), 1)"
+        : '1';
+
+      // Reservation history keeps one contract value per cancellation, including combined lots.
+      [[cancellationSummary]] = await connection.query(
+        `SELECT COALESCE(SUM(${unitCount}), 0) AS cancelled_units,
+                COALESCE(SUM(h.cancelled_value), 0) AS cancelled_value
+         FROM lot_project_reservation_history h
+         LEFT JOIN lot_project_client_profiles profile
+           ON profile.lot_project_client_profile_id = h.lot_project_client_profile_id
+         ${hasSellerSnapshot ? 'LEFT JOIN lot_project_reservation_demographics d ON d.reservation_history_id = h.lot_project_reservation_history_id' : ''}
+         ${hasPackages ? 'LEFT JOIN lot_project_combination_accounts package ON package.account_id = h.lot_project_account_id' : ''}
+         ${hasArchives ? 'LEFT JOIN lot_project_cancelled_sale_archives archive ON archive.lot_project_reservation_history_id = h.lot_project_reservation_history_id' : ''}
+         INNER JOIN accredited_sellers seller
+           ON seller.accredited_seller_id = COALESCE(${originSeller}, ${packageSeller},
+             profile.assigned_accredited_seller_id, ${archivedSeller})
+         WHERE h.lot_project_id = ? AND seller.seller_group_id = ?
+           AND h.reservation_status = 'cancelled'
+           AND h.cancelled_at >= ? AND h.cancelled_at < DATE_ADD(?, INTERVAL 1 DAY)`,
+        [projectId, groupId, range.fromDate, range.toDate]
+      );
+    }
     const [commissionSummaryRows] = await connection.query(
       `SELECT COALESCE(SUM(commission.gross_commission_amount), 0) AS gross_commission,
               COALESCE(SUM(commission.released_commission_amount), 0) AS released_commission,
@@ -2227,6 +2259,8 @@ export const getGroupProjectAnalytics = async (req, res) => {
           salesCount: Number(salesSummary.sales_count || 0),
           salesAmount: Number(salesSummary.sales_amount || 0),
           averageSaleAmount: Number(salesSummary.average_sale_amount || 0),
+          cancelledUnits: Number(cancellationSummary.cancelled_units || 0),
+          cancelledValue: Number(cancellationSummary.cancelled_value || 0),
           grossCommission: Number(commissionSummary.gross_commission || 0),
           releasedCommission: Number(commissionSummary.released_commission || 0),
           remainingCommission: Number(commissionSummary.remaining_commission || 0),
