@@ -524,6 +524,7 @@ const ReleaseDetailsModal = ({ commissionGroup, projectSlug, onClose, onAction, 
                   <InfoCard label="Total Contract Price" value={money(commissionGroup.tcp)} />
                   <InfoCard label="Paid" value={money(commissionGroup.paid)} />
                 </div>
+                <CommissionPaymentProgress paymentPercent={commissionGroup.paymentPercent ?? commission.paymentPercent ?? 0} />
                 <div className="overflow-x-auto rounded-xl border border-slate-200">
                   <table className="w-full whitespace-nowrap text-left text-xs">
                     <thead className="bg-slate-50 text-slate-600">
