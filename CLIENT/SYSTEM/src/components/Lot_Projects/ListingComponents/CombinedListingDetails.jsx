@@ -13,18 +13,36 @@ export default function CombinedListingDetails({ combination }) {
       </dl>
       <div className="max-h-64 overflow-auto">
         <table className="w-full text-left text-sm">
-          <thead className="bg-slate-50 text-slate-600"><tr>{['Unit', 'Lot type', 'Classification', 'Area', 'Cadastral lots', 'Installment NSP', 'Cash NSP', 'Reservation Fee'].map(label => <th key={label} className="p-2">{label}</th>)}{combination.reservation ? <th className="p-2">Seller</th> : null}</tr></thead>
-          <tbody>{combination.members.map(member => (
-            <tr key={member.id} className="border-t border-slate-200">
-              <th scope="row" className="p-2 font-bold">{member.unitId}</th>
-              <td className="p-2">{member.lotType || '—'}</td><td className="p-2">{member.classification || '—'}</td>
-              <td className="whitespace-nowrap p-2">{member.area} sqm</td><td className="p-2">{member.cadastralLots.join(', ') || '—'}</td>
-              <td className="p-2">{money(getListingPricingForMode(member).baseSellingPrice)}</td>
-              <td className="p-2">{money(getListingPricingForMode(member, 'cash').baseSellingPrice)}</td>
-              <td className="p-2">{money(member.reservationFee)}</td>
-              {combination.reservation ? <td className="p-2">{combination.reservation.assignedSellerName || '—'}</td> : null}
+          <thead className="bg-slate-50 text-slate-600">
+            <tr>
+              {[
+                'Unit', 'Lot type', 'Classification', 'Area', 'Cadastral lots',
+                'Installment Price / sqm', 'Cash Price / sqm', 'Installment NSP', 'Cash NSP', 'Reservation Fee',
+              ].map(label => <th key={label} scope="col" className="p-2">{label}</th>)}
+              {combination.reservation ? <th scope="col" className="p-2">Seller</th> : null}
             </tr>
-          ))}</tbody>
+          </thead>
+          <tbody>
+            {combination.members.map(member => {
+              const installment = getListingPricingForMode(member, 'installment')
+              const cash = getListingPricingForMode(member, 'cash')
+              return (
+                <tr key={member.id} className="border-t border-slate-200">
+                  <th scope="row" className="p-2 font-bold">{member.unitId}</th>
+                  <td className="p-2">{member.lotType || '—'}</td>
+                  <td className="p-2">{member.classification || '—'}</td>
+                  <td className="whitespace-nowrap p-2">{member.area} sqm</td>
+                  <td className="p-2">{member.cadastralLots.join(', ') || '—'}</td>
+                  <td className="whitespace-nowrap p-2">{money(installment.pricePerSqm)}</td>
+                  <td className="whitespace-nowrap p-2">{money(cash.pricePerSqm)}</td>
+                  <td className="p-2">{money(installment.baseSellingPrice)}</td>
+                  <td className="p-2">{money(cash.baseSellingPrice)}</td>
+                  <td className="p-2">{money(member.reservationFee)}</td>
+                  {combination.reservation ? <td className="p-2">{combination.reservation.assignedSellerName || '—'}</td> : null}
+                </tr>
+              )
+            })}
+          </tbody>
         </table>
       </div>
     </div>

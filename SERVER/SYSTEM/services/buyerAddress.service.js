@@ -14,6 +14,8 @@ const invalid = message => Object.assign(new Error(message), { statusCode: 400 }
 const text = (value, max = 255) => typeof value === 'string' ? value.trim().replace(/\s+/g, ' ').slice(0, max) : '';
 const locations = ['country', 'region', 'province', 'city', 'barangay'];
 const details = ['house', 'unit', 'street', 'subdivision', 'additional'];
+// The combined field can hold all five legacy entries and their separators.
+const BUYER_ADDRESS_DETAILS_MAX_LENGTH = 1508;
 
 export function getBuyerAddressOptions({ level, parent } = {}) {
   if (level === 'country') return countries;
@@ -34,7 +36,9 @@ function normalizeAddress(input = {}) {
   if (result.postalCode && !(countryCode === 'PH' ? /^\d{4}$/ : /^[\p{L}\p{N}][\p{L}\p{N} -]{0,19}$/u).test(result.postalCode)) {
     throw invalid(countryCode === 'PH' ? 'Enter a four-digit Philippine postal code.' : 'Enter a valid postal or ZIP code.');
   }
-  for (const field of details) result[field] = text(input[field], 300);
+  for (const field of details) {
+    result[field] = text(input[field], field === 'additional' ? BUYER_ADDRESS_DETAILS_MAX_LENGTH : 300);
+  }
   if (countryCode !== 'PH') {
     for (const field of ['region', 'province', 'city']) result[`${field}Name`] = text(input[`${field}Name`]);
     return result;

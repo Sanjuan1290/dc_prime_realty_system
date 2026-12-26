@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { applyStructuredBuyerAddresses, buyerAgeOn, getBuyerAddressOptions, presentLocationSnapshot } from '../services/buyerAddress.service.js';
 import { aggregatePaymentReceipts, aggregateSalesAnalytics } from '../controllers/Lot_Projects/Dashboard/salesAnalytics.service.js';
+import { BUYER_ADDRESS_DETAILS_MAX_LENGTH, formatBuyerAddress, getBuyerAddressDetails, withBuyerAddressDetails } from '../../../CLIENT/SYSTEM/src/utils/buyerAddress.js';
 import { reviewComparisonSnapshots } from '../../../CLIENT/SYSTEM/src/utils/reviewSnapshotFormat.js';
 
 test('PSGC address hierarchy supports Cavite, province-free NCR and Manila districts', () => {
@@ -42,6 +43,35 @@ test('buyer address normalization keeps historical text and synchronizes address
   assert.throws(() => applyStructuredBuyerAddresses({
     structuredAddresses: { present: { ...buyer.structuredAddresses.present, postalCode: 'ABC' } },
   }, false), /four-digit Philippine postal code/);
+});
+
+test('the combined detail field preserves and replaces legacy buyer address parts', () => {
+  const address = {
+    countryCode: 'CA', countryName: 'Canada', cityName: 'Toronto', postalCode: 'M5V 2T6',
+    house: '25', unit: 'Unit 4', street: 'Example Street', subdivision: 'Example Village', additional: 'Near the park',
+  };
+  assert.equal(getBuyerAddressDetails(address), '25, Unit 4, Example Street, Example Village, Near the park');
+  assert.equal(formatBuyerAddress(withBuyerAddressDetails(address, getBuyerAddressDetails(address))), formatBuyerAddress(address));
+
+  const replacement = 'Example Street '.repeat(80).trimEnd();
+  const draft = withBuyerAddressDetails(address, `${replacement} `);
+  assert.equal(getBuyerAddressDetails(draft), `${replacement} `);
+  const { structuredAddresses, presentAddress, presentZipCode } = applyStructuredBuyerAddresses({
+    structuredAddresses: { present: draft },
+  }, false);
+  assert.equal(getBuyerAddressDetails(structuredAddresses.present), replacement);
+  assert.equal(presentAddress, `${replacement}, Toronto, Canada`);
+  assert.equal(presentZipCode, 'M5V 2T6');
+
+  const legacyPart = 'A'.repeat(300);
+  const longestDetails = getBuyerAddressDetails({
+    house: legacyPart, unit: legacyPart, street: legacyPart, subdivision: legacyPart, additional: legacyPart,
+  });
+  assert.equal(longestDetails.length, BUYER_ADDRESS_DETAILS_MAX_LENGTH);
+  const saved = applyStructuredBuyerAddresses({
+    structuredAddresses: { present: withBuyerAddressDetails(address, longestDetails) },
+  }, false);
+  assert.equal(saved.structuredAddresses.present.additional, longestDetails);
 });
 
 test('analytics count each account once, group ages at reservation, and reconcile cash and installment', () => {

@@ -1,7 +1,23 @@
-const fields = ['house', 'unit', 'street', 'subdivision', 'additional', 'barangayName', 'cityName', 'provinceName', 'regionName', 'countryName']
+const legacyDetailFields = ['house', 'unit', 'street', 'subdivision']
+const detailFields = [...legacyDetailFields, 'additional']
+const fields = [...detailFields, 'barangayName', 'cityName', 'provinceName', 'regionName', 'countryName']
+
+// Five legacy fields of up to 300 characters, plus the joining commas and spaces.
+export const BUYER_ADDRESS_DETAILS_MAX_LENGTH = 1508
+
+const joinFields = (address, keys) => keys.map(key => String(address[key] || '').trim()).filter(Boolean).join(', ')
+
+export const getBuyerAddressDetails = (address) =>
+  legacyDetailFields.some(key => address[key]) ? joinFields(address, detailFields) : address.additional || ''
+
+export const withBuyerAddressDetails = (address, additional) => {
+  const updated = { ...address, additional }
+  for (const key of legacyDetailFields) delete updated[key]
+  return updated
+}
 
 export const formatBuyerAddress = (address, fallback = '') =>
-  address ? fields.map(key => String(address[key] || '').trim()).filter(Boolean).join(', ') : fallback
+  address ? joinFields(address, fields) : fallback
 
 export const appendBuyerPostalCode = (address, postalCode) => {
   const value = String(address || '').trim()

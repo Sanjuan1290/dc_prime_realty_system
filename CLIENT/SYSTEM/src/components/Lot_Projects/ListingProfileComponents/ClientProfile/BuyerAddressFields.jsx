@@ -1,13 +1,14 @@
 import { useId, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useFetch } from '../../../../utils/useFetch'
-import { formatBuyerAddress } from '../../../../utils/buyerAddress'
+import {
+  BUYER_ADDRESS_DETAILS_MAX_LENGTH,
+  formatBuyerAddress,
+  getBuyerAddressDetails,
+  withBuyerAddressDetails,
+} from '../../../../utils/buyerAddress'
 
 const control = 'min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 disabled:bg-slate-100'
-const detailFields = [
-  ['house', 'House or building number'], ['unit', 'Unit, floor or building'], ['street', 'Street'],
-  ['subdivision', 'Subdivision, village or sitio'], ['additional', 'Additional address details'],
-]
 const parents = ['region', 'province', 'city', 'barangay']
 
 function useAddressOptions(level, parent, enabled = true) {
@@ -104,7 +105,17 @@ function AddressFields({ title, address, legacyAddress, postalCode, required, on
           </> : null}
           {value.countryCode ? <>
             {input('Postal / ZIP code', 'postalCode', 20)}
-            {detailFields.map(([field, label]) => input(label, field))}
+            <label className="col-span-full flex flex-col gap-1 text-xs font-bold text-slate-700">
+              Additional address details
+              <textarea
+                className={control}
+                rows={2}
+                placeholder="Enter additional address details"
+                maxLength={BUYER_ADDRESS_DETAILS_MAX_LENGTH}
+                value={getBuyerAddressDetails(value)}
+                onChange={event => onChange(withBuyerAddressDetails(value, event.target.value))}
+              />
+            </label>
           </> : null}
           {referenceError ? <p role="status" className="text-xs text-red-700">Address options could not load. Check your connection and reopen the form.</p> : null}
           {!required && address ? <button type="button" className="justify-self-start text-xs font-bold text-slate-700" onClick={onClear}>Clear permanent address</button> : null}
