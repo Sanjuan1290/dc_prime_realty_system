@@ -1,3 +1,5 @@
+import { requestApi } from './apiClient.js';
+
 const clean = (value) => String(value ?? '').trim();
 
 export const MALWARE_QUOTA_CODE = 'MALWARE_SCAN_QUOTA_INSUFFICIENT';
@@ -47,15 +49,36 @@ export const getMalwareScanStatus = (file = {}) =>
   clean(file.malwareScanStatus || file.malware_scan_status || 'not_scanned').toLowerCase();
 
 export const canOpenMalwareScannedFile = (file = {}) =>
-  !['pending', 'rejected', 'error'].includes(getMalwareScanStatus(file));
+  ['approved', 'not_scanned'].includes(getMalwareScanStatus(file));
 
 export const malwareScanLabel = (file = {}) => {
   switch (getMalwareScanStatus(file)) {
     case 'approved': return 'Security scan passed';
-    case 'pending': return 'Security scan in progress';
+    case 'pending': return 'Scan not finished';
     case 'rejected': return 'Blocked: malware detected';
-    case 'error': return 'Security scan error';
+    case 'error': return 'Scan failed. Retry the status check or upload the file again.';
     default: return 'Not security scanned';
+  }
+};
+
+export const malwareScanCheckLabel = (file) => {
+  const status = getMalwareScanStatus(file);
+  return status === 'pending' ? 'Check Status' : status === 'error' ? 'Retry Scan Check' : '';
+};
+
+export const checkProtectedFileScan = async (accessPath, file) => {
+  const retry = getMalwareScanStatus(file) === 'error';
+  const path = retry ? `${accessPath}${accessPath.includes('?') ? '&' : '?'}retryScan=1` : accessPath;
+  try {
+    const result = await requestApi(path, { method: 'GET', redirectOnUnavailable: false, timeoutMs: 12_000 });
+    const status = result?.data?.malwareScanStatus;
+    if (['approved', 'pending', 'error', 'rejected', 'not_scanned'].includes(status)) return status;
+    throw new Error('The security scan result could not be verified. Try again shortly.');
+  } catch (error) {
+    if (error?.code === 'MALWARE_SCAN_PENDING') return 'pending';
+    if (error?.code === 'MALWARE_DETECTED') return 'rejected';
+    if (error?.code === 'MALWARE_SCAN_ERROR') return 'error';
+    throw error;
   }
 };
 

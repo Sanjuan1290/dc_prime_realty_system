@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { test } from 'node:test';
 import mysql from 'mysql2/promise';
 import jwt from 'jsonwebtoken';
+import { execFileSync } from 'node:child_process';
 import { getListingPricingForMode } from '../controllers/Lot_Projects/_shared/listingPricing.js';
 import { getListingPricingForMode as previewPricing } from '../../../CLIENT/SYSTEM/src/utils/listingPricing.js';
 import { buildPerformanceRankings } from '../controllers/Lot_Projects/Dashboard/reportPerformance.service.js';
@@ -830,6 +831,8 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
     assert.equal(records[0].pendingBalance, null);
     assert.equal(records[0].overdueCount, null);
     assert.equal(records[0].cashCollected, 50000);
+    assert.equal(records[0].refundAmount, 50000);
+    assert.equal(records[0].retainedCash, 0);
     assert.equal(records[0].documents, 'Historical record');
     const { combinationId, combinationMemberVersion, ...individual } = body;
     const resale = await call(reserveLotProjectListing, {
@@ -849,6 +852,14 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
     const [[replacementTerms]] = await admin.query('SELECT soa_selected_tcp FROM lot_project_client_profiles WHERE lot_project_client_profile_id = ?', [resale.client_profile_id]);
     assert.equal(dashboard.stats.netCashCollectibles, Number(replacementTerms.soa_selected_tcp),
       'current collectible balance includes only the active replacement account');
+    const { getSystemReports } = await import('../controllers/System/reports.controller.js');
+    const systemReport = ok(await call(getSystemReports, {
+      query: { projectId: project.insertId, from: reportDate, to: reportDate },
+    }));
+    assert.equal(systemReport.summary.refundedAmount, 50000);
+    assert.equal(systemReport.summary.discontinuedAmount, 0);
+    assert.equal(systemReport.summary.collectedInRange, 50000);
+    assert.equal(systemReport.summary.outstandingAmount, Number(replacementTerms.soa_selected_tcp));
     const commissions = ok(await call(getLotProjectCommissions, { query: { search: 'QA-1' } }));
     assert.ok(commissions.some(row => row.accountId === reserve.account_id && row.historicalAccount));
     assert.ok(commissions.some(row => row.accountId === resale.account_id && !row.historicalAccount));
@@ -857,6 +868,26 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
     }));
     assert.equal(historical.readOnly, true);
     assert.equal(historical.combination.reference, combination.reference);
+    const { PERMISSIONS } = await import('../config/permissions.js');
+    const profileOnly = { id: auditorUser.insertId, role: 'auditor', permissions: [PERMISSIONS.LOT_LISTING_PROFILE_VIEW] };
+    const historicalProfile = actor => call(profileHandlers.getLotProjectListingProfile, {
+      params: { listingId: ids[0], accountId: reserve.account_id }, actor,
+    });
+    assert.equal((await historicalProfile(profileOnly)).status, 403);
+    const profileWithHistory = { ...profileOnly, permissions: [...profileOnly.permissions, PERMISSIONS.LOT_ACCOUNT_HISTORY_VIEW] };
+    const restricted = ok(await historicalProfile(profileWithHistory));
+    assert.deepEqual(restricted.payments, []);
+    assert.deepEqual(restricted.soaRows, []);
+    assert.equal(restricted.financialSnapshot, null);
+    for (const field of ['total_paid', 'totalPaid', 'balance', 'balanceAmount', 'payment_count',
+      'refundAmount', 'releasedCommissionAtCancellation', 'commissionAdjustment', 'commission_rate', 'gross_commission_amount']) {
+      assert.equal(Object.hasOwn(restricted.listing, field), false, field);
+    }
+    const withPayments = ok(await historicalProfile({
+      ...profileWithHistory, permissions: [...profileWithHistory.permissions, PERMISSIONS.LOT_PAYMENTS_VIEW],
+    }));
+    assert.equal(withPayments.listing.totalPaid, 50000);
+    assert.equal(Object.hasOwn(withPayments.financialSnapshot, 'commission'), false);
     const { updateLotProjectCommission } = await import('../controllers/Lot_Projects/Commissions/Commissions.controller.js');
     await admin.query(`INSERT INTO lot_project_settings(lot_project_id, release_day_one) VALUES (?, ?)
       ON DUPLICATE KEY UPDATE release_day_one = VALUES(release_day_one)`, [project.insertId, Number(reportDate.slice(-2))]);
@@ -906,9 +937,111 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
     await admin.query('INSERT INTO user_project_access(user_id,lot_project_id) VALUES (?,?)', [scoped.id, anotherProject.insertId]);
     assert.equal(ok(await readReceipts(scoped)).receipts.length, 0);
     assert.equal((await readSigned(scoped)).status, 403);
+    const { requireProjectAccessBySlug } = await import('../middleware/auth.middleware.js');
+    const verifyProjectScope = (actor) => {
+      let allowed = false;
+      let status = 200;
+      const res = { status(code) { status = code; return this; }, json() { return this; } };
+      return requireProjectAccessBySlug({ authUser: actor }, res, () => { allowed = true; }, 'qa-combined')
+        .then(() => ({ allowed, status }));
+    };
+    assert.deepEqual(await verifyProjectScope(scoped), { allowed: false, status: 403 });
     await admin.query('INSERT INTO user_project_access(user_id,lot_project_id) VALUES (?,?)', [scoped.id, project.insertId]);
+    assert.deepEqual(await verifyProjectScope(scoped), { allowed: true, status: 200 });
     assert.equal(ok(await readIncome(scoped)).entries.length, 1);
     assert.equal(ok(await readReceipts(scoped)).receipts.length, 1);
+    const archiveRelease = (sourceReleaseId, sourceReceiptId) => admin.query(
+      `INSERT INTO lot_project_archived_commission_releases (
+        lot_project_cancelled_sale_archive_id, lot_project_reservation_history_id,
+        source_commission_release_id, source_commission_id, source_commission_receipt_id,
+        lot_project_id, lot_project_listing_id, lot_project_account_id, lot_project_client_profile_id,
+        accredited_seller_id, sale_owner_accredited_seller_id, project_name_snapshot, unit_id_snapshot, buyer_name_snapshot,
+        commission_role, commission_seller_type, commission_rate_type, commission_rate, gross_commission_amount,
+        release_stage, release_trigger_percent, release_percent, gross_release_amount, deduction_amount,
+        net_release_amount, actual_release_date, receipt_date, receipt_reference_number, receipt_total_amount)
+       SELECT arc.lot_project_cancelled_sale_archive_id, arc.lot_project_reservation_history_id,
+        ?, c.lot_project_commission_id, ?, c.lot_project_id, c.lot_project_listing_id,
+        c.lot_project_account_id, c.lot_project_client_profile_id, receipt.accredited_seller_id,
+        c.sale_owner_accredited_seller_id, 'QA Combined', arc.unit_id_snapshot, arc.buyer_name_snapshot,
+        c.commission_role, c.commission_seller_type, c.commission_rate_type, c.commission_rate, c.gross_commission_amount,
+        r.release_stage, r.release_trigger_percent, r.release_percent, r.gross_release_amount, r.deduction_amount,
+        r.net_release_amount, r.actual_release_date, receipt.receipt_date, receipt.reference_number, receipt.total_amount
+       FROM lot_project_commission_releases r
+       JOIN lot_project_commissions c ON c.lot_project_commission_id = r.lot_project_commission_id
+       JOIN lot_project_commission_receipts receipt ON receipt.lot_project_commission_receipt_id = ?
+       JOIN lot_project_accounts a ON a.lot_project_account_id = c.lot_project_account_id
+       JOIN lot_project_cancelled_sale_archives arc ON arc.lot_project_reservation_history_id = a.lot_project_reservation_history_id
+       WHERE r.lot_project_commission_release_id = ?`,
+      [sourceReleaseId, sourceReceiptId, receipt.receiptId, firstRelease],
+    );
+    const [copied] = await archiveRelease(firstRelease, receipt.receiptId);
+    assert.equal(copied.affectedRows, 1);
+    const [both] = ok(await readReceipts(auditor, { purpose: 'print' })).receipts;
+    assert.equal(both.isArchived, false);
+    assert.equal(both.totalAmount, receipt.totalAmount);
+    assert.deepEqual(both.releases, receipt.releases);
+    assert.deepEqual(both.units.map(unit => unit.unitId), ['QA-1', 'QA-2', 'QA-3']);
+    assert.equal(ok(await readReceipts(scoped)).receipts.length, 1);
+    const incomeWithArchive = ok(await readIncome(scoped));
+    assert.equal(incomeWithArchive.entries.length, 1);
+    assert.equal(incomeWithArchive.summary.netIncome, receipt.totalAmount);
+    assert.deepEqual(incomeWithArchive.entries[0].units.map(unit => unit.unitId), ['QA-1', 'QA-2', 'QA-3']);
+    const [legacy] = await archiveRelease(900000001, 900000002);
+    assert.equal(legacy.affectedRows, 1);
+    const archivedOnly = ok(await readReceipts(auditor)).receipts.find(row => row.receiptId === 900000002);
+    assert.equal(archivedOnly.isArchived, true);
+    assert.equal(archivedOnly.releases.length, 1);
+    assert.equal(archivedOnly.totalAmount, receipt.totalAmount);
+    assert.equal(ok(await readIncome(auditor)).summary.netIncome, receipt.totalAmount * 2);
+
+    const { getAccountPaymentProgress, loadProjectAccountReportLedger } = await import('../controllers/Lot_Projects/Dashboard/accountReportLedger.js');
+    const { loadSellerReleaseForBatch } = await import('../controllers/Lot_Projects/Commissions/Commissions.controller.js');
+    await admin.beginTransaction();
+    try {
+      await admin.query('DELETE FROM lot_project_payments WHERE lot_project_account_id = ?', [reserve.account_id]);
+      const archiveLedger = await loadProjectAccountReportLedger(admin, project.insertId, reportDate, { clientProfileId: reserve.client_profile_id });
+      assert.equal(archiveLedger.payments.length, 1);
+      assert.ok(archiveLedger.payments[0].archivedPayment);
+      assert.equal(getAccountPaymentProgress(archiveLedger.accounts[0], archiveLedger.payments, reportDate).verifiedCash, 50000);
+
+      const [[schedule]] = await admin.query(`SELECT lot_project_payment_schedule_id AS id FROM lot_project_payment_schedules
+        WHERE lot_project_account_id = ? AND description LIKE '%Monthly%' ORDER BY lot_project_payment_schedule_id LIMIT 1`, [resale.account_id]);
+      const [payment] = await admin.query(`INSERT INTO lot_project_payments (lot_project_id, lot_project_listing_id,
+        lot_project_client_profile_id, lot_project_account_id, lot_project_payment_type, lot_project_payment_amount, lot_project_payment_date)
+        VALUES (?, ?, ?, ?, 'monthly_amortization', 205000, ?)`, [project.insertId, ids[0], resale.client_profile_id, resale.account_id, reportDate]);
+      await admin.query(`INSERT INTO lot_project_payment_allocations (lot_project_payment_id, lot_project_payment_schedule_id, applied_amount)
+        VALUES (?, ?, 205000)`, [payment.insertId, schedule.id]);
+      const [replacementCommission] = commissions.filter(row => row.accountId === resale.account_id);
+      const replacementRelease = replacementCommission.releaseMilestones[0].releaseId;
+      await admin.query('UPDATE lot_project_commission_releases SET release_trigger_percent = 20 WHERE lot_project_commission_release_id = ?', [replacementRelease]);
+      await admin.query(`UPDATE lot_project_client_profiles SET soa_selected_tcp = 1000000, soa_dp_discount_percentage = 0,
+        soa_penalty_calculation_method = 'monthly_started', soa_penalty_rate_percent = 1 WHERE lot_project_client_profile_id = ?`, [resale.client_profile_id]);
+      await admin.query(`UPDATE lot_project_reservation_history SET tcp_snapshot = 1000000
+        WHERE lot_project_account_id = ?`, [resale.account_id]);
+      for (const [interest, penalty] of [[25000, 0], [0, 25000]]) {
+        await admin.query(`UPDATE lot_project_payment_schedules SET interest_amount = ?, penalty_amount = ?, calculated_penalty_amount = ?, paid_penalty_amount = ?
+          WHERE lot_project_payment_schedule_id = ?`, [interest, penalty, penalty, penalty, schedule.id]);
+        const ledger = await loadProjectAccountReportLedger(admin, project.insertId, reportDate, { clientProfileId: resale.client_profile_id });
+        const progress = getAccountPaymentProgress(ledger.accounts[0], ledger.payments, reportDate);
+        assert.equal(progress.verifiedCash, 205000);
+        assert.equal(progress.principalPaid, 180000);
+        assert.equal(progress.paymentPercent, 18);
+        const loaded = await loadSellerReleaseForBatch(admin, {
+          releaseId: replacementRelease, commissionId: replacementCommission.commissionId, projectId: project.insertId,
+        });
+        assert.equal(loaded.paymentPercent, 18);
+        assert.equal(loaded.computedStatus, 'Pending');
+      }
+    } finally {
+      await admin.rollback();
+    }
+    const previewPath = fileURLToPath(new URL('../scripts/preview-commission-principal-corrections.mjs', import.meta.url));
+    const preview = execFileSync(process.execPath, [previewPath, String(project.insertId)], { encoding: 'utf8' });
+    const previewResult = JSON.parse(preview.trim().split(/\r?\n/).at(-1));
+    assert.equal(previewResult.readOnly, true);
+    assert.ok(previewResult.accountsReviewed >= 2);
+    const [[releasedStage]] = await admin.query('SELECT release_status FROM lot_project_commission_releases WHERE lot_project_commission_release_id = ?', [firstRelease]);
+    assert.equal(releasedStage.release_status, 'Released');
   });
   assert.deepEqual(archived.listing.commissionAdjustment.companyProfit, []);
   const { provisionNetworkCompanyProfit } = await import('../services/networkCompanyProfit.service.js');

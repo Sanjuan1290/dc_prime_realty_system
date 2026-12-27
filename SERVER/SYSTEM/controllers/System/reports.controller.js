@@ -7,6 +7,7 @@ import { writeAuditLog } from './auditLogs.controller.js'
 import { summarizeContractFinancials } from '../../services/accountFinancialSnapshot.service.js'
 import { reconcileCommissionCohort, resolveCommissionReleaseStatusAsOf } from '../../services/commissionReconciliation.service.js'
 import { getAccessibleProjectIds } from '../../services/projectAccess.service.js'
+import { getAccountPaymentProgress, groupAccountPayments, loadProjectAccountReportLedger } from '../Lot_Projects/Dashboard/accountReportLedger.js'
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 const clean = (value = '') => String(value ?? '').trim()
@@ -100,7 +101,7 @@ const mapCancellation = (row = {}) => ({
   cancelledValue: number(row.cancelled_value),
   cashCollected: number(row.cash_collected_at_cancellation),
   refundAmount: number(row.refund_amount),
-  discontinuedAmount: number(row.discontinued_amount),
+  discontinuedAmount: roundMoney(number(row.cash_collected_at_cancellation) - number(row.refund_amount)),
   refundDate: row.refund_date || null,
   refundReference: row.refund_reference || '',
   cancelledBy: row.cancelled_by_name || '-',
@@ -114,7 +115,7 @@ const mapPayment = (row = {}) => ({
   paymentDate: row.lot_project_payment_date,
   projectId: Number(row.lot_project_id || 0),
   project: row.lot_project_name || '-',
-  unit: row.lot_project_listing_unit_id || row.unit_id_snapshot || '-',
+  unit: row.unit_id_snapshot || row.lot_project_listing_unit_id || '-',
   buyer: row.buyer_full_name || row.buyer_name_snapshot || '-',
   accountReference: row.account_reference || '-',
   type: row.lot_project_payment_type || '-',
@@ -353,7 +354,8 @@ export const getSystemReports = async (req, res) => {
               account.account_reference,
               account.account_status,
               account.reservation_date,
-              account.cancellation_date,
+              COALESCE(account.cancellation_date, history.cancelled_at,
+                CASE WHEN account.account_status IN ('cancelled', 'deletion_pending') THEN account.closed_at END) AS cancellation_date,
               account.buyer_name_snapshot,
               account.unit_id_snapshot,
               project.lot_project_id,
@@ -394,7 +396,7 @@ export const getSystemReports = async (req, res) => {
     const [commissionRows] = await connection.query(
       `SELECT commission.*,
               project.lot_project_name,
-              listing.lot_project_listing_unit_id,
+              account.unit_id_snapshot AS lot_project_listing_unit_id,
               profile.buyer_full_name,
               account.account_reference,
               COALESCE(history.reserved_at, account.reservation_date, commission.created_at) AS sale_date,
@@ -424,21 +426,17 @@ export const getSystemReports = async (req, res) => {
               commission.gross_commission_amount,
               project.lot_project_id,
               project.lot_project_name,
-              listing.lot_project_listing_unit_id,
+              account.unit_id_snapshot AS lot_project_listing_unit_id,
+              commission.lot_project_account_id, commission.lot_project_client_profile_id,
               profile.buyer_full_name,
               account.account_reference,
               COALESCE(history.cancelled_at, account.cancellation_date) AS cancellation_date,
-              COALESCE(history.tcp_snapshot, profile.soa_selected_tcp, listing.lot_project_listing_tcp, 0) AS contract_tcp,
-              COALESCE(history.dp_discount_amount_snapshot, 0) AS dp_discount_amount,
-              COALESCE(profile.soa_lmf_waived_amount, 0) AS lmf_waived_amount,
-              COALESCE(payment_summary.verified_paid, 0) AS cumulative_paid,
               ${sellerNameSql} AS seller_name,
               group_row.seller_group_name,
               ${verifierNameSql} AS released_by_name
        FROM lot_project_commission_releases release_row
        INNER JOIN lot_project_commissions commission ON commission.lot_project_commission_id = release_row.lot_project_commission_id
        INNER JOIN lot_projects project ON project.lot_project_id = commission.lot_project_id
-       LEFT JOIN lot_project_listings listing ON listing.lot_project_listing_id = commission.lot_project_listing_id
        LEFT JOIN lot_project_client_profiles profile ON profile.lot_project_client_profile_id = commission.lot_project_client_profile_id
        LEFT JOIN lot_project_accounts account ON account.lot_project_account_id = commission.lot_project_account_id
        LEFT JOIN lot_project_reservation_history history ON history.lot_project_reservation_history_id = account.lot_project_reservation_history_id
@@ -446,19 +444,37 @@ export const getSystemReports = async (req, res) => {
        LEFT JOIN users seller_user ON seller_user.id = seller.user_id
        LEFT JOIN seller_groups group_row ON group_row.seller_group_id = seller.seller_group_id
        LEFT JOIN users verifier ON verifier.id = release_row.released_by_user_id
-       LEFT JOIN (
-         SELECT lot_project_account_id,
-                SUM(CASE WHEN lot_project_payment_status = 'Verified' AND lot_project_payment_date <= ? THEN lot_project_payment_amount ELSE 0 END) AS verified_paid
-         FROM lot_project_payments
-         GROUP BY lot_project_account_id
-       ) payment_summary ON payment_summary.lot_project_account_id = commission.lot_project_account_id
        WHERE 1 = 1
          ${projectScope.sql}
          ${sellerId ? 'AND commission.accredited_seller_id = ?' : ''}
        ORDER BY project.lot_project_name, commission.lot_project_commission_id,
                 FIELD(release_row.release_stage, '1st Release','2nd Release','3rd Release','4th Release','Retention')`,
-      [to, ...projectScope.params, ...(sellerId ? [sellerId] : [])]
+      [...projectScope.params, ...(sellerId ? [sellerId] : [])]
     )
+
+    const progressByAccount = new Map()
+    const progressByProfile = new Map()
+    const reportAccounts = new Map(accountRows.map(row => [String(row.lot_project_account_id), row]))
+    const includedPayments = new Set(paymentRows.map(row => String(row.lot_project_payment_id)))
+    const projectIdsWithAccounts = new Set([...accountRows, ...releaseRows].map(row => row.lot_project_id))
+    for (const projectId of projectIdsWithAccounts) {
+      const ledger = await loadProjectAccountReportLedger(connection, projectId, to)
+      const payments = groupAccountPayments(ledger.payments)
+      for (const payment of ledger.payments) {
+        const account = reportAccounts.get(String(payment.account_id))
+        const paymentId = String(payment.payment_id)
+        if (!account || !payment.archivedPayment || payment.paid_on < from || includedPayments.has(paymentId)) continue
+        includedPayments.add(paymentId)
+        paymentRows.push({ ...payment.archivedPayment, ...account, lot_project_payment_status: 'Verified' })
+      }
+      for (const account of ledger.accounts) {
+        const cancellationDate = plainDate(account.cancellation_date || account.cancelled_at)
+        const cutoff = cancellationDate && cancellationDate < to ? cancellationDate : to
+        const progress = getAccountPaymentProgress(account, payments.get(String(account.account_id)) || [], cutoff)
+        progressByAccount.set(String(account.account_id), progress)
+        progressByProfile.set(String(account.lot_project_client_profile_id), progress)
+      }
+    }
 
     let reservations = reservationRows.map(mapReservation).map((row) => {
       const cancellationDate = plainDate(row.cancelledAt)
@@ -473,7 +489,8 @@ export const getSystemReports = async (req, res) => {
     })
     let cancellations = cancellationRows.map(mapCancellation)
     let refundsPaid = refundRows.map(mapCancellation)
-    let payments = paymentRows.map(mapPayment)
+    let payments = paymentRows.map(mapPayment).sort((left, right) =>
+      String(right.paymentDate).localeCompare(String(left.paymentDate)) || right.id - left.id)
 
     if (search) {
       reservations = filterSearch(reservations, search)
@@ -483,9 +500,10 @@ export const getSystemReports = async (req, res) => {
     }
 
     let accounts = accountRows.map((row) => {
+      const progress = progressByAccount.get(String(row.lot_project_account_id))
       const contract = summarizeContractFinancials({
         account: row,
-        cumulativePaid: row.cumulative_paid,
+        cumulativePaid: progress?.verifiedCash ?? row.cumulative_paid,
         refundedToDate: row.refunded_to_date,
         asOfDate: to,
       })
@@ -506,7 +524,7 @@ export const getSystemReports = async (req, res) => {
         cumulativePaid: contract.cumulativePaid,
         refundedToDate: contract.refundedToDate,
         netCashPosition: contract.netCashPosition,
-        outstanding: contract.outstandingContractReceivable,
+        outstanding: contract.activeAsOf ? progress?.remainingBalance ?? contract.outstandingContractReceivable : 0,
         activeAsOf: contract.activeAsOf,
       }
     })
@@ -530,16 +548,17 @@ export const getSystemReports = async (req, res) => {
     }))
 
     let releases = releaseRows.map((row) => {
-      const effectiveTcp = Math.max(number(row.contract_tcp) - number(row.dp_discount_amount) - number(row.lmf_waived_amount), 0)
-      const cumulativePaid = number(row.cumulative_paid)
-      const paymentPercent = effectiveTcp > 0 ? Math.min(100, (cumulativePaid / effectiveTcp) * 100) : 0
+      const progress = row.lot_project_account_id ? progressByAccount.get(String(row.lot_project_account_id))
+        : progressByProfile.get(String(row.lot_project_client_profile_id))
+      const paymentPercent = progress?.paymentPercent ?? 0
       const currentStatus = String(row.release_status || 'Pending')
       const actualReleaseDate = plainDate(row.actual_release_date)
       const cancellationDate = plainDate(row.cancellation_date)
       const cancelledAsOf = Boolean(cancellationDate && cancellationDate <= to)
       const statusAsOf = resolveCommissionReleaseStatusAsOf({
         ...row,
-        status: currentStatus,
+        status: currentStatus === 'Earned on Cancellation' && progress && paymentPercent < number(row.release_trigger_percent)
+          ? 'Cancellation Review' : currentStatus,
         actualReleaseDate,
         cancellationDate,
         paymentPercent,

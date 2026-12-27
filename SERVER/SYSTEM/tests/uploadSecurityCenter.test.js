@@ -27,7 +27,7 @@ test('security center shows upload, scan, malware, and unscanned outcomes', () =
   const center = read('CLIENT/SYSTEM/src/components/Shared/UploadSecurityCenter/UploadSecurityProvider.jsx');
 
   assert.match(center, /Uploading\.\.\./);
-  assert.match(center, /Security scan in progress/);
+  assert.match(center, /Scan not finished/);
   assert.match(center, /Security scan passed/);
   assert.match(center, /Security scan failed · Malware detected/);
   assert.match(center, /Upload failed/);
@@ -36,19 +36,20 @@ test('security center shows upload, scan, malware, and unscanned outcomes', () =
 
 test('pending scans poll every 3 seconds for at most 5 minutes, then switch to manual status checks', () => {
   const center = read('CLIENT/SYSTEM/src/components/Shared/UploadSecurityCenter/UploadSecurityProvider.jsx');
+  const security = read('CLIENT/SYSTEM/src/utils/cloudinaryUploadSecurity.js');
 
-  assert.match(center, /requestApi\(task\.accessPath/);
-  assert.match(center, /MALWARE_SCAN_PENDING/);
-  assert.match(center, /MALWARE_DETECTED/);
-  assert.match(center, /MALWARE_SCAN_ERROR/);
+  assert.match(center, /checkProtectedFileScan\(task\.accessPath/);
+  assert.match(security, /MALWARE_SCAN_PENDING/);
+  assert.match(security, /MALWARE_DETECTED/);
+  assert.match(security, /MALWARE_SCAN_ERROR/);
   assert.match(center, /sessionStorage/);
   assert.match(center, /POLL_INTERVAL_MS = 3_000/);
   assert.match(center, /AUTO_POLL_TIMEOUT_MS = 5 \* 60_000/);
   assert.match(center, /setInterval\(poll, scanInterval\)/);
   assert.match(center, /elapsed >= AUTO_POLL_TIMEOUT_MS/);
-  assert.match(center, /status: 'scan_delayed'/);
-  assert.match(center, /Automatic checks stopped after 5 minutes\./);
-  assert.match(center, /Check Scan Status/);
+  assert.match(center, /scan_delayed/);
+  assert.match(center, /Check Status/);
+  assert.match(center, /Retry Scan Check/);
   assert.match(center, /checkScanStatus\(task, \{ manual: true \}\)/);
   assert.doesNotMatch(center, /LONG_RUNNING_SCAN_NOTICE_MS/);
   assert.doesNotMatch(center, /keep checking every 3 seconds/);

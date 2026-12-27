@@ -279,7 +279,7 @@ const PaymentLogs = () => {
                   <td className={`${auditCellClass} whitespace-nowrap font-mono text-xs font-bold text-slate-900`}>{log.accountReference}</td>
                   <td className={`${auditCellClass} font-semibold capitalize text-slate-700`}>{String(log.accountStatus || '-').replaceAll('_', ' ')}</td>
                   <td className={`${auditCellClass} break-words font-bold`}>
-                    {data?.canViewListingProfiles && log.listingId ? (
+                    {data?.canViewListingProfiles && log.listingId && (!log.historicalAccountId || data.canViewAccountHistory) ? (
                       <Link
                         to={`${listingBasePath}/${log.listingId}${log.historicalAccountId ? `/accounts/${log.historicalAccountId}` : ''}?tab=unit`}
                         className="rounded-sm text-blue-700 underline underline-offset-2 hover:text-blue-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"

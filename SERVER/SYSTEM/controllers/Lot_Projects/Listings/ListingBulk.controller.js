@@ -1,6 +1,6 @@
 import {createBulkListingReview} from '../../../services/bulkListingReview.service.js';
 import {createHash} from 'node:crypto';
-import { canEditCombinationMembers, combinationAvailable, loadActiveCombination, preserveExistingCombinationAccounts } from '../_shared/listingCombinations.js';
+import { canEditCombinationMembers, combinationAvailable, loadActiveCombination } from '../_shared/listingCombinations.js';
 import { normalizeListingClassification } from '../_shared/listingClassification.js';
 import {
   db, getProjectBySlug, getErrorMessage, mapListingRow, tableExists,
@@ -351,25 +351,6 @@ export const applyBulkListingEdit = async (req, res) => {
            WHERE lot_project_listing_id = ? AND lot_project_id = ?`,
           [after.unitCode, after.oldUnitIds || null, after.lotType, after.classification || null, id, project.lot_project_id]
         );
-        if (after.unitCode !== before.unitCode && Number(listing.current_account_id || 0) > 0) {
-          const [accounts] = await connection.query(
-            `SELECT lot_project_account_id, lot_project_reservation_history_id FROM lot_project_accounts
-             WHERE lot_project_account_id = ? AND lot_project_id = ? AND lot_project_listing_id = ? FOR UPDATE`,
-            [listing.current_account_id, project.lot_project_id, id]
-          );
-          const account = accounts[0];
-          if (!account) throw fail(`Could not verify the buyer account for ${before.unitCode}. No changes were saved.`, 409);
-          await connection.query('UPDATE lot_project_accounts SET unit_id_snapshot = ?, updated_at = NOW() WHERE lot_project_account_id = ?',
-            [after.unitCode, account.lot_project_account_id]);
-          if (account.lot_project_reservation_history_id) {
-            await connection.query('UPDATE lot_project_reservation_history SET unit_id_snapshot = ?, updated_at = NOW() WHERE lot_project_reservation_history_id = ?',
-              [after.unitCode, account.lot_project_reservation_history_id]);
-            if (await tableExists(connection, 'lot_project_cancelled_sale_archives')) {
-              await connection.query('UPDATE lot_project_cancelled_sale_archives SET unit_id_snapshot = ? WHERE lot_project_reservation_history_id = ?',
-                [after.unitCode, account.lot_project_reservation_history_id]);
-            }
-          }
-        }
       } else {
         const price = calculateContractPricing({ lotAreaSqm: after.lotAreaSqm, pricePerSqm: after.installmentPricePerSqm, legalMiscRate: after.legalMiscRate });
         await connection.query(
@@ -432,7 +413,6 @@ export const applyBulkListingEdit = async (req, res) => {
 
     }
     for (const { id, members } of plan.packageUpdates) {
-      await preserveExistingCombinationAccounts(connection, id);
       await connection.query('UPDATE lot_project_listing_combinations SET members = ? WHERE id = ?', [JSON.stringify(members), id]);
     }
     const parentReview=await createBulkListingReview(connection,{actor:req.authUser,project,batchId,reason,changedCount:plan.changed.length,

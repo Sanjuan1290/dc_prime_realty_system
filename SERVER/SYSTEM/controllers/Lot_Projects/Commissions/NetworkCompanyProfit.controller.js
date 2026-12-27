@@ -193,17 +193,20 @@ export const releaseNetworkCompanyProfit = async (req, res) => {
         AND cr.release_stage = ?
       ORDER BY (c.lot_project_commission_id = ?) DESC, c.lot_project_commission_id ASC LIMIT 1 FOR UPDATE`,
       [profit.lot_project_account_id, profit.source_commission_id, profit.seller_group_id, release.release_stage, profit.source_commission_id]);
-    if (!isCompanyProfitSourcePayable(profit.account_status, source?.release_status)) {
+    const sourceMilestone = source && source.release_status !== 'Released'
+      ? await loadSellerReleaseForBatch(connection, {
+          releaseId: source.lot_project_commission_release_id,
+          commissionId: source.lot_project_commission_id,
+          projectId: project.lot_project_id,
+        })
+      : null;
+    const sourceStatus = source?.release_status === 'Released' ? 'Released' : sourceMilestone?.computedStatus;
+    if (!isCompanyProfitSourcePayable(profit.account_status, sourceStatus)) {
       await connection.rollback(); inTransaction = false;
-      const status = companyProfitStageStatus(release.release_status, profit.account_status, source?.release_status);
+      const status = companyProfitStageStatus(release.release_status, profit.account_status, sourceStatus);
       return res.status(409).json({ success: false, message: `Company Profit stage: ${status}. Review the corresponding seller milestone.` });
     }
     if (release.release_stage === 'Retention' && source.release_status !== 'Released') {
-      const sourceMilestone = await loadSellerReleaseForBatch(connection, {
-        releaseId: source.lot_project_commission_release_id,
-        commissionId: source.lot_project_commission_id,
-        projectId: project.lot_project_id,
-      });
       if (!sourceMilestone?.retentionReady) {
         await connection.rollback(); inTransaction = false;
         return res.status(409).json({ success: false, message: 'Retention requires full payment before refund and completed documents.' });

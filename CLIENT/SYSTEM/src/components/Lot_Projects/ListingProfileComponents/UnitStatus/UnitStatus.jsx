@@ -184,6 +184,8 @@ const SectionBlock = ({
 )
 
 const UnitStatus = ({
+  canViewPayments = false,
+  canViewCommissions = false,
   listing = fallbackListing,
   project = {},
   combination = null,
@@ -675,22 +677,22 @@ const UnitStatus = ({
         <DetailBox label="First Due Date" value={unitData.due_day} />
       </SectionBlock>
 
-      <SectionBlock title="Payment Information" description="Current payment progress and balance." icon={FiCreditCard}>
+      {canViewPayments ? <SectionBlock title="Payment Information" description="Current payment progress and balance." icon={FiCreditCard}>
         <DetailBox label="Total Paid" value={unitData.total_paid} />
         <DetailBox label="Balance" value={unitData.balance} highlight />
         <DetailBox label="Payment Status" value={unitData.payment_status} />
         <DetailBox label="Payment Count" value={unitData.payment_count} />
         <DetailBox label="Latest Payment Date" value={unitData.latest_payment_date} />
         <DetailBox label="Latest Payment Amount" value={unitData.latest_payment_amount} />
-      </SectionBlock>
+      </SectionBlock> : null}
 
-      {unitData.hasCancellationSettlement && ['Cancelled', 'Available'].includes(unitData.listing_status) ? (
+      {canViewPayments && unitData.hasCancellationSettlement && ['Cancelled', 'Available'].includes(unitData.listing_status) ? (
         <SectionBlock title="Cancellation Settlement" description="Saved refund, retained amount, and commission history for the cancelled sale." icon={FiDollarSign}>
           <DetailBox label="Refund Type" value={String(unitData.cancellationRefundType || '-').replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())} />
           <DetailBox label="Cash Collected at Cancellation" value={unitData.cancellationCashCollectedLabel} />
           <DetailBox label="Refunded Amount" value={unitData.refundAmountLabel} highlight />
           <DetailBox label="Discontinued Amount" value={unitData.discontinuedAmountLabel} />
-          <DetailBox label="Released Commission" value={unitData.releasedCommissionAtCancellationLabel} />
+          {canViewCommissions ? <DetailBox label="Released Commission" value={unitData.releasedCommissionAtCancellationLabel} /> : null}
           <DetailBox label="Refund Date" value={unitData.refundDate} />
           <DetailBox label="Refund Reference" value={unitData.refundReference} />
           <DetailBox label="Cancelled At" value={unitData.cancelledAt} />

@@ -7,6 +7,8 @@ import {
   calculateCancellationSettlement,
   normalizeCancellationRefundType,
 } from '../controllers/Lot_Projects/Listings/Listings.controller.js';
+import { settleCancellationCommissionStages } from '../services/lotProjectAccount.service.js';
+import { getAccountPaymentProgress } from '../controllers/Lot_Projects/Dashboard/accountReportLedger.js';
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(dirname, '..', '..', '..');
@@ -58,6 +60,51 @@ test('positive refund settlements require a real, non-future payment date', () =
   }
   assert.throws(() => settle('2099-01-01'), /cannot be in the future/);
 });
+
+for (const [layout, accountId] of [['single', 71], ['combined', 72]]) {
+  for (const [refundType, expectedRetained] of [['no_refund', 500000], ['partial_refund', 350000], ['full_refund', 0]]) {
+    test(`${layout} ${refundType} preserves paid and held earnings while forfeiting unreached stages`, async () => {
+      const progress = getAccountPaymentProgress({ lot_project_listing_tcp: 1000000 },
+        [{ paid_on: '2026-07-19', cash: 500000, interest: 40000, penalty: 10000 }], '2026-07-19');
+      assert.equal(progress.paymentPercent, 45);
+      const settlement = calculateCancellationSettlement({
+        cashCollected: progress.verifiedCash,
+        body: { cancellationRefundType: refundType, refundAmount: 150000, refundDate: '2026-07-19' },
+      });
+      assert.equal(settlement.discontinuedAmount, expectedRetained);
+      const stages = new Map([
+        [1, { release_stage: '1st Release', release_trigger_percent: 20, release_status: 'Released' }],
+        [2, { release_stage: '2nd Release', release_trigger_percent: 40, release_status: 'Eligible' }],
+        [3, { release_stage: '3rd Release', release_trigger_percent: 45, release_status: 'On Hold' }],
+        [4, { release_stage: '4th Release', release_trigger_percent: 50, release_status: 'Eligible' }],
+        [5, { release_stage: 'Retention', release_trigger_percent: 100, release_status: 'On Hold' }],
+      ]);
+      const connection = { async query(sql, params) {
+        if (sql.includes('information_schema.TABLES')) return [[{ total: 1 }]];
+        if (sql.includes('SELECT lot_project_commission_id, commission_base_amount')) {
+          assert.equal(params[2], accountId);
+          return [[{ lot_project_commission_id: 10, commission_base_amount: 1000000 }]];
+        }
+        if (sql.includes('SELECT *')) return [[...stages].map(([id, row]) => ({ lot_project_commission_release_id: id, ...row }))];
+        if (sql.includes('UPDATE lot_project_commission_releases')) {
+          const [next, , , id, previous] = params;
+          assert.equal(stages.get(id).release_status, previous);
+          stages.get(id).release_status = next;
+          return [{ affectedRows: 1 }];
+        }
+        if (sql.includes('AS earned_count')) return [[{ released_amount: 10000, earned_unreleased_amount: 20000, earned_count: 2 }]];
+        if (sql.includes('UPDATE lot_project_commissions')) return [{ affectedRows: 1 }];
+        assert.fail('Unexpected settlement query');
+      } };
+      await settleCancellationCommissionStages(connection, {
+        accountId, listingId: 3, clientProfileId: 4, retainedAmount: settlement.discontinuedAmount,
+        paymentPercent: progress.paymentPercent,
+      });
+      assert.deepEqual([...stages.values()].map(row => row.release_status),
+        ['Released', 'Earned on Cancellation', 'On Hold', 'Forfeited on Cancellation', 'Forfeited on Cancellation']);
+    });
+  }
+}
 
 test('partial refund rejects zero, full, and overpayment values', () => {
   assert.throws(

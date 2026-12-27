@@ -87,7 +87,10 @@ test('cash received includes interest and penalties while only principal reduces
 test('commission balances reconcile live stages and deduplicate legacy archive snapshots', async () => {
   const live = { lot_project_commission_id: 1, gross_commission_amount: 100000, released_commission_amount: 20000 };
   const archived = { lot_project_commission_id: 2, gross_commission_amount: 10000 };
-  const stage = (id, status, net) => ({ lot_project_commission_id: id, release_status: status, net_release_amount: net });
+  const stage = (id, status, net) => ({
+    lot_project_commission_id: id, lot_project_commission_release_id: id * 100000 + net + (status === 'Forfeited on Cancellation' ? 1 : 0),
+    release_status: status, net_release_amount: net,
+  });
   const liveStages = [
     stage(1, 'Released', 20000), stage(1, 'Earned on Cancellation', 10000), stage(1, 'Forfeited on Cancellation', 70000),
   ];

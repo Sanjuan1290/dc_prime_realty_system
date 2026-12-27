@@ -61,16 +61,22 @@ test('commission progress earns DP discount proportionally and historical cutoff
   assert.equal(current.paymentPercent, 50);
 });
 
-test('fully-paid shortcut remains consistent with the commission screen while cash inconsistencies stay separately auditable', () => {
+test('full settlement requires the saved contract balance to be paid', () => {
   const result = calculateCommissionPaymentProgress({
     terms: { tcp: 500000, downpaymentDiscountTotal: 0, downpaymentTotal: 0 },
     payments: [verified(450000, 'monthly')],
-    forceFullyPaid: true,
   });
 
-  assert.equal(result.paymentPercent, 100);
-  assert.equal(result.settledValue, 500000);
-  assert.equal(result.remainingBalance, 0);
+  assert.equal(result.paymentPercent, 90);
+  assert.equal(result.settledValue, 450000);
+  assert.equal(result.remainingBalance, 50000);
+  assert.equal(result.paymentComplete, false);
+});
+
+test('commission progress never rounds an unmet threshold up', () => {
+  const terms = { tcp: 1000000 };
+  assert.equal(calculateCommissionPaymentProgress({ terms, payments: [verified(199999.99, 'monthly')] }).paymentPercent, 19.99);
+  assert.equal(calculateCommissionPaymentProgress({ terms, payments: [verified(999999.99, 'monthly')] }).paymentComplete, false);
 });
 
 test('payment and contract mutations synchronize commission progress before completing their transaction path', () => {
@@ -82,8 +88,8 @@ test('payment and contract mutations synchronize commission progress before comp
   assert.match(service, /SET payment_percent = \?/);
   assert.match(service, /WHEN \? >= release_trigger_percent THEN 'Eligible'/);
   assert.match(service, /release_stage = 'Retention'/);
-  assert.match(service, /getExistingSoaScheduleRows/);
-  assert.match(service, /calculateCommissionPaymentProgress/);
+  assert.match(service, /loadProjectAccountReportLedger/);
+  assert.match(service, /getAccountPaymentProgress/);
 });
 
 

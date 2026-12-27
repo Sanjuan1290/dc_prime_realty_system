@@ -1,11 +1,12 @@
 import {
   columnExists,
-  getComputedSoaTerms,
-  getExistingSoaScheduleRows,
+  plainDate,
   tableExists,
+  todayDateOnly,
 } from '../controllers/Lot_Projects/_shared/lotProject.shared.js';
 
 import { calculateCommissionPaymentProgress } from '../utils/commissionProgress.js';
+import { getAccountPaymentProgress, groupAccountPayments, loadProjectAccountReportLedger } from '../controllers/Lot_Projects/Dashboard/accountReportLedger.js';
 import { applyCombinedCommissionDocumentCounts } from './commissionDocumentRequirements.service.js';
 
 const toNumber = (value) => {
@@ -16,6 +17,38 @@ const toNumber = (value) => {
 const clean = (value) => String(value ?? '').trim();
 
 export { calculateCommissionPaymentProgress };
+
+export async function applyCommissionAccountProgress(connection, rows, projectId, {
+  cutoffDate = todayDateOnly(), clientProfileId = null,
+} = {}) {
+  if (!rows.length) return;
+  const { accounts, payments } = await loadProjectAccountReportLedger(connection, projectId, cutoffDate, { clientProfileId });
+  const byProfile = new Map(accounts.map(account => [String(account.lot_project_client_profile_id), account]));
+  const paymentsByAccount = groupAccountPayments(payments);
+  for (const row of rows) {
+    const account = byProfile.get(String(row.lot_project_client_profile_id));
+    const accountId = row.buyer_account_id ?? row.lot_project_account_id;
+    if (!account || (accountId && String(accountId) !== String(account.account_id))) {
+      Object.assign(row, { computed_payment_percent: 0, computed_payment_complete: false, total_paid: 0 });
+      continue;
+    }
+    const cancelled = account.account_status === 'cancelled';
+    const cancellationDate = cancelled ? account.cancellation_date || account.cancelled_at : null;
+    const cancelledOn = plainDate(cancellationDate, null);
+    const date = cancelledOn && cancelledOn < cutoffDate ? cancelledOn : cutoffDate;
+    const progress = getAccountPaymentProgress(account, paymentsByAccount.get(String(account.account_id)) || [], date);
+    const evidenceMatches = !cancelled || (cancelledOn && Number(account.soa_selected_tcp) > 0
+      && Number(account.cash_collected_at_cancellation) === progress.verifiedCash);
+    const savedPercent = toNumber(row.commission_payment_percent_at_cancellation ?? account.commissionable_retained_percent);
+    Object.assign(row, {
+      computed_payment_percent: evidenceMatches ? progress.paymentPercent : savedPercent,
+      computed_payment_complete: evidenceMatches ? progress.paymentComplete : savedPercent >= 100,
+      total_paid: progress.verifiedCash,
+      actual_remaining_balance: progress.remainingBalance,
+      unpaid_scheduled_due: progress.remainingBalance,
+    });
+  }
+}
 
 const getFreshCommissionContext = async (connection, listing = {}) => {
   const listingId = Number(listing.lot_project_listing_id || listing.listingId || 0);
@@ -32,7 +65,6 @@ const getFreshCommissionContext = async (connection, listing = {}) => {
         l.*,
         account.lot_project_account_id,
         account.account_status,
-        account.discontinued_amount,
         ${hasPreRefundProgress ? 'account.commission_payment_percent_at_cancellation' : 'NULL AS commission_payment_percent_at_cancellation'},
         cp.*
       FROM lot_project_listings l
@@ -115,44 +147,13 @@ export const syncCommissionProgressForListing = async (connection, listing = {})
   const clientProfileId = Number(context.lot_project_client_profile_id || 0);
   const accountId = Number(context.lot_project_account_id || 0);
 
-  const schedules = await getExistingSoaScheduleRows(
-    connection,
-    projectId,
-    listingId,
-    clientProfileId,
-    accountId
-  );
-  const terms = getComputedSoaTerms(context, schedules);
-
-  const hasPaymentAccountId = await columnExists(connection, 'lot_project_payments', 'lot_project_account_id');
-  const paymentAccountPredicate = hasPaymentAccountId && accountId
-    ? 'AND lot_project_account_id = ?'
-    : '';
-  const paymentParams = [projectId, listingId, clientProfileId];
-  if (paymentAccountPredicate) paymentParams.push(accountId);
-
-  const [payments] = await connection.query(
-    `
-      SELECT
-        lot_project_payment_amount,
-        lot_project_payment_type,
-        lot_project_payment_status,
-        lot_project_payment_date
-      FROM lot_project_payments
-      WHERE lot_project_id = ?
-        AND lot_project_listing_id = ?
-        AND lot_project_client_profile_id = ?
-        ${paymentAccountPredicate}
-      ORDER BY lot_project_payment_date ASC, lot_project_payment_id ASC
-    `,
-    paymentParams
-  );
-
-  const progress = calculateCommissionPaymentProgress({
-    terms,
-    payments,
-    forceFullyPaid: clean(context.lot_project_listing_sold_substatus).toLowerCase() === 'fully_paid',
-  });
+  await applyCommissionAccountProgress(connection, [context], projectId, { clientProfileId });
+  const progress = {
+    paymentPercent: context.computed_payment_percent,
+    paymentComplete: context.computed_payment_complete,
+    remainingBalance: context.actual_remaining_balance,
+    verifiedCash: context.total_paid,
+  };
 
   const hasCommissionAccountId = await columnExists(connection, 'lot_project_commissions', 'lot_project_account_id');
   const commissionScope = hasCommissionAccountId && accountId
@@ -164,7 +165,7 @@ export const syncCommissionProgressForListing = async (connection, listing = {})
 
   const [commissions] = await connection.query(
     `
-      SELECT lot_project_commission_id, commission_role, commission_base_amount
+      SELECT lot_project_commission_id, commission_role
       FROM lot_project_commissions
       WHERE lot_project_id = ?
         AND lot_project_listing_id = ?
@@ -180,18 +181,9 @@ export const syncCommissionProgressForListing = async (connection, listing = {})
   }
 
   const cancellationFrozen = clean(context.account_status).toLowerCase() === 'cancelled';
-  let frozenCancellationPercent = 0;
+  if (cancellationFrozen) return { commissionCount: commissions.length, ...progress, cancellationFrozen };
 
   for (const commission of commissions) {
-    const commissionBase = toNumber(commission.commission_base_amount);
-    const retainedAmount = toNumber(context.discontinued_amount);
-    const retainedPercent = commissionBase > 0
-      ? Math.min(100, Math.max(0, Math.round(((retainedAmount / commissionBase) * 100 + Number.EPSILON) * 100) / 100))
-      : 0;
-    const cancellationPercent = toNumber(context.commission_payment_percent_at_cancellation ?? retainedPercent);
-    const paymentPercent = cancellationFrozen ? cancellationPercent : progress.paymentPercent;
-    if (cancellationFrozen) frozenCancellationPercent = Math.max(frozenCancellationPercent, cancellationPercent);
-
     await connection.query(
       `
         UPDATE lot_project_commissions
@@ -199,14 +191,14 @@ export const syncCommissionProgressForListing = async (connection, listing = {})
         WHERE lot_project_commission_id = ?
           AND ABS(COALESCE(payment_percent, 0) - ?) > 0.004
       `,
-      [paymentPercent, commission.lot_project_commission_id, paymentPercent]
+      [progress.paymentPercent, commission.lot_project_commission_id, progress.paymentPercent]
     );
   }
 
   // Cancellation settlement already classified every unreleased milestone as
   // Earned on Cancellation or Forfeited on Cancellation. Never re-run normal
   // live eligibility against a cancelled historical account.
-  if (!cancellationFrozen && await tableExists(connection, 'lot_project_commission_releases')) {
+  if (await tableExists(connection, 'lot_project_commission_releases')) {
     const documents = await getDocumentCompletion(connection, context);
     const retentionReady = progress.paymentComplete && documents.complete;
     const hasExternalReceiptSchema =
@@ -314,7 +306,6 @@ export const syncCommissionProgressForListing = async (connection, listing = {})
   return {
     commissionCount: commissions.length,
     ...progress,
-    paymentPercent: cancellationFrozen ? frozenCancellationPercent : progress.paymentPercent,
     cancellationFrozen,
   };
 };

@@ -162,7 +162,7 @@ const App = () => {
           <Route path="listings" element={protect(PERMISSIONS.LOT_LISTINGS_VIEW, <LotListings />, { projectScoped: true })} />
           <Route path="listings/bulk-edit" element={protect(PERMISSIONS.LOT_LISTINGS_EDIT, <LotBulkEditListings />, { projectScoped: true })} />
           <Route path="listings/:listingId" element={protect(PERMISSIONS.LOT_LISTING_PROFILE_VIEW, <LotListingProfile />, { projectScoped: true })} />
-          <Route path="listings/:listingId/accounts/:accountId" element={protect(PERMISSIONS.LOT_LISTING_PROFILE_VIEW, <LotListingProfile />, { projectScoped: true })} />
+          <Route path="listings/:listingId/accounts/:accountId" element={protect(PERMISSIONS.LOT_LISTING_PROFILE_VIEW, protect(PERMISSIONS.LOT_ACCOUNT_HISTORY_VIEW, <LotListingProfile />), { projectScoped: true })} />
           <Route path="payments-audit" element={protect(PERMISSIONS.LOT_PAYMENT_LOGS_VIEW, <LotPaymentLogs />, { projectScoped: true })} />
           <Route path="commissions" element={protect(PERMISSIONS.LOT_COMMISSIONS_VIEW, <LotCommission />, { projectScoped: true })} />
           <Route path="settings" element={protect(PERMISSIONS.LOT_SETTINGS_VIEW, <LotSettings />, { projectScoped: true })} />

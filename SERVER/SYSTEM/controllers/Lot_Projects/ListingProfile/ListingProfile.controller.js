@@ -544,6 +544,14 @@ const getBuyerAccountStatusLabel = (status = '') => ({
   deletion_pending: 'Deletion Pending',
 }[String(status || '').trim().toLowerCase()] || 'Historical Account');
 
+export const restrictListingFinancials = (listing, { canViewPayments, canViewCommissions }) =>
+  Object.fromEntries(Object.entries(listing).filter(([key]) => {
+    const field = key.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
+    const payment = /(?:^|_)(?:unpaid|paid|balance|payments?|refund\w*|discontinued|retained|collect\w*|overdue|settlement)(?:_|$)/.test(field);
+    const commission = /(?:^|_)commission(?:able)?(?:_|$)|^released_amount$/.test(field);
+    return (canViewPayments || !payment) && (canViewCommissions || !commission);
+  }));
+
 export const getLotProjectListingProfile = async (req, res) => {
   const connection = await db.getConnection();
 
@@ -554,7 +562,8 @@ export const getLotProjectListingProfile = async (req, res) => {
     const isAccountRoute = Boolean(req.params.accountId);
     const actor = req.authUser || req.user || {};
     const canUsePrintouts = roleHasPermission(actor, PERMISSIONS.LOT_PRINTOUTS_USE);
-    const canViewPayments = roleHasPermission(actor, PERMISSIONS.LOT_PAYMENTS_VIEW) || canUsePrintouts;
+    const canViewPayments = roleHasPermission(actor, PERMISSIONS.LOT_PAYMENTS_VIEW);
+    const canViewAccountHistory = roleHasPermission(actor, PERMISSIONS.LOT_ACCOUNT_HISTORY_VIEW);
     const canViewDocuments = roleHasPermission(actor, PERMISSIONS.LOT_BUYER_DOCUMENTS_VIEW) || canUsePrintouts;
     const canManageBuyerDocuments = roleHasPermission(actor, PERMISSIONS.LOT_BUYER_DOCUMENTS_UPDATE);
     const canViewCommissions = roleHasPermission(actor, PERMISSIONS.LOT_COMMISSIONS_VIEW);
@@ -582,14 +591,19 @@ export const getLotProjectListingProfile = async (req, res) => {
     let combination = null;
     if (await combinationAvailable(connection)) {
       const [[selected]] = await connection.query(
-        `SELECT l.lot_project_listing_id FROM lot_project_listings l WHERE l.lot_project_id = ? AND ${lookup.sql} LIMIT 1`,
+        `SELECT l.lot_project_listing_id, a.account_status, a.lot_project_account_id
+           FROM lot_project_listings l LEFT JOIN lot_project_accounts a ON a.lot_project_account_id = l.current_account_id
+          WHERE l.lot_project_id = ? AND ${lookup.sql} LIMIT 1`,
         [project.lot_project_id, ...lookup.params]
       );
       if (selected) {
-        const candidate = isAccountRoute
-          ? await loadAccountCombination(connection, project.lot_project_id, requestedAccountId)
+        const historicalAccountId = isAccountRoute ? requestedAccountId
+          : ['cancelled', 'deletion_pending'].includes(selected.account_status) ? selected.lot_project_account_id : null;
+        const candidate = historicalAccountId
+          ? await loadAccountCombination(connection, project.lot_project_id, historicalAccountId)
           : await loadActiveCombination(connection, selected.lot_project_listing_id);
-        if (candidate?.members.some(member => member.id === Number(selected.lot_project_listing_id))) {
+        if (candidate && (candidate.primaryListingId === Number(selected.lot_project_listing_id)
+          || candidate.members.some(member => member.id === Number(selected.lot_project_listing_id)))) {
           combination = candidate;
           lookup = getListingLookupWhere(String(candidate.primaryListingId));
         }
@@ -807,11 +821,14 @@ export const getLotProjectListingProfile = async (req, res) => {
     const combinationAccount = combination && selectedAccountId
       ? await loadAccountCombination(connection, project.lot_project_id, selectedAccountId)
       : null;
-    const readOnly = Boolean(
-      isAccountRoute && (Number(row.current_account_id || 0) !== selectedAccountId ||
-        ['cancelled', 'deletion_pending'].includes(row.account_status))
-    );
-    if (combination && !readOnly) {
+    const historicalAccount = Boolean(selectedAccountId && (
+      Number(row.current_account_id || 0) !== selectedAccountId || ['cancelled', 'deletion_pending'].includes(row.account_status)
+    ));
+    if (historicalAccount && !canViewAccountHistory) {
+      return res.status(403).json({ message: 'You do not have permission to view this historical account.' });
+    }
+    const readOnly = isAccountRoute && historicalAccount;
+    if (combination && !historicalAccount) {
       [combination] = await withActiveMemberDetails(connection, project.lot_project_id, [combination]);
     }
     const accountContext = buildAccountContext({ account: row, listing: row, readOnly });
@@ -938,8 +955,8 @@ export const getLotProjectListingProfile = async (req, res) => {
       const accountStatusLabel = getBuyerAccountStatusLabel(row.account_status);
       mappedListing = {
         ...mappedListing,
-        unit_id: row.unit_id_snapshot || mappedListing.unit_id,
-        unitCode: row.unit_id_snapshot || mappedListing.unitCode,
+        unit_id: row.unit_id_snapshot || 'Original Unit ID snapshot unavailable',
+        unitCode: row.unit_id_snapshot || 'Original Unit ID snapshot unavailable',
         buyer_name: row.buyer_full_name || row.buyer_name_snapshot || mappedListing.buyer_name,
         listing_status: accountStatusLabel,
         status: accountStatusLabel,
@@ -954,13 +971,7 @@ export const getLotProjectListingProfile = async (req, res) => {
       };
     }
 
-    if (!canViewPayments) {
-      mappedListing = {
-        ...mappedListing,
-        balance: 'Restricted',
-        balanceAmount: null,
-      };
-    } else if (combination && !selectedAccountId) {
+    if (combination && !selectedAccountId) {
       mappedListing = { ...mappedListing, balance: '—', balanceAmount: null };
     }
 
@@ -975,6 +986,10 @@ export const getLotProjectListingProfile = async (req, res) => {
           readOnly,
         })
       : null;
+    if (financialSnapshot && !canViewCommissions) {
+      delete financialSnapshot.commission;
+      delete financialSnapshot.cancellation.commissionableRetainedAmount;
+    }
 
     return res.json({
       success: true,
@@ -991,13 +1006,15 @@ export const getLotProjectListingProfile = async (req, res) => {
           cadastralLots,
           defaultDocuments,
         },
-        listing: {
+        listing: restrictListingFinancials({
           ...mappedListing,
-          ...(combination ? { combinationLabel: `${combination.reference} · ${combination.members.map(member => member.unitId).join(', ')}` } : {}),
+          ...(combination ? { combinationLabel: combination.members.length
+            ? `${combination.reference} · ${combination.members.map(member => member.unitId).join(', ')}`
+            : 'Original package snapshot unavailable' } : {}),
           commissionAdjustment: canViewCommissions ? commissionAdjustment : null,
           // Temporary compatibility alias for clients that still read the previous key.
           commissionRecalculation: canViewCommissions ? commissionAdjustment : null,
-        },
+        }, { canViewPayments, canViewCommissions }),
         account: selectedAccountId
           ? {
               id: selectedAccountId,
@@ -1009,12 +1026,13 @@ export const getLotProjectListingProfile = async (req, res) => {
               cancellationDate: row.cancellation_date,
               closedAt: row.closed_at,
               buyerName: row.buyer_full_name || row.buyer_name_snapshot || '-',
-              unitId: row.unit_id_snapshot || row.lot_project_listing_unit_id,
+              unitId: row.unit_id_snapshot || (readOnly ? 'Original Unit ID snapshot unavailable' : row.lot_project_listing_unit_id),
             }
           : null,
         readOnly,
         combination: combination ? { ...combination, documents: undefined,
-          unitLabel: formatCombinationUnitLabel(combination, project.lot_project_location_code),
+          unitLabel: combination.members.length ? formatCombinationUnitLabel(combination, project.lot_project_location_code)
+            : 'Original package snapshot unavailable',
           canEditMembers: !readOnly && roleHasPermission(actor, PERMISSIONS.LOT_LISTINGS_EDIT)
             && (!['available', 'hold'].includes(combination.status) || await canEditCombinationMembers(connection, combination)),
           reservationFee: selectedAccountId ? Number(row.soa_reservation_fee ?? combination.reservationFee) : combination.reservationFee,

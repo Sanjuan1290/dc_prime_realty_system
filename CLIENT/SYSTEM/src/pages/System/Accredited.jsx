@@ -111,7 +111,8 @@ const displayOldUnitIds = (value) => {
 const IncomeEntryProperty = ({ entry, viewer }) => {
   const units = entry.units?.length ? entry.units : [entry];
   const canViewProfile = hasPermission(viewer, PERMISSIONS.LOT_LISTING_PROFILE_VIEW)
-    && hasProjectScope(viewer, entry.projectSlug);
+    && hasProjectScope(viewer, entry.projectSlug)
+    && (!entry.accountId || hasPermission(viewer, PERMISSIONS.LOT_ACCOUNT_HISTORY_VIEW));
   return (
     <>
       <p className="font-black text-slate-800">{entry.projectName}</p>

@@ -17,20 +17,20 @@ test('legacy retained percentage and contract payment progress use separate base
   assert.notEqual(percent, wrongLivePercent);
 });
 
-test('Commissions read-time synchronization resolves cancelled rows from the frozen account snapshot', () => {
+test('Commissions uses the shared principal ledger and retains the saved cancellation percentage as a fallback', () => {
   const controller = read('SERVER/SYSTEM/controllers/Lot_Projects/Commissions/Commissions.controller.js');
-  assert.match(controller, /const cancelledCommissionProgressSql/);
-  assert.match(controller, /cancelled_account\.account_status = 'cancelled'/);
-  assert.match(controller, /cancelled_account\.commissionable_retained_percent/);
-  assert.match(controller, /WHEN \(\$\{cancelledCommissionProgressSql\}\) IS NOT NULL/);
+  const service = read('SERVER/SYSTEM/services/commissionProgress.service.js');
+  assert.match(controller, /applyCommissionAccountProgress/);
+  assert.match(service, /getAccountPaymentProgress/);
+  assert.match(service, /commission_payment_percent_at_cancellation \?\? account\.commissionable_retained_percent/);
+  assert.match(service, /evidenceMatches \? progress\.paymentPercent : savedPercent/);
 });
 
 test('normal commission synchronization does not reclassify cancelled historical milestones', () => {
   const service = read('SERVER/SYSTEM/services/commissionProgress.service.js');
   assert.match(service, /const cancellationFrozen = clean\(context\.account_status\)\.toLowerCase\(\) === 'cancelled'/);
-  assert.match(service, /retainedAmount = toNumber\(context\.discontinued_amount\)/);
-  assert.match(service, /commission_base_amount/);
-  assert.match(service, /if \(!cancellationFrozen && await tableExists\(connection, 'lot_project_commission_releases'\)\)/);
+  const mutation = service.indexOf('UPDATE lot_project_commissions');
+  assert.ok(service.indexOf('if (cancellationFrozen) return') < mutation);
 });
 
 test('Data Integrity validates the saved pre-refund basis and supports legacy rows', () => {

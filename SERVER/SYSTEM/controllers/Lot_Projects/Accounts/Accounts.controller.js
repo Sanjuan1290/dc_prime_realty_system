@@ -1,4 +1,4 @@
-import { isOwnerAdministrator } from '../../../config/permissions.js';
+import { isOwnerAdministrator, PERMISSIONS, roleHasPermission } from '../../../config/permissions.js';
 import crypto from 'node:crypto';
 
 import { combinationAvailable, loadActiveCombination } from '../_shared/listingCombinations.js';
@@ -208,6 +208,9 @@ const getPurgePreview = async (connection, account) => {
 export const getLotProjectListingAccountHistory = async (req, res) => {
   const connection = await db.getConnection();
   try {
+    const actor = req.authUser || req.user;
+    const canViewPayments = roleHasPermission(actor, PERMISSIONS.LOT_PAYMENTS_VIEW);
+    const canViewCommissions = roleHasPermission(actor, PERMISSIONS.LOT_COMMISSIONS_VIEW);
     const project = await getProjectBySlug(clean(req.params.projectSlug));
     if (!project) return res.status(404).json({ message: 'Lot project not found.' });
 
@@ -228,7 +231,7 @@ export const getLotProjectListingAccountHistory = async (req, res) => {
       SELECT 1 FROM lot_project_combination_accounts link
       JOIN lot_project_listing_combinations g ON g.id = link.combination_id
       WHERE link.account_id = account.lot_project_account_id AND g.project_id = account.lot_project_id
-        AND JSON_CONTAINS(g.members, JSON_OBJECT('id', CAST(? AS UNSIGNED)))
+        AND JSON_CONTAINS(JSON_EXTRACT(link.reservation_snapshot, '$.members'), JSON_OBJECT('id', CAST(? AS UNSIGNED)))
     )` : '';
     const currentAccountId = combination?.accountId || Number(listing.current_account_id) || null;
 
@@ -264,20 +267,20 @@ export const getLotProjectListingAccountHistory = async (req, res) => {
         buyerName: row.buyer_full_name || row.buyer_name_snapshot || '-',
         buyerEmail: row.buyer_email || '',
         buyerContactNumber: row.buyer_contact_number || '',
-        unitId: row.unit_id_snapshot,
+        unitId: row.unit_id_snapshot || 'Original Unit ID snapshot unavailable',
         reservationDate: row.reservation_date,
         cancellationDate: row.cancellation_date,
         closedAt: row.closed_at,
-        cashCollected: Number(row.cash_collected_at_cancellation || 0),
-        refundAmount: Number(row.refund_amount || 0),
-        discontinuedAmount: Number(row.discontinued_amount || 0),
-        commissionableRetainedAmount: Number(row.commissionable_retained_amount || 0),
-        commissionableRetainedPercent: Number(row.commissionable_retained_percent || 0),
-        paymentCount: Number(row.payment_count || 0),
-        voidedPaymentCount: Number(row.voided_payment_count || 0),
-        verifiedPaymentTotal: Number(row.verified_payment_total || 0),
+        ...(canViewPayments ? {
+          cashCollected: Number(row.cash_collected_at_cancellation || 0),
+          refundAmount: Number(row.refund_amount || 0),
+          discontinuedAmount: Math.round((Number(row.cash_collected_at_cancellation || 0) - Number(row.refund_amount || 0)) * 100) / 100,
+          paymentCount: Number(row.payment_count || 0),
+          voidedPaymentCount: Number(row.voided_payment_count || 0),
+          verifiedPaymentTotal: Number(row.verified_payment_total || 0),
+        } : {}),
+        ...(canViewCommissions ? { commissionCount: Number(row.commission_count || 0) } : {}),
         documentCount: Number(row.document_count || 0),
-        commissionCount: Number(row.commission_count || 0),
         isCurrent: currentAccountId === Number(row.lot_project_account_id),
       })),
     });

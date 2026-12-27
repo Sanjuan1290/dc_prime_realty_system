@@ -982,7 +982,7 @@ export const getLotProjectDashboard = async (req, res) => {
               END), 0) AS cancelledValue,
               ${hasCancellationSettlementFields
                 ? `COALESCE(SUM(CASE
-                    WHEN reservation_status = 'cancelled' AND DATE(cancelled_at) BETWEEN ? AND ?
+                    WHEN reservation_status = 'cancelled' AND refund_date BETWEEN ? AND ?
                       THEN refund_amount
                     ELSE 0
                   END), 0)`
@@ -990,7 +990,7 @@ export const getLotProjectDashboard = async (req, res) => {
               ${hasCancellationSettlementFields
                 ? `COALESCE(SUM(CASE
                     WHEN reservation_status = 'cancelled' AND DATE(cancelled_at) BETWEEN ? AND ?
-                      THEN discontinued_amount
+                      THEN cash_collected_at_cancellation - refund_amount
                     ELSE 0
                   END), 0)`
                 : '0'} AS totalDiscontinuedAmount,
@@ -1508,7 +1508,7 @@ export const getLotProjectDashboard = async (req, res) => {
           const settlement = accountLedger?.history.get(String(row.current_account_id));
           const cashCollected = settlement?.cash ?? toNumber(row.total_paid);
           const unitDiscountApplied = settlement?.discount ?? toNumber(row.discount_applied);
-          const unitSettledValue = Math.min(settlement ? settlement.principal + unitDiscountApplied : toNumber(row.settled_value), tcp);
+          const unitSettledValue = Math.min(settlement?.settledValue ?? toNumber(row.settled_value), tcp);
           const scheduleBalance = row.actual_remaining_balance === null || row.actual_remaining_balance === undefined
             ? Math.max(tcp - unitSettledValue, 0)
             : Math.max(toNumber(row.actual_remaining_balance), 0);
@@ -1527,9 +1527,8 @@ export const getLotProjectDashboard = async (req, res) => {
           const documentsComplete = hasClientAccount
             ? requiredDocumentCount <= 0 || missingRequiredDocumentCount === 0
             : null;
-          const progressPercent = tcp > 0
-            ? (isFullyPaid ? 100 : Math.min((unitSettledValue / tcp) * 100, 100))
-            : 0;
+          const progressPercent = settlement?.progress ?? (tcp > 0
+            ? (isFullyPaid ? 100 : Math.min((unitSettledValue / tcp) * 100, 100)) : 0);
 
           return {
             ...mapListingRow(row),
@@ -1546,7 +1545,7 @@ export const getLotProjectDashboard = async (req, res) => {
             collected: cashCollected,
             cashCollected,
             discountApplied: unitDiscountApplied,
-            settledValue: isFullyPaid ? tcp : unitSettledValue,
+            settledValue: unitSettledValue,
             balance,
             scheduleBalance,
             pendingBalance,
@@ -1565,17 +1564,19 @@ export const getLotProjectDashboard = async (req, res) => {
         }).concat(cancelledAccounts.map((row) => {
           const unit = packageByAccount.get(String(row.account_id));
           const settlement = accountLedger.history.get(String(row.account_id));
+          const cashCollected = settlement?.cash ?? toNumber(row.cash_collected_at_cancellation);
+          const refundAmount = toNumber(row.refund_amount);
           return {
             id: `account-${row.account_id}`, accountId: Number(row.account_id),
             listingId: Number(row.lot_project_listing_id), accountReference: row.account_reference,
             accountStatus: row.account_status || 'cancelled',
             status: row.account_status === 'deletion_pending' ? 'Deletion Pending' : 'Cancelled', historicalAccount: true,
-            unitCode: unit?.label || row.unit_id_snapshot || row.lot_project_listing_unit_id,
+            unitCode: unit?.label || row.unit_id_snapshot || 'Original Unit ID snapshot unavailable',
             combinationReference: unit?.reference, unitMembers: unit?.members,
             buyer: row.buyer_name_snapshot || row.buyer_full_name,
             tcp: toNumber(row.lot_project_listing_tcp),
-            collected: toNumber(row.cash_collected_at_cancellation) || settlement?.cash || 0,
-            cashCollected: toNumber(row.cash_collected_at_cancellation) || settlement?.cash || 0,
+            collected: cashCollected, cashCollected,
+            refundAmount, retainedCash: roundMoney(cashCollected - refundAmount),
             discountApplied: settlement?.discount || 0,
             progressValue: settlement?.progress || 0, progress: `${roundMoney(settlement?.progress || 0)}%`,
             pendingBalance: null, overdueCount: null, overdueAmount: null, documents: 'Historical record',

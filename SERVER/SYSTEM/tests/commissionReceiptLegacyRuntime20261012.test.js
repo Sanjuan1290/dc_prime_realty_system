@@ -4,10 +4,11 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { mapSellerSaleUnits, sellerAccountJoin, sellerSnapshotFields } from '../services/saleIdentitySnapshot.service.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const source = readFileSync(resolve(root, 'SERVER/SYSTEM/controllers/Lot_Projects/Commissions/CommissionReleaseReceipt.controller.js'), 'utf8')
-  .replace(/^import .*;\s*\n/, '')
+  .replace(/^import .*;\r?\n/gm, '')
   .replace('export const getCommissionReleaseReceipt =', 'globalThis.handle =');
 
 const fakeRequest = { params: { projectSlug: 'bailen-project', commissionId: '8', releaseId: '11' } };
@@ -22,7 +23,7 @@ const exercise = async (queryRows, hasTransferHistory = false) => {
     release: () => events.push({released: true}),
   }) };
   const context = { db, getProjectBySlug: async () => ({lot_project_id: 13}), getErrorMessage: (err) => err.message,
-    tableExists: async () => hasTransferHistory };
+    tableExists: async () => hasTransferHistory, mapSellerSaleUnits, sellerAccountJoin, sellerSnapshotFields };
   runInNewContext(source, context, {filename: 'CommissionReleaseReceipt.controller.js'});
   const result = {status: 200};
   const res = {
@@ -61,7 +62,7 @@ test('a receipt covering two paid milestones prints both and preserves its total
     lot_project_commission_receipt_id: 44,
     accredited_seller_id: 27, bank_name:'BPI',account_number:'12345',receipt_date:'2026-10-12',
     reference_number:'REF123',witness_name:'Witness',total_amount:12480,
-    unit_id:'LA-1805', buyer_name:'Buyer', commission_role:'unit_manager',
+    account_unit_snapshot:'LA-1805', buyer_name:'Buyer', commission_role:'unit_manager',
     commission_rate:1.6,gross_commission:12480,
     release_stage:'1st Release',release_percent:20,release_trigger_percent:20,net_release_amount:2496,
   }], [
@@ -73,6 +74,7 @@ test('a receipt covering two paid milestones prints both and preserves its total
   assert.equal(outcome.data.data.receipt.releasePercent, 40);
   assert.equal(outcome.data.data.receipt.cumulativeTargetPercent, 40);
   assert.equal(outcome.data.data.receipt.releases.length, 2);
+  assert.equal(outcome.data.data.receipt.unitId, 'LA-1805');
   assert.equal(outcome.data.data.accreditedSellerId, 27);
   assert.deepEqual(Array.from(outcome.events[1].params), [44, 13, 8]);
 });

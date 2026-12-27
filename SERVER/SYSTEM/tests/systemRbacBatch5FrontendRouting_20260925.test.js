@@ -113,7 +113,8 @@ test('listing-profile API no longer leaks payments, documents, or commission dat
   assert.match(listingProfileController, /canViewPayments[\s\S]*await getListingPayments/);
   assert.match(listingProfileController, /canViewDocuments[\s\S]*await getListingDocuments/);
   assert.match(listingProfileController, /canViewCommissions[\s\S]*await loadListingCommissionSnapshot/);
-  assert.match(listingProfileController, /if \(!canViewPayments\)[\s\S]*balance: 'Restricted'/);
+  assert.match(listingProfileController, /listing: restrictListingFinancials\(/);
+  assert.match(listingProfileController, /\(canViewPayments \|\| !payment\) && \(canViewCommissions \|\| !commission\)/);
 });
 
 test('commission release, hold, and unhold remain independent in the UI', () => {

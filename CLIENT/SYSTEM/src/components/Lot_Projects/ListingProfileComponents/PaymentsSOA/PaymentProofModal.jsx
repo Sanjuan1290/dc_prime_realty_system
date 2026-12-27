@@ -21,12 +21,14 @@ import { useUploadSecurity } from '../../../Shared/UploadSecurityCenter/UploadSe
 import {
   appendCloudinarySecurityFields,
   canOpenMalwareScannedFile,
+  checkProtectedFileScan,
   createCloudinaryMalwareQuotaError,
   getMalwareFallbackToken,
   getMalwareScanStatus,
   isCloudinaryMalwareQuotaError,
   isMalwareQuotaFallbackError,
   malwareScanLabel,
+  malwareScanCheckLabel,
 } from '../../../../utils/cloudinaryUploadSecurity'
 
 const MAX_FILE_BYTES = 15 * 1024 * 1024
@@ -454,6 +456,19 @@ const PaymentProofModal = ({
   }
 
   const openProof = async (proof) => {
+    if (malwareScanCheckLabel(proof)) {
+      setOpeningProofId(proof.proofId)
+      try {
+        const status = await checkProtectedFileScan(proof.accessPath || `${basePath}/${proof.proofId}/access-url`, proof)
+        setProofs(current => current.map(item => item.proofId === proof.proofId ? { ...item, malwareScanStatus: status } : item))
+        setNotice({ type: status === 'approved' ? 'success' : 'warning', message: malwareScanLabel({ malwareScanStatus: status }) })
+      } catch (error) {
+        setNotice({ type: 'error', message: error?.message || 'Could not check the security scan result.' })
+      } finally {
+        setOpeningProofId(0)
+      }
+      return
+    }
     if (!canOpenMalwareScannedFile(proof)) {
       setNotice({
         type: getMalwareScanStatus(proof) === 'rejected' ? 'error' : 'warning',
@@ -604,10 +619,10 @@ const PaymentProofModal = ({
                       {proof.note ? <p className="mt-1 text-xs font-semibold text-slate-600">Note: {proof.note}</p> : null}
                     </div>
                     <div className="flex shrink-0 gap-2">
-                      <button type="button" onClick={() => openProof(proof)} disabled={openingProofId === proof.proofId} className="inline-flex h-9 items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-black text-blue-700 transition hover:bg-blue-100 disabled:opacity-50">
+                      {canOpenMalwareScannedFile(proof) || malwareScanCheckLabel(proof) ? <button type="button" onClick={() => openProof(proof)} disabled={openingProofId === proof.proofId} className="inline-flex h-9 items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-black text-blue-700 transition hover:bg-blue-100 disabled:opacity-50">
                         {openingProofId === proof.proofId ? <FiLoader className="animate-spin" /> : <FiExternalLink />}
-                        View
-                      </button>
+                        {malwareScanCheckLabel(proof) || 'View'}
+                      </button> : null}
                       {!readOnly && canDelete ? (
                         <button type="button" onClick={() => removeProof(proof)} disabled={deletingProofId === proof.proofId} className="inline-flex h-9 items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-black text-red-700 transition hover:bg-red-100 disabled:opacity-50">
                           {deletingProofId === proof.proofId ? <FiLoader className="animate-spin" /> : <FiTrash2 />}

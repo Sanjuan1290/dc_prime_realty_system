@@ -77,7 +77,7 @@ test('current commission and SOA totals are isolated by buyer account', () => {
   const commissions = read('SERVER/SYSTEM/controllers/Lot_Projects/Commissions/Commissions.controller.js');
   const listingProfile = read('SERVER/SYSTEM/controllers/Lot_Projects/ListingProfile/ListingProfile.controller.js');
   const commissionGrouping = read('CLIENT/SYSTEM/src/utils/commissionRecords.js');
-  assert.match(commissions, /GROUP BY lot_project_client_profile_id/);
+  assert.match(commissions, /applyCommissionAccountProgress\(connection, rows/);
   assert.doesNotMatch(commissions, /payment_summary ON payment_summary\.lot_project_listing_id = c\.lot_project_listing_id/);
   assert.match(listingProfile, /current_account\.lot_project_account_id = l\.current_account_id/);
   assert.match(

@@ -68,7 +68,7 @@ test('bulk approval is preflighted and committed without saving any listing chan
   assert.match(backend, /headPreApprovedByUserId/);
 });
 
-test('protected updates write only identity fields and synchronize current buyer unit snapshots', () => {
+test('protected updates write listing identity fields and preserve saved sale snapshots', () => {
   const protectedBranch = backend.split('if (item.contractProtected) {')[1].split('} else {')[0];
   assert.ok(protectedBranch);
   assert.match(protectedBranch, /UPDATE lot_project_listings SET lot_project_listing_unit_id = \?/);
@@ -77,8 +77,7 @@ test('protected updates write only identity fields and synchronize current buyer
   assert.doesNotMatch(protectedBranch, /SET[^`]*lot_project_listing_area_sqm = \?/);
   assert.doesNotMatch(protectedBranch, /SET[^`]*lot_project_listing_tcp = \?/);
   assert.doesNotMatch(protectedBranch, /SET[^`]*lot_project_listing_installment_price_per_sqm = \?/);
-  assert.match(protectedBranch, /UPDATE lot_project_accounts SET unit_id_snapshot = \?/);
-  assert.match(protectedBranch, /UPDATE lot_project_reservation_history SET unit_id_snapshot = \?/);
+  assert.doesNotMatch(protectedBranch, /UPDATE lot_project_accounts|UPDATE lot_project_reservation_history/);
   assert.match(backend, /BEGIN|beginTransaction\(\)/);
   assert.match(backend, /No changes were saved/);
 });

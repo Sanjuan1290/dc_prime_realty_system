@@ -1,4 +1,5 @@
 import { makeCommissionCashReference } from '../../../services/commissionCashReference.js';
+import { applyCommissionAccountProgress } from '../../../services/commissionProgress.service.js';
 import { applyCombinedCommissionDocumentCounts } from '../../../services/commissionDocumentRequirements.service.js';
 import { buildSellerCommissionReleaseSnapshots } from '../../../services/commissionReleaseReviewSnapshot.service.js';
 import { validateReleaseReceiptDetails } from '../../../services/releaseReceiptDetails.js';
@@ -9,7 +10,6 @@ import {
   tableExists,
   columnExists,
   getProjectBySlug,
-  getLatestActiveScheduleGenerationPredicate,
   getAuthenticatedUser,
   getUserFullName,
   lotTypeLabel,
@@ -109,145 +109,7 @@ const getCompletedRequiredDocumentCountSql = (listingAlias = 'l', commissionAlia
     AND lpd.lot_project_listing_document_is_required = 1
 )`;
 
-const scheduleSummaryJoin = `
-  LEFT JOIN (
-    SELECT
-      lot_project_client_profile_id,
-      COUNT(*) AS schedule_count
-    FROM lot_project_payment_schedules schedule_row
-    WHERE ${getLatestActiveScheduleGenerationPredicate('schedule_row')}
-    GROUP BY lot_project_client_profile_id
-  ) schedule_summary ON schedule_summary.lot_project_client_profile_id = c.lot_project_client_profile_id
-`;
-
-const effectiveTcpSql = `COALESCE(cp.soa_selected_tcp, l.lot_project_listing_tcp)`;
-const effectiveLmfAmountSql = `COALESCE(cp.soa_selected_lmf_amount, cp.soa_legal_misc_fee_amount, l.lot_project_listing_lmf_amount, 0)`;
-const principalTcpSql = `
-  CASE
-    WHEN COALESCE(cp.soa_legal_misc_fee_mode, 'include_in_monthly') = 'separate_soa_row'
-      THEN GREATEST(ROUND((${effectiveTcpSql}) - (${effectiveLmfAmountSql}), 2), 0)
-    ELSE (${effectiveTcpSql})
-  END
-`;
-
-const getCancelledCommissionProgressSql = (hasPreRefundProgress) => `
-  (
-    SELECT ${hasPreRefundProgress
-      ? 'COALESCE(cancelled_account.commission_payment_percent_at_cancellation, cancelled_account.commissionable_retained_percent)'
-      : 'cancelled_account.commissionable_retained_percent'}
-    FROM lot_project_accounts cancelled_account
-    WHERE cancelled_account.account_status = 'cancelled'
-      AND (
-        cancelled_account.lot_project_account_id = c.lot_project_account_id
-        OR (
-          c.lot_project_account_id IS NULL
-          AND cancelled_account.lot_project_client_profile_id = c.lot_project_client_profile_id
-        )
-      )
-    ORDER BY cancelled_account.lot_project_account_id DESC
-    LIMIT 1
-  )
-`;
-
-const getPaymentProgressSql = async (connection) => {
-  const hasExactDiscount = await columnExists(connection, 'lot_project_client_profiles', 'soa_dp_discount_amount');
-  const hasPreRefundProgress = await columnExists(connection, 'lot_project_accounts', 'commission_payment_percent_at_cancellation');
-  const cancelledCommissionProgressSql = getCancelledCommissionProgressSql(hasPreRefundProgress);
-  // The DP discount is based on the full DP target before the reservation credit.
-  // This mirrors the SOA calculation used by getComputedSoaTerms().
-  const downpaymentTargetSql = `
-    COALESCE(
-      ${hasExactDiscount ? `CASE WHEN cp.soa_downpayment_input_mode = 'amount'
-        THEN LEAST(GREATEST(COALESCE(cp.soa_downpayment_amount, 0), 0), (${principalTcpSql})) END` : 'NULL'},
-      ROUND((${principalTcpSql}) * (COALESCE(cp.soa_downpayment_percentage, 30) / 100), 2)
-    )
-  `;
-
-  const downpaymentDiscountTotalSql = `
-    COALESCE(
-      ${hasExactDiscount ? `LEAST(GREATEST(cp.soa_dp_discount_amount, 0), (${downpaymentTargetSql}))` : 'NULL'},
-      ROUND((${downpaymentTargetSql}) * (COALESCE(cp.soa_dp_discount_percentage, 0) / 100), 2)
-    )
-  `;
-
-  const discountedDownpaymentTargetSql = `
-    GREATEST(ROUND((${downpaymentTargetSql}) - (${downpaymentDiscountTotalSql}), 2), 0)
-  `;
-
-  const reservationFeeDownpaymentCreditSql = `
-    CASE
-      WHEN COALESCE(cp.soa_reservation_fee_applied_to_downpayment, 0) = 1
-        THEN LEAST(
-          COALESCE(cp.soa_reservation_fee, l.lot_project_listing_reservation_fee, 0),
-          (${discountedDownpaymentTargetSql})
-        )
-      ELSE 0
-    END
-  `;
-
-  const remainingDownpaymentCashSql = `
-    GREATEST(ROUND((${discountedDownpaymentTargetSql}) - (${reservationFeeDownpaymentCreditSql}), 2), 0)
-  `;
-
-  const earnedDownpaymentDiscountSql = `
-    CASE
-      WHEN (${downpaymentDiscountTotalSql}) <= 0 THEN 0
-      WHEN (${remainingDownpaymentCashSql}) <= 0 THEN (${downpaymentDiscountTotalSql})
-      ELSE LEAST(
-        (${downpaymentDiscountTotalSql}),
-        ROUND(
-          (${downpaymentDiscountTotalSql})
-          * (COALESCE(payment_summary.downpayment_paid, 0) / NULLIF((${remainingDownpaymentCashSql}), 0)),
-          2
-        )
-      )
-    END
-  `;
-
-  const paidValueWithDiscountSql = `
-    ROUND(COALESCE(payment_summary.total_paid, 0) + (${earnedDownpaymentDiscountSql}), 2)
-  `;
-
-  const actualRemainingBalanceSql = `
-    CASE
-      WHEN COALESCE(l.lot_project_listing_sold_substatus, '') = 'fully_paid' THEN 0
-      ELSE GREATEST(ROUND((${effectiveTcpSql}) - (${paidValueWithDiscountSql}), 2), 0)
-    END
-  `;
-
-  const unpaidScheduledDueSql = actualRemainingBalanceSql;
-
-  const computedPaymentPercentSql = `
-    CASE
-      WHEN (${cancelledCommissionProgressSql}) IS NOT NULL
-        THEN LEAST(100, GREATEST(0, ROUND((${cancelledCommissionProgressSql}), 2)))
-      WHEN COALESCE(l.lot_project_listing_sold_substatus, '') = 'fully_paid' THEN 100
-      WHEN (${effectiveTcpSql}) <= 0 THEN 0
-      ELSE LEAST(100, ROUND(((${paidValueWithDiscountSql}) / NULLIF((${effectiveTcpSql}), 0)) * 100, 2))
-    END
-  `;
-
-  // Historical releases use payments that existed on or before the selected
-  // actual release date. Cancelled accounts are the exception: their milestone
-  // eligibility is frozen at cancellation using the original account's payment progress.
-  const historicalActualRemainingBalanceSql = `
-    GREATEST(ROUND((${effectiveTcpSql}) - (${paidValueWithDiscountSql}), 2), 0)
-  `;
-  const historicalUnpaidScheduledDueSql = historicalActualRemainingBalanceSql;
-  const historicalComputedPaymentPercentSql = `
-    CASE
-      WHEN (${cancelledCommissionProgressSql}) IS NOT NULL
-        THEN LEAST(100, GREATEST(0, ROUND((${cancelledCommissionProgressSql}), 2)))
-      WHEN (${effectiveTcpSql}) <= 0 THEN 0
-      ELSE LEAST(100, ROUND(((${paidValueWithDiscountSql}) / NULLIF((${effectiveTcpSql}), 0)) * 100, 2))
-    END
-  `;
-
-  return {
-    actualRemainingBalanceSql, unpaidScheduledDueSql, computedPaymentPercentSql, hasPreRefundProgress,
-    historicalActualRemainingBalanceSql, historicalUnpaidScheduledDueSql, historicalComputedPaymentPercentSql,
-  };
-};
+const effectiveTcpSql = 'COALESCE(cp.soa_selected_tcp, l.lot_project_listing_tcp)';
 
 const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 export const normalizeIsoDateOnly = (value) => {
@@ -264,6 +126,7 @@ export const normalizeIsoDateOnly = (value) => {
 };
 
 const isPaymentComplete = (row = {}) => {
+  if (row.computed_payment_complete !== undefined) return row.computed_payment_complete;
   const percent = getPaymentPercent(row);
   if (row.account_status === 'cancelled') return percent >= 100;
   const remaining = toNumber(row.actual_remaining_balance ?? row.remainingBalance ?? row.remaining_balance);
@@ -322,6 +185,7 @@ const normalizeReleaseStatus = (release = {}, paymentPercent = 0, eligibility = 
   const finalRelease = isFinalRelease(release.release_stage);
   const retentionReady = Boolean(eligibility.retentionReady);
 
+  if (current === 'Earned on Cancellation' && paidPercent < triggerPercent) return 'Cancellation Review';
   if (['Released', 'Cancelled', 'Earned on Cancellation', 'Forfeited on Cancellation'].includes(current)) return current;
 
   if (current === 'On Hold') return 'On Hold';
@@ -550,8 +414,7 @@ const mapCommissionRow = (row = {}, releases = [], releaseDateInfo = {}, package
       beforeRefund: toNumber(row.cash_collected_at_cancellation),
       refund: toNumber(row.refund_amount),
       afterRefund: toNumber(row.discontinued_amount),
-      preRefundPercent: row.commission_payment_percent_at_cancellation == null
-        ? null : toNumber(row.commission_payment_percent_at_cancellation),
+      preRefundPercent: getPaymentPercent(row),
     } : null,
     remainingBalance: toNumber(row.actual_remaining_balance),
     unpaidScheduledDue: toNumber(row.unpaid_scheduled_due),
@@ -759,20 +622,17 @@ const loadReleaseMilestones = async (connection, commissionRows = [], releaseDat
 };
 
 const recomputeCommissionFromReleases = async (connection, commissionId, lotProjectId) => {
-  const { actualRemainingBalanceSql, unpaidScheduledDueSql, computedPaymentPercentSql } = await getPaymentProgressSql(connection);
+  const hasPreRefundProgress = await columnExists(connection, 'lot_project_accounts', 'commission_payment_percent_at_cancellation');
   const [commissionRows] = await connection.query(
     `
       SELECT
         c.*,
         account.account_status,
         account.lot_project_account_id AS buyer_account_id,
+        ${hasPreRefundProgress ? 'account.commission_payment_percent_at_cancellation' : 'NULL AS commission_payment_percent_at_cancellation'},
         ${effectiveTcpSql} AS lot_project_listing_tcp,
-        COALESCE(payment_summary.total_paid, 0) AS total_paid,
-        ${actualRemainingBalanceSql} AS actual_remaining_balance,
-        ${unpaidScheduledDueSql} AS unpaid_scheduled_due,
         ${getRequiredDocumentCountSql('l')} AS required_document_count,
-        ${getCompletedRequiredDocumentCountSql('l', 'c')} AS completed_required_document_count,
-        ${computedPaymentPercentSql} AS computed_payment_percent
+        ${getCompletedRequiredDocumentCountSql('l', 'c')} AS completed_required_document_count
       FROM lot_project_commissions c
       INNER JOIN lot_project_listings l
         ON l.lot_project_listing_id = c.lot_project_listing_id
@@ -781,16 +641,6 @@ const recomputeCommissionFromReleases = async (connection, commissionId, lotProj
       LEFT JOIN lot_project_accounts account ON account.lot_project_client_profile_id = c.lot_project_client_profile_id
         AND account.lot_project_listing_id = c.lot_project_listing_id AND account.lot_project_id = c.lot_project_id
         AND (c.lot_project_account_id IS NULL OR account.lot_project_account_id = c.lot_project_account_id)
-      LEFT JOIN (
-        SELECT
-          lot_project_client_profile_id,
-          SUM(lot_project_payment_amount) AS total_paid,
-          SUM(CASE WHEN lot_project_payment_type IN ('downpayment', 'down_payment') THEN lot_project_payment_amount ELSE 0 END) AS downpayment_paid
-        FROM lot_project_payments
-        WHERE lot_project_payment_status = 'Verified'
-        GROUP BY lot_project_client_profile_id
-      ) payment_summary ON payment_summary.lot_project_client_profile_id = c.lot_project_client_profile_id
-      ${scheduleSummaryJoin}
       WHERE c.lot_project_commission_id = ?
         AND c.lot_project_id = ?
       LIMIT 1
@@ -800,6 +650,7 @@ const recomputeCommissionFromReleases = async (connection, commissionId, lotProj
 
   const commission = commissionRows[0];
   if (!commission) return null;
+  await applyCommissionAccountProgress(connection, commissionRows, lotProjectId, { clientProfileId: commission.lot_project_client_profile_id });
   await applyCombinedCommissionDocumentCounts(connection, commissionRows);
 
   const [releaseRows] = await connection.query(
@@ -867,7 +718,7 @@ export const getLotProjectCommissions = async (req, res) => {
       return res.status(500).json({ success: false, message: 'lot_project_commissions table does not exist.' });
     }
 
-    const { actualRemainingBalanceSql, unpaidScheduledDueSql, computedPaymentPercentSql, hasPreRefundProgress } = await getPaymentProgressSql(connection);
+    const hasPreRefundProgress = await columnExists(connection, 'lot_project_accounts', 'commission_payment_percent_at_cancellation');
     const settings = await getProjectReleaseSettings(connection, project.lot_project_id);
     const releaseDateInfo = getReleaseDateWarning(settings);
     const where = ['c.lot_project_id = ?'];
@@ -953,12 +804,8 @@ export const getLotProjectCommissions = async (req, res) => {
           ${effectiveTcpSql} AS lot_project_listing_tcp,
           cp.buyer_full_name,
           COALESCE(cp.soa_is_historical_entry, 0) AS soa_is_historical_entry,
-          COALESCE(payment_summary.total_paid, 0) AS total_paid,
-          ${actualRemainingBalanceSql} AS actual_remaining_balance,
-          ${unpaidScheduledDueSql} AS unpaid_scheduled_due,
           ${getRequiredDocumentCountSql('l')} AS required_document_count,
           ${getCompletedRequiredDocumentCountSql('l', 'c')} AS completed_required_document_count,
-          ${computedPaymentPercentSql} AS computed_payment_percent,
           u.first_name,
           u.middle_name,
           u.last_name,
@@ -997,22 +844,13 @@ export const getLotProjectCommissions = async (req, res) => {
           ON mainSellerUser.id = mainAcs.user_id
         LEFT JOIN seller_groups sg
           ON sg.seller_group_id = acs.seller_group_id
-        LEFT JOIN (
-          SELECT
-            lot_project_client_profile_id,
-            SUM(lot_project_payment_amount) AS total_paid,
-            SUM(CASE WHEN lot_project_payment_type IN ('downpayment', 'down_payment') THEN lot_project_payment_amount ELSE 0 END) AS downpayment_paid
-          FROM lot_project_payments
-          WHERE lot_project_payment_status = 'Verified'
-          GROUP BY lot_project_client_profile_id
-        ) payment_summary ON payment_summary.lot_project_client_profile_id = c.lot_project_client_profile_id
-        ${scheduleSummaryJoin}
         WHERE ${where.join(' AND ')}
         ORDER BY l.lot_project_listing_unit_id ASC, FIELD(c.commission_role, 'division_manager', 'sales_director', 'unit_manager', 'sales_agent'), c.lot_project_commission_id ASC
       `,
       params
     );
 
+    await applyCommissionAccountProgress(connection, rows, project.lot_project_id);
     await applyCombinedCommissionDocumentCounts(connection, rows);
     await syncReleaseStatuses(connection, rows);
     const releasesByCommission = await loadReleaseMilestones(connection, rows, releaseDateInfo);
@@ -1053,11 +891,7 @@ export const getLotProjectCommissions = async (req, res) => {
 
 
 const loadSellerRelease = async (connection, { releaseId, stage, commissionId, accountId, projectId, historicalDate }) => {
-  const progress = await getPaymentProgressSql(connection);
-  const actualRemainingBalanceSql = historicalDate ? progress.historicalActualRemainingBalanceSql : progress.actualRemainingBalanceSql;
-  const unpaidScheduledDueSql = historicalDate ? progress.historicalUnpaidScheduledDueSql : progress.unpaidScheduledDueSql;
-  const computedPaymentPercentSql = historicalDate ? progress.historicalComputedPaymentPercentSql : progress.computedPaymentPercentSql;
-  const scopeHistoricalPayments = Boolean(historicalDate && accountId);
+  const hasPreRefundProgress = await columnExists(connection, 'lot_project_accounts', 'commission_payment_percent_at_cancellation');
   const [rows] = await connection.query(`
           SELECT
             r.*,
@@ -1077,14 +911,12 @@ const loadSellerRelease = async (connection, { releaseId, stage, commissionId, a
             l.lot_project_listing_unit_id,
             account.account_status,
             account.lot_project_account_id AS buyer_account_id,
+            ${hasPreRefundProgress ? 'account.commission_payment_percent_at_cancellation' : 'NULL AS commission_payment_percent_at_cancellation'},
             cp.buyer_full_name,
             cp.soa_starting_date,
             COALESCE(cp.soa_is_historical_entry, 0) AS soa_is_historical_entry,
-            ${actualRemainingBalanceSql} AS actual_remaining_balance,
-            ${unpaidScheduledDueSql} AS unpaid_scheduled_due,
             ${getRequiredDocumentCountSql('l')} AS required_document_count,
-            ${getCompletedRequiredDocumentCountSql('l', 'c')} AS completed_required_document_count,
-            ${computedPaymentPercentSql} AS computed_payment_percent
+            ${getCompletedRequiredDocumentCountSql('l', 'c')} AS completed_required_document_count
           FROM lot_project_commission_releases r
           INNER JOIN lot_project_commissions c
             ON c.lot_project_commission_id = r.lot_project_commission_id
@@ -1097,25 +929,16 @@ const loadSellerRelease = async (connection, { releaseId, stage, commissionId, a
             AND account.lot_project_listing_id=c.lot_project_listing_id
             AND account.lot_project_id=c.lot_project_id
             AND (c.lot_project_account_id IS NULL OR account.lot_project_account_id=c.lot_project_account_id)
-          LEFT JOIN (
-            SELECT
-              lot_project_client_profile_id,
-              SUM(lot_project_payment_amount) AS total_paid,
-              SUM(CASE WHEN lot_project_payment_type IN ('downpayment', 'down_payment') THEN lot_project_payment_amount ELSE 0 END) AS downpayment_paid
-            FROM lot_project_payments
-            WHERE lot_project_payment_status = 'Verified'
-              ${scopeHistoricalPayments ? 'AND lot_project_account_id = ?' : ''}
-              ${historicalDate ? 'AND lot_project_payment_date <= ?' : ''}
-            GROUP BY lot_project_client_profile_id
-          ) payment_summary ON payment_summary.lot_project_client_profile_id = c.lot_project_client_profile_id
-          ${scheduleSummaryJoin}
           WHERE r.lot_project_commission_id = ?
             AND c.lot_project_id = ?
             AND ${releaseId ? 'r.lot_project_commission_release_id = ?' : 'r.release_stage = ? AND c.lot_project_account_id = ?'}
           LIMIT 1
           FOR UPDATE
-        `, [...(scopeHistoricalPayments ? [accountId] : []), ...(historicalDate ? [historicalDate] : []), commissionId, projectId,
+        `, [commissionId, projectId,
     ...(releaseId ? [releaseId] : [stage, accountId])]);
+  await applyCommissionAccountProgress(connection, rows, projectId, {
+    cutoffDate: historicalDate || todayDateOnly(), clientProfileId: rows[0]?.lot_project_client_profile_id,
+  });
   await applyCombinedCommissionDocumentCounts(connection, rows);
   return rows[0] || null;
 };

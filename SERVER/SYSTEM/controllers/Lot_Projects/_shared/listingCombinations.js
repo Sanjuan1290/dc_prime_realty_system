@@ -35,11 +35,12 @@ export async function loadProjectCombinationUnits(connection, projectId, project
     const historical = String(row.account_id) !== String(row.current_account_id) ||
       ['cancelled', 'deletion_pending'].includes(row.account_status);
     const snapshot = historical ? readSnapshot(row.reservation_snapshot) : null;
-    const members = snapshot?.members || readSnapshot(row.members);
+    const missingSnapshot = historical && !snapshot?.members?.length;
+    const members = historical ? snapshot?.members || [] : readSnapshot(row.members);
     const reference = snapshot?.combinationReference || combinationReference(row.id);
     return [String(row.account_id), {
       members, reference,
-      label: formatCombinationUnitLabel({ members, reference }, projectCode),
+      label: missingSnapshot ? 'Original package snapshot unavailable' : formatCombinationUnitLabel({ members, reference }, projectCode),
       primaryListingId: snapshot?.primaryListingId || row.primary_listing_id,
     }];
   }));
@@ -139,17 +140,6 @@ export async function canEditCombinationMembers(connection, group, { lock = fals
   return !form;
 }
 
-export async function preserveExistingCombinationAccounts(connection, combinationId) {
-  await connection.query(
-    `UPDATE lot_project_combination_accounts link
-     JOIN lot_project_listing_combinations g ON g.id=link.combination_id
-     SET link.reservation_snapshot=JSON_SET(link.reservation_snapshot,
-       '$.members',g.members,'$.primaryListingId',g.primary_listing_id,'$.combinationReference',?)
-     WHERE link.combination_id=? AND JSON_EXTRACT(link.reservation_snapshot,'$.members') IS NULL`,
-    [combinationReference(combinationId), combinationId],
-  );
-}
-
 export async function refreshCombinationMember(connection, group, listingId, cadastralLots, { inventoryFieldsLocked = false } = {}) {
   const [[row]] = await connection.query('SELECT * FROM lot_project_listings WHERE lot_project_listing_id = ?', [listingId]);
   const { lotType, classification, oldUnitIds, ...inventoryDetails } = combinationMemberDetails(row);
@@ -164,7 +154,6 @@ export async function refreshCombinationMember(connection, group, listingId, cad
     });
   }
   const members = group.members.map(member => member.id === Number(listingId) ? { ...member, ...changes } : member);
-  await preserveExistingCombinationAccounts(connection, group.id);
   await connection.query('UPDATE lot_project_listing_combinations SET members = ? WHERE id = ?', [JSON.stringify(members), group.id]);
 }
 
@@ -196,7 +185,7 @@ export async function loadAccountCombination(connection, projectId, accountId) {
     ['cancelled', 'deletion_pending'].includes(row.status);
   const snapshot = historical ? readSnapshot(row.reservation_snapshot) : null;
   return describeCombination({
-    ...row, members: snapshot?.members || row.members,
+    ...row, members: historical ? snapshot?.members || [] : row.members,
     primary_listing_id: snapshot?.primaryListingId || row.primary_listing_id,
   });
 }

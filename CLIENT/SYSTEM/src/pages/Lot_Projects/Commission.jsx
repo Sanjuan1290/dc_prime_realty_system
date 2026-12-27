@@ -122,6 +122,7 @@ const Commission = () => {
   const { data: currentUserData } = useCurrentUser()
   const user = currentUserData?.user
   const canViewProfile = hasPermission(user, PERMISSIONS.LOT_LISTING_PROFILE_VIEW)
+  const canViewHistory = hasPermission(user, PERMISSIONS.LOT_ACCOUNT_HISTORY_VIEW)
   const canRelease = hasPermission(user, PERMISSIONS.LOT_COMMISSIONS_RELEASE)
   const canHold = hasPermission(user, PERMISSIONS.LOT_COMMISSIONS_HOLD)
   const canUnhold = hasPermission(user, PERMISSIONS.LOT_COMMISSIONS_UNHOLD)
@@ -469,7 +470,7 @@ const Commission = () => {
 
               {!totalsLoading && !totalsError && paginatedRecords.map((record) => (
                 <tr key={record.id} className="transition hover:bg-slate-50">
-                  <td className="px-4 py-4 font-black text-blue-700"><CommissionUnit record={record} projectSlug={projectSlug} canViewProfile={canViewProfile} /></td>
+                  <td className="px-4 py-4 font-black text-blue-700"><CommissionUnit record={record} projectSlug={projectSlug} canViewProfile={canViewProfile && (!record.historicalAccount || canViewHistory)} /></td>
                   <td className="px-4 py-4 font-black text-slate-950">{record.client}</td>
                   <td className="px-4 py-4 font-semibold text-slate-700">{record.accountReference || '—'}</td>
                   <td className="px-4 py-4 font-semibold text-slate-700">{buyerAccountStatuses[record.accountStatus] || '—'}</td>
@@ -516,7 +517,7 @@ const Commission = () => {
             <article key={record.id} className="rounded-2xl border border-slate-200 p-4 shadow-sm">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <p className="text-sm font-black text-blue-700"><CommissionUnit record={record} projectSlug={projectSlug} canViewProfile={canViewProfile} /></p>
+                  <p className="text-sm font-black text-blue-700"><CommissionUnit record={record} projectSlug={projectSlug} canViewProfile={canViewProfile && (!record.historicalAccount || canViewHistory)} /></p>
                   <p className="mt-1 text-base font-black text-slate-950">{record.client}</p>
                   <p className="mt-1 text-xs font-semibold text-slate-600">{record.accountReference || '—'} · {buyerAccountStatuses[record.accountStatus] || '—'}</p>
                   <p className="mt-1 text-xs font-semibold text-slate-500">{record.sellerCount} seller{record.sellerCount === 1 ? '' : 's'} · {record.sellerGroupLabel}{record.hasCompanyProfit ? ' · + Company Profit' : ''}</p>
@@ -571,7 +572,7 @@ const Commission = () => {
           commissionGroup={selected}
           projectSlug={projectSlug}
           defaultCommissionId={reviewedGroup?.id === selected.id ? reviewCommissionId : null}
-          canViewProfile={canViewProfile}
+          canViewProfile={canViewProfile && (!selected.historicalAccount || canViewHistory)}
           isSaving={updateCommissionMutation.isPending}
           onClose={() => {
             setSelected(null)

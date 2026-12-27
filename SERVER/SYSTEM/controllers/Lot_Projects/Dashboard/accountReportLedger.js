@@ -1,40 +1,142 @@
-import { getComputedSoaTerms, getLatestActiveScheduleGenerationPredicate, getListingPenaltySnapshots, plainDate, tableExists } from '../_shared/lotProject.shared.js';
+import { calculateScheduleDailyPenalty, getComputedSoaTerms, getLatestActiveScheduleGenerationPredicate, getListingPenaltySnapshots, plainDate, tableExists } from '../_shared/lotProject.shared.js';
 import { reconcileCommission } from '../../../services/commissionReconciliation.service.js';
+import { calculateProgressFromPrincipal } from '../../../utils/commissionProgress.js';
 
 const cents = (value) => Math.round(Number(value || 0) * 100);
 const amount = (value) => value / 100;
 const day = (value) => plainDate(value, null);
 const jsonRows = (value) => (typeof value === 'string' ? JSON.parse(value) : value) || [];
 
-export const loadProjectAccountReportLedger = async (connection, projectId, today) => {
+const principalCents = (row) => Math.max(cents(row.cash) - cents(row.interest) - cents(row.penalty), 0);
+
+export const getAccountPaymentProgress = (account, payments, cutoff) => {
+  const totals = { verifiedCash: 0, principalPaid: 0, downpaymentPaid: 0 };
+  for (const row of payments) {
+    if (cutoff && day(row.paid_on) > cutoff) continue;
+    totals.verifiedCash += cents(row.cash);
+    totals.principalPaid += principalCents(row);
+    totals.downpaymentPaid += cents(row.downpayment);
+  }
+  const waiverInEffect = !cutoff || !account.soa_lmf_waived_at || day(account.soa_lmf_waived_at) <= cutoff;
+  return calculateProgressFromPrincipal({
+    terms: getComputedSoaTerms({ ...account, soa_selected_tcp: account.lot_project_listing_tcp }),
+    verifiedCash: amount(totals.verifiedCash),
+    principalPaid: amount(totals.principalPaid),
+    downpaymentPaid: amount(totals.downpaymentPaid),
+    lmfWaived: waiverInEffect ? Number(account.soa_lmf_waived_amount || 0) : 0,
+  });
+};
+
+const applyAllocationToPayment = (payment, allocation, paidPenalty, interestRemaining) => {
+  const penalty = cents(paidPenalty);
+  const interest = Math.min(interestRemaining, Math.max(cents(allocation.applied_amount) - penalty, 0));
+  if (payment) {
+    payment.penalty = amount(cents(payment.penalty) + penalty);
+    payment.interest = amount(cents(payment.interest) + interest);
+    if (payment.downpayment) payment.downpayment = amount(principalCents(payment));
+  }
+  return interestRemaining - interest;
+};
+
+const archivedPaymentRow = (payment, accountId) => ({
+  account_id: accountId,
+  payment_id: payment.lot_project_payment_id,
+  archivedPayment: payment,
+  paid_on: day(payment.lot_project_payment_date),
+  payment_count: 1,
+  cash: payment.lot_project_payment_amount,
+  downpayment: ['downpayment', 'down_payment'].includes(payment.lot_project_payment_type)
+    ? payment.lot_project_payment_amount : 0,
+});
+
+const addArchivedPayments = async (connection, { projectId, today, clientProfileId, accounts, payments }) => {
+  if (!(await tableExists(connection, 'lot_project_cancelled_sale_archives'))) return;
+  const [archives] = await connection.query(
+    `SELECT a.lot_project_account_id AS account_id, arc.payment_snapshot, arc.payment_schedule_snapshot,
+            arc.payment_allocation_snapshot, arc.penalty_relief_snapshot, arc.buyer_profile_snapshot
+       FROM lot_project_cancelled_sale_archives arc
+       JOIN lot_project_accounts a ON a.lot_project_reservation_history_id = arc.lot_project_reservation_history_id
+         AND a.lot_project_id = arc.lot_project_id AND a.lot_project_listing_id = arc.lot_project_listing_id
+      WHERE arc.lot_project_id = ? ${clientProfileId ? 'AND a.lot_project_client_profile_id = ?' : ''}`,
+    clientProfileId ? [projectId, clientProfileId] : [projectId],
+  );
+  const byAccount = new Map(accounts.map(account => [String(account.account_id), account]));
+  const seen = new Set(payments.map(payment => String(payment.payment_id)));
+  const archivedIds = [...new Set(archives.flatMap(archive => jsonRows(archive.payment_snapshot)
+    .map(payment => String(payment.lot_project_payment_id || '')).filter(id => id && !seen.has(id))))];
+  for (let offset = 0; offset < archivedIds.length; offset += 500) {
+    const [live] = await connection.query(
+      'SELECT lot_project_payment_id FROM lot_project_payments WHERE lot_project_id = ? AND lot_project_payment_id IN (?)',
+      [projectId, archivedIds.slice(offset, offset + 500)],
+    );
+    for (const payment of live) seen.add(String(payment.lot_project_payment_id));
+  }
+  for (const archive of archives) {
+    const savedPayments = new Map();
+    const missingPayments = new Map();
+    for (const payment of jsonRows(archive.payment_snapshot)) {
+      const id = String(payment.lot_project_payment_id || '');
+      const row = archivedPaymentRow(payment, archive.account_id);
+      if (!id || String(payment.lot_project_payment_status).toLowerCase() !== 'verified' || !row.paid_on || row.paid_on > today) continue;
+      savedPayments.set(id, row);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      missingPayments.set(id, row);
+    }
+    if (!missingPayments.size) continue;
+    const allocations = jsonRows(archive.payment_allocation_snapshot);
+    const reliefs = jsonRows(archive.penalty_relief_snapshot);
+    const profile = jsonRows(archive.buyer_profile_snapshot)[0] || byAccount.get(String(archive.account_id)) || {};
+    for (const schedule of jsonRows(archive.payment_schedule_snapshot)) {
+      const id = String(schedule.lot_project_payment_schedule_id);
+      const scheduleAllocations = allocations.filter(row => String(row.lot_project_payment_schedule_id) === id)
+        .map(row => ({ ...row, payment_date: savedPayments.get(String(row.lot_project_payment_id))?.paid_on }))
+        .filter(row => row.payment_date);
+      let interest = cents(schedule.interest_amount);
+      calculateScheduleDailyPenalty({
+        row: schedule, clientProfile: profile, allocations: scheduleAllocations,
+        reliefs: reliefs.filter(row => String(row.lot_project_payment_schedule_id) === id), asOfDate: today,
+        onPaymentAllocation: (allocation, penalty) => {
+          interest = applyAllocationToPayment(missingPayments.get(String(allocation.lot_project_payment_id)), allocation, penalty, interest);
+        },
+      });
+    }
+    payments.push(...missingPayments.values());
+  }
+};
+
+export const loadProjectAccountReportLedger = async (connection, projectId, today, { clientProfileId = null, includeArchives = true } = {}) => {
   const hasContractDates = await tableExists(connection, 'lot_project_reservation_demographics');
   const [accounts] = await connection.query(
     `SELECT cp.*, a.lot_project_account_id AS account_id, a.account_reference, a.account_status,
        a.reservation_date, a.cancellation_date, a.closed_at, a.buyer_name_snapshot, a.unit_id_snapshot,
-       a.cash_collected_at_cancellation,
+       a.cash_collected_at_cancellation, a.commissionable_retained_percent, a.discontinued_amount,
        l.current_account_id, l.lot_project_listing_sold_substatus,
        l.lot_project_listing_reservation_fee, l.lot_project_listing_lmf_amount,
        COALESCE(NULLIF(h.tcp_snapshot,0), cp.soa_selected_tcp, l.lot_project_listing_tcp) AS lot_project_listing_tcp,
        ${hasContractDates ? 'd.contract_date' : 'NULL'} AS contract_date,
-       h.cancelled_at, h.reserved_at, h.refund_date, h.refund_amount
+       h.cancelled_at, h.reserved_at, h.refund_date, COALESCE(h.refund_amount, a.refund_amount) AS refund_amount
      FROM lot_project_accounts a
      JOIN lot_project_listings l ON l.lot_project_listing_id=a.lot_project_listing_id AND l.lot_project_id=a.lot_project_id
      JOIN lot_project_client_profiles cp ON cp.lot_project_client_profile_id=a.lot_project_client_profile_id
      LEFT JOIN lot_project_reservation_history h ON h.lot_project_reservation_history_id=a.lot_project_reservation_history_id
      ${hasContractDates ? 'LEFT JOIN lot_project_reservation_demographics d ON d.reservation_history_id=h.lot_project_reservation_history_id' : ''}
-     WHERE a.lot_project_id=?`, [projectId],
+     WHERE a.lot_project_id=? ${clientProfileId ? 'AND a.lot_project_client_profile_id=?' : ''}`,
+    clientProfileId ? [projectId, clientProfileId] : [projectId],
   );
   const [payments] = await connection.query(
     `SELECT COALESCE(p.lot_project_account_id,a.lot_project_account_id) AS account_id,
-       p.lot_project_payment_date AS paid_on, COUNT(*) AS payment_count,
-       SUM(p.lot_project_payment_amount) AS cash,
-       SUM(CASE WHEN p.lot_project_payment_type IN ('downpayment', 'down_payment') THEN p.lot_project_payment_amount ELSE 0 END) AS downpayment
+       p.lot_project_payment_id AS payment_id, p.lot_project_payment_date AS paid_on, 1 AS payment_count,
+       p.lot_project_payment_amount AS cash,
+       CASE WHEN p.lot_project_payment_type IN ('downpayment', 'down_payment') THEN p.lot_project_payment_amount ELSE 0 END AS downpayment
      FROM lot_project_payments p
      LEFT JOIN lot_project_accounts a ON p.lot_project_account_id IS NULL
        AND a.lot_project_client_profile_id=p.lot_project_client_profile_id AND a.lot_project_id=p.lot_project_id
+       AND a.lot_project_listing_id=p.lot_project_listing_id
      WHERE p.lot_project_id=? AND p.lot_project_payment_status='Verified' AND p.lot_project_payment_date<=?
-     GROUP BY COALESCE(p.lot_project_account_id,a.lot_project_account_id),p.lot_project_payment_date
-     ORDER BY p.lot_project_payment_date`, [projectId, today],
+       ${clientProfileId ? 'AND p.lot_project_client_profile_id=?' : ''}
+     ORDER BY p.lot_project_payment_date,p.lot_project_payment_id`,
+    clientProfileId ? [projectId, today, clientProfileId] : [projectId, today],
   );
   if (payments.length && await tableExists(connection, 'lot_project_payment_allocations')) {
     const [schedules] = await connection.query(
@@ -44,45 +146,48 @@ export const loadProjectAccountReportLedger = async (connection, projectId, toda
          AND a.lot_project_id = s.lot_project_id AND a.lot_project_listing_id = s.lot_project_listing_id
          AND (s.lot_project_account_id IS NULL OR a.lot_project_account_id = s.lot_project_account_id)
        WHERE s.lot_project_id = ?
+         ${clientProfileId ? 'AND s.lot_project_client_profile_id = ?' : ''}
          AND (a.account_status IN ('cancelled', 'deletion_pending') OR (${getLatestActiveScheduleGenerationPredicate('s')}))
          AND EXISTS (SELECT 1 FROM lot_project_payment_allocations allocation
            WHERE allocation.lot_project_payment_schedule_id = s.lot_project_payment_schedule_id)`,
-      [projectId]
+      clientProfileId ? [projectId, clientProfileId] : [projectId],
     );
     const byAccount = new Map(accounts.map(account => [String(account.account_id), account]));
     const bySchedule = new Map(schedules.map(row => [
       Number(row.lot_project_payment_schedule_id), byAccount.get(String(row.report_account_id)),
     ]));
-    const byDay = new Map(payments.map(row => [`${row.account_id}:${day(row.paid_on)}`, row]));
+    const byId = new Map(payments.map(row => [String(row.payment_id), row]));
     const remainingInterest = new Map(schedules.map(row => [row.lot_project_payment_schedule_id, cents(row.interest_amount)]));
     await getListingPenaltySnapshots(connection, projectId, null, {}, schedules, today, {
       clientProfilesBySchedule: bySchedule,
       onPaymentAllocation: (schedule, allocation, penalty) => {
-        const row = byDay.get(`${schedule.report_account_id}:${day(allocation.payment_date)}`);
-        if (!row) return;
+        const row = byId.get(String(allocation.lot_project_payment_id));
+        if (!row || String(row.account_id) !== String(schedule.report_account_id)) return;
         const scheduleId = schedule.lot_project_payment_schedule_id;
-        const paidPenalty = cents(penalty);
-        const interest = Math.min(remainingInterest.get(scheduleId), Math.max(cents(allocation.applied_amount) - paidPenalty, 0));
-        remainingInterest.set(scheduleId, remainingInterest.get(scheduleId) - interest);
-        row.penalty = amount(cents(row.penalty) + paidPenalty);
-        row.interest = amount(cents(row.interest) + interest);
-        if (['downpayment', 'down_payment'].includes(allocation.lot_project_payment_type)) {
-          row.downpayment = amount(Math.max(cents(row.downpayment) - paidPenalty - interest, 0));
-        }
+        remainingInterest.set(scheduleId, applyAllocationToPayment(row, allocation, penalty, remainingInterest.get(scheduleId)));
       },
     });
   }
+  if (includeArchives) await addArchivedPayments(connection, { projectId, today, clientProfileId, accounts, payments });
+  payments.sort((left, right) => String(day(left.paid_on)).localeCompare(String(day(right.paid_on))));
   return { accounts, payments };
+};
+
+export const groupAccountPayments = (payments) => {
+  const groups = new Map();
+  for (const row of payments) {
+    const id = String(row.account_id);
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id).push(row);
+  }
+  return groups;
 };
 
 export function buildAccountReportLedger(accounts, payments, { from, to, groupBy }, cutoffs, today) {
   const history = new Map();
   const period = new Map();
-  const groupedPayments = new Map();
+  const groupedPayments = groupAccountPayments(payments);
   for (const row of payments) {
-    const key = String(row.account_id);
-    if (!groupedPayments.has(key)) groupedPayments.set(key, []);
-    groupedPayments.get(key).push(row);
     const date = day(row.paid_on);
     if (!date || date < from || date > to) continue;
     const bucket = groupBy === 'month' ? date.slice(0, 7) : date;
@@ -90,7 +195,7 @@ export function buildAccountReportLedger(accounts, payments, { from, to, groupBy
     entry.collected_amount += cents(row.cash);
     entry.interest_amount += cents(row.interest);
     entry.penalty_amount += cents(row.penalty);
-    entry.principal_amount += Math.max(cents(row.cash) - cents(row.interest) - cents(row.penalty), 0);
+    entry.principal_amount += principalCents(row);
     entry.collection_count += Number(row.payment_count || 0);
     period.set(bucket, entry);
   }
@@ -118,10 +223,7 @@ export function buildAccountReportLedger(accounts, payments, { from, to, groupBy
 
     const tcp = cents(account.lot_project_listing_tcp);
     const terms = getComputedSoaTerms({ ...account, soa_selected_tcp: amount(tcp) });
-    const availableDiscount = cents(terms.downpaymentDiscountTotal);
-    const dpCashTarget = cents(terms.downpaymentTotal);
-    const earned = (dp) => dpCashTarget > 0 ? Math.min(availableDiscount, Math.round(availableDiscount * dp / dpCashTarget)) : availableDiscount;
-    const waiver = cents(account.soa_lmf_waived_amount);
+    const waiver = Math.min(cents(account.soa_lmf_waived_amount), cents(terms.legalMiscFeeAmount));
     const waiverDate = waiver ? day(account.soa_lmf_waived_at) || start : null;
     let cash = 0;
     let downpayment = 0;
@@ -134,7 +236,7 @@ export function buildAccountReportLedger(accounts, payments, { from, to, groupBy
       if (!date || (end && date >= end)) continue;
       const effective = date < start ? start : date;
       const event = events.get(effective) || { cash: 0, downpayment: 0, waiver: 0 };
-      event.cash += Math.max(cents(row.cash) - cents(row.penalty) - cents(row.interest), 0);
+      event.cash += principalCents(row);
       event.downpayment += cents(row.downpayment);
       events.set(effective, event);
     }
@@ -147,12 +249,15 @@ export function buildAccountReportLedger(accounts, payments, { from, to, groupBy
       cash += entry.cash;
       downpayment += entry.downpayment;
       waived += entry.waiver;
-      const discount = earned(downpayment);
+      const progress = calculateProgressFromPrincipal({
+        terms, principalPaid: amount(cash), downpaymentPaid: amount(downpayment), lmfWaived: amount(waived),
+      });
+      const discount = cents(progress.earnedDpDiscount);
       if (date >= from && date <= to && discount !== priorDiscount) {
         const bucket = groupBy === 'month' ? date.slice(0, 7) : date;
         discounts.set(bucket, (discounts.get(bucket) || 0) + discount - priorDiscount);
       }
-      const outstanding = Math.max(tcp - cash - waived - discount, 0);
+      const outstanding = cents(progress.remainingBalance);
       addAdjustment(date, outstanding - remaining);
       remaining = outstanding;
       priorDiscount = discount;
@@ -164,15 +269,14 @@ export function buildAccountReportLedger(accounts, payments, { from, to, groupBy
       gross += Math.max(tcp - cash - waived, 0);
       net += remaining;
     }
-    const historicalCash = cancelled ? cents(account.cash_collected_at_cancellation)
-      : accountPayments.reduce((total, row) => total + cents(row.cash), 0);
-    const historicalDiscount = cancelled ? earned(accountPayments.reduce((total, payment) =>
-      day(payment.paid_on) <= cancelled ? total + cents(payment.downpayment) : total, 0)) : priorDiscount;
-    const principal = cancelled ? Math.max(historicalCash - accountPayments.reduce((total, row) =>
-      day(row.paid_on) <= cancelled ? total + cents(row.penalty) + cents(row.interest) : total, 0), 0) : cash;
-    history.set(key, { cash: amount(historicalCash), principal: amount(principal), discount: amount(historicalDiscount),
-      balance: amount(Math.max(tcp - principal - waived - historicalDiscount, 0)),
-      progress: tcp > 0 ? Math.min(100, (principal + historicalDiscount) * 100 / tcp) : 0 });
+    const progress = getAccountPaymentProgress(account, accountPayments, cancelled || today);
+    const reportedCash = cancelled && account.cash_collected_at_cancellation != null
+      ? Number(account.cash_collected_at_cancellation) : progress.verifiedCash;
+    history.set(key, {
+      cash: reportedCash, principal: progress.principalPaid, discount: progress.earnedDpDiscount,
+      balance: progress.remainingBalance, progress: progress.paymentPercent,
+      settledValue: progress.settledValue, paymentComplete: progress.paymentComplete,
+    });
   }
   const events = [...adjustments].sort(([left], [right]) => left.localeCompare(right));
   let index = 0;
@@ -202,7 +306,11 @@ export async function loadProjectCommissionBalances(connection, projectId, { has
     [projectId],
   ) : [[]];
   const stagesByCommission = new Map();
+  const seenStages = new Set();
   const saveStage = (row) => {
+    const id = String(row.lot_project_commission_release_id || `${row.lot_project_commission_id}:${row.release_stage}`);
+    if (seenStages.has(id)) return;
+    seenStages.add(id);
     const key = String(row.lot_project_commission_id);
     if (!stagesByCommission.has(key)) stagesByCommission.set(key, []);
     stagesByCommission.get(key).push(row);
@@ -210,21 +318,21 @@ export async function loadProjectCommissionBalances(connection, projectId, { has
   releases.forEach(saveStage);
   if (await tableExists(connection, 'lot_project_cancelled_sale_archives')) {
     const live = new Set(commissions.map(row => String(row.lot_project_commission_id)));
+    const archiveOnly = new Set();
     const [archives] = await connection.query(
       'SELECT commission_snapshot,commission_release_snapshot FROM lot_project_cancelled_sale_archives WHERE lot_project_id=?',
       [projectId],
     );
     for (const archive of archives) {
-      const missing = new Set();
       for (const commission of jsonRows(archive.commission_snapshot)) {
         const id = String(commission.lot_project_commission_id);
         if (live.has(id)) continue;
-        live.add(id);
-        missing.add(id);
+        if (archiveOnly.has(id)) continue;
+        archiveOnly.add(id);
         commissions.push(commission);
       }
       for (const stage of jsonRows(archive.commission_release_snapshot)) {
-        if (missing.has(String(stage.lot_project_commission_id))) saveStage(stage);
+        if (archiveOnly.has(String(stage.lot_project_commission_id)) || stage.release_status === 'Released') saveStage(stage);
       }
     }
   }

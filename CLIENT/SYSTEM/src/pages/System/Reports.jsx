@@ -348,6 +348,7 @@ const Reports = () => {
   const currentUser = currentUserData?.user || {}
   const canExport = hasPermission(currentUser, PERMISSIONS.SYSTEM_REPORTS_EXPORT)
   const canOpenAccount = hasPermission(currentUser, PERMISSIONS.LOT_LISTING_PROFILE_VIEW)
+  const canOpenHistory = hasPermission(currentUser, PERMISSIONS.LOT_ACCOUNT_HISTORY_VIEW)
   const canViewCompanyFinances = hasPermission(currentUser, PERMISSIONS.COMPANY_FINANCES_VIEW)
   const role = currentUser.role || 'super_admin'
   const isSystemAdmin = role === 'system_admin'
@@ -766,7 +767,7 @@ const Reports = () => {
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <MetricCard label="Pending Cancellations" value={dashboardValue(`${number(summary.pendingCancellationCount)} · ${money(summary.pendingCancellationValue)}`)} formula="Current pending-cancellation units and TCP" helper="Operational cases still awaiting a final cancellation decision." icon={FiAlertTriangle} tone="amber" />
         <MetricCard label="Finalized Cancellations" value={dashboardValue(`${number(summary.cancelledCount)} · ${money(summary.cancelledValue)}`)} formula="Cancellation events and value in the selected range" helper="Historical cancellation activity, separate from current inventory status." icon={FiTrendingDown} tone="slate" />
-        <MetricCard label="Refunded Amount" value={dashboardMoney(summary.totalRefundedAmount)} formula="Sum of refunds on cancellations finalized in the selected range" helper="The Company Cash Summary records refunds by payment date." icon={FiTrendingDown} tone="blue" />
+        <MetricCard label="Refunded Amount" value={dashboardMoney(summary.totalRefundedAmount)} formula="Sum of refunds paid in the selected range, by actual refund payment date" icon={FiTrendingDown} tone="blue" />
         <MetricCard label="Discontinued Amount" value={dashboardMoney(summary.totalDiscontinuedAmount)} formula="Cancellation cash collected − refunded amount" helper="Cancelled-buyer cash retained by the company across the included projects in the selected range." icon={FiActivity} tone="amber" />
       </section>
 
@@ -777,6 +778,7 @@ const Reports = () => {
           rows={recentUnits}
           showProject
           canOpenAccount={canOpenAccount}
+          canOpenHistory={canOpenHistory}
           isLoading={!lotReports.length && isLoading}
           unavailable={recentUnitsUnavailable}
         />

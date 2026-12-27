@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { FiExternalLink, FiEye, FiFileText, FiImage, FiLoader, FiLock, FiSearch, FiX } from 'react-icons/fi'
 import StatusAlert from '../../../Shared/StatusAlert'
-import { useFetch as fetchJson } from '../../../../utils/useFetch'
 import { fetchProtectedObjectUrl, openProtectedObjectUrl, revokeProtectedObjectUrl } from '../../../../utils/protectedFile'
 import { getDocumentFiles, isPdfLike } from './documentFileUtils'
 import {
   canOpenMalwareScannedFile,
+  checkProtectedFileScan,
   getMalwareScanStatus,
   malwareScanLabel,
+  malwareScanCheckLabel,
 } from '../../../../utils/cloudinaryUploadSecurity'
 
 const statusStyles = {
@@ -133,20 +134,17 @@ const DocumentImagesModal = ({ documents = [], onClose }) => {
   const openFile = async (file, document, index) => {
     const key = getFileKey(document, file, index)
     file = { ...file, ...(scanStates[key] ? { malwareScanStatus: scanStates[key] } : {}) }
-    if (file.protected && file.accessPath && getMalwareScanStatus(file) === 'pending') {
+    if (file.protected && file.accessPath && malwareScanCheckLabel(file)) {
       setLoadingKey(key)
       setNotice({ type: 'loading', message: 'Checking the latest security scan result...' })
       try {
-        const result = await fetchJson(file.accessPath)
-        const status = result?.data?.malwareScanStatus
-        if (!['approved', 'rejected', 'pending'].includes(status)) throw new Error('The security scan result could not be verified. Try again shortly.')
+        const status = await checkProtectedFileScan(file.accessPath, file)
         setScanStates(current => ({ ...current, [key]: status }))
-        file = { ...file, malwareScanStatus: status }
-        setNotice(null)
+        setNotice({ type: status === 'approved' ? 'success' : 'warning', message: malwareScanLabel({ malwareScanStatus: status }) })
       } catch (error) {
-        setNotice({ type: error?.code === 'MALWARE_SCAN_PENDING' ? 'warning' : 'error', message: error?.message || 'Could not check the security scan result.' })
-        return
+        setNotice({ type: 'error', message: error?.message || 'Could not check the security scan result.' })
       } finally { setLoadingKey('') }
+      return
     }
     const scanStatus = getMalwareScanStatus(file)
     if (!canOpenMalwareScannedFile(file)) {
@@ -219,14 +217,12 @@ const DocumentImagesModal = ({ documents = [], onClose }) => {
                           const isPdf = isPdfLike(file)
                           const isLoading = loadingKey === key
                           const scanStatus = getMalwareScanStatus(file)
-                          const previewUrl = !isPdf
-                            ? (file.protected
-                              ? (scanStatus === 'approved' ? resolvedUrls[key] : '')
-                              : file.url)
-                            : ''
+                          const checkLabel = file.accessPath && malwareScanCheckLabel(file)
+                          const canOpen = canOpenMalwareScannedFile(file)
+                          const previewUrl = !isPdf && scanStatus === 'approved' ? (file.protected ? resolvedUrls[key] : file.url) : ''
 
                           return (
-                            <button key={key} type="button" onClick={() => openFile(file, document, index)} disabled={Boolean(loadingKey)} className="group overflow-hidden rounded-xl border border-slate-200 bg-slate-50 text-left transition hover:border-blue-300 hover:ring-4 hover:ring-blue-50 disabled:opacity-60">
+                            <button key={key} type="button" onClick={() => openFile(file, document, index)} disabled={Boolean(loadingKey) || (!canOpen && !checkLabel)} className="group overflow-hidden rounded-xl border border-slate-200 bg-slate-50 text-left transition hover:border-blue-300 hover:ring-4 hover:ring-blue-50 disabled:opacity-60">
                               <div className="flex aspect-[4/3] flex-col items-center justify-center overflow-hidden bg-slate-100 text-slate-500">
                                 {previewUrl ? (
                                   <img src={previewUrl} alt={`${document.name} preview ${index + 1}`} className="h-full w-full object-contain" />
@@ -244,7 +240,7 @@ const DocumentImagesModal = ({ documents = [], onClose }) => {
                               <div className="p-3">
                                 <div className="flex items-center justify-between gap-3">
                                   <span className="truncate text-xs font-black text-slate-700">{file.fileName || `File ${index + 1}`}</span>
-                                  <span className="inline-flex items-center gap-1 text-xs font-black text-blue-700">{isPdf ? <FiExternalLink /> : <FiEye />} {scanStatus === 'pending' ? 'Check & Open' : 'Open'}</span>
+                                  {checkLabel || canOpen ? <span className="inline-flex items-center gap-1 text-xs font-black text-blue-700">{isPdf ? <FiExternalLink /> : <FiEye />} {checkLabel || 'Open'}</span> : null}
                                 </div>
                                 <p className={`mt-1 text-[10px] font-black ${
                                   scanStatus === 'approved'

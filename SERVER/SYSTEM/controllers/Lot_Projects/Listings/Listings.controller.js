@@ -1995,40 +1995,6 @@ export const updateLotProjectListing = async (req, res) => {
       return res.status(404).json({ message: 'Listing not found.' });
     }
 
-    // A protected Unit ID edit is an administrative correction of the same
-    // physical listing. Keep the current buyer account/history identity aligned
-    // with the corrected Unit ID. Previous Unit ID discoverability is preserved
-    // by Old Unit IDs + audit metadata above.
-    if (unitIdChanged && currentAccount?.lot_project_account_id) {
-      await connection.query(
-        `UPDATE lot_project_accounts
-         SET unit_id_snapshot = ?, updated_at = NOW()
-         WHERE lot_project_account_id = ?`,
-        [unitCode, currentAccount.lot_project_account_id]
-      );
-
-      if (hasReservationHistory && currentAccount.lot_project_reservation_history_id) {
-        await connection.query(
-          `UPDATE lot_project_reservation_history
-           SET unit_id_snapshot = ?, updated_at = NOW()
-           WHERE lot_project_reservation_history_id = ?`,
-          [unitCode, currentAccount.lot_project_reservation_history_id]
-        );
-
-        // If a cancellation archive already exists for this still-current
-        // account, its unit identity should follow the same administrative ID
-        // correction while all financial snapshots remain untouched.
-        if (await tableExists(connection, 'lot_project_cancelled_sale_archives')) {
-          await connection.query(
-            `UPDATE lot_project_cancelled_sale_archives
-             SET unit_id_snapshot = ?
-             WHERE lot_project_reservation_history_id = ?`,
-            [unitCode, currentAccount.lot_project_reservation_history_id]
-          );
-        }
-      }
-    }
-
     const resetToAvailable = statusTransition.resetToAvailable;
     const buyerFormSchemaAvailable = await hasBuyerFormSchema(connection);
     let saleArchiveResult = null;

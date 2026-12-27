@@ -44,14 +44,8 @@ test('historical release dates are validated and future dates are blocked', () =
 });
 
 test('historical eligibility is calculated from payments available by the selected historical date', () => {
-  assert.match(commissionController, /historicalDate \? 'AND lot_project_payment_date <= \?'/);
-  assert.match(commissionController, /historicalComputedPaymentPercentSql/);
-  assert.match(commissionController, /historicalActualRemainingBalanceSql/);
-  assert.match(commissionController, /Historical releases use payments that existed on or before the selected/);
-  const historicalExprStart = commissionController.indexOf('const historicalComputedPaymentPercentSql');
-  const historicalExprEnd = commissionController.indexOf('const ISO_DATE_PATTERN', historicalExprStart);
-  const historicalExpr = commissionController.slice(historicalExprStart, historicalExprEnd);
-  assert.doesNotMatch(historicalExpr, /fully_paid/);
+  assert.match(commissionController, /cutoffDate: historicalDate \|\| todayDateOnly\(\)/);
+  assert.match(commissionController, /applyCommissionAccountProgress\(connection, rows, projectId/);
   assert.match(commissionController, /!\['Eligible', 'Earned on Cancellation'\]\.includes\(computedStatus\)/);
 });
 

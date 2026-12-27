@@ -111,7 +111,7 @@ test('proof and acknowledgement UI clearly separates unsigned printing from sign
 
 test('proof of income search filters unrecepted groups and receipt history by unit, old unit id, or buyer', () => {
   const accreditedUi = read('CLIENT/SYSTEM/src/pages/System/Accredited.jsx');
-  const accreditedController = read('SERVER/SYSTEM/controllers/System/accredited.controller.js');
+  const identity = read('SERVER/SYSTEM/services/saleIdentitySnapshot.service.js');
 
   assert.match(accreditedUi, /Search Unit ID, Old Unit ID, or Buyer Name/);
   assert.match(accreditedUi, /matchesProofOfIncomeSearch/);
@@ -119,8 +119,8 @@ test('proof of income search filters unrecepted groups and receipt history by un
   assert.match(accreditedUi, /filteredAvailableGroups/);
   assert.match(accreditedUi, /filteredReceipts/);
   assert.match(accreditedUi, /Filters both unrecepted commissions and generated receipt history/);
-  assert.match(accreditedController, /l\.lot_project_listing_old_unit_ids/);
-  assert.match(accreditedController, /oldUnitIds: row\.lot_project_listing_old_unit_ids \|\| ''/);
+  assert.match(identity, /sale_listing\.lot_project_listing_old_unit_ids/);
+  assert.match(identity, /row\.account_unit_snapshot === row\.current_unit_id/);
 });
 
 test('bulk signed receipt printing uses one combined internal preview instead of one popup per signed file', () => {

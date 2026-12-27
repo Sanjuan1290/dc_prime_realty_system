@@ -73,11 +73,11 @@ test('financial integrity checks are discount-aware and do not double-count rese
   assert.match(controller, /soa_sale_discount_percentage/);
   assert.match(controller, /soa_sale_discount_amount/);
   const progress = read('SERVER/SYSTEM/utils/commissionProgress.js');
-  assert.match(controller, /calculateCommissionPaymentProgress/);
+  assert.match(controller, /getAccountPaymentProgress/);
   assert.match(progress, /approvedDpDiscount/);
   assert.match(progress, /earnedDpDiscount/);
-  assert.match(progress, /verifiedCash \+ earnedDpDiscount/);
-  assert.doesNotMatch(progress, /verifiedCash \+ earnedDpDiscount \+[^\n]*reservation/i);
+  assert.match(progress, /principalPaid \+ earnedDpDiscount \+ waivedLmf/);
+  assert.doesNotMatch(progress, /principalPaid \+[^\n]*reservation/i);
   assert.match(controller, /reservationFeeDownpaymentCredit/);
   assert.match(controller, /soa_lmf_waived_amount/);
   assert.match(controller, /penaltyWaivedAmount/);
@@ -110,7 +110,7 @@ test('commission integrity checks releases, deductions, dates, and historical pa
   assert.match(controller, /const allDeductions = reconciliation\.deductions/);
   assert.match(controller, /Stored commission remaining does not match the canonical release-stage reconciliation/);
   assert.match(controller, /Historical release is not supported by encoded payment history/);
-  assert.match(controller, /calculateCommissionPaymentProgress\(\{[\s\S]*cutoffDate: actualDate/);
+  assert.match(controller, /getAccountPaymentProgress\([^\n]*actualDate\)/);
   assert.match(controller, /release_trigger_percent/);
   assert.match(controller, /Commission release predates the buyer account/);
   assert.match(controller, /release_recorded_at/);

@@ -4,77 +4,55 @@ const toNumber = (value) => {
 };
 
 const roundMoney = (value) => Math.round((toNumber(value) + Number.EPSILON) * 100) / 100;
-const clean = (value) => String(value ?? '').trim();
-const dateOnly = (value) => value ? String(value).slice(0, 10) : null;
+const clean = (value) => String(value ?? '').trim().toLowerCase();
 
-const paymentWithinCutoff = (payment, cutoffDate = null) => {
-  if (!cutoffDate) return true;
-  const paymentDate = dateOnly(payment.lot_project_payment_date);
-  return Boolean(paymentDate && paymentDate <= cutoffDate);
-};
-
-/**
- * Canonical commission payment-progress calculation.
- *
- * Recognizes verified cash plus only the earned portion of the approved DP
- * discount. Sale discounts, reservation credits, and LMF adjustments are
- * already reflected in the computed SOA terms and therefore are not counted a
- * second time as cash.
- */
-export const calculateCommissionPaymentProgress = ({
-  terms = {},
-  payments = [],
-  cutoffDate = null,
-  forceFullyPaid = false,
+export const calculateProgressFromPrincipal = ({
+  terms = {}, verifiedCash = 0, principalPaid = 0, downpaymentPaid = 0, lmfWaived = 0,
 } = {}) => {
   const approvedDpDiscount = roundMoney(terms.downpaymentDiscountTotal);
   const remainingDpCash = roundMoney(terms.downpaymentTotal);
-
-  const verifiedPayments = payments
-    .filter((payment) => clean(payment.lot_project_payment_status).toLowerCase() === 'verified')
-    .filter((payment) => paymentWithinCutoff(payment, cutoffDate));
-
-  const verifiedCash = roundMoney(
-    verifiedPayments.reduce((sum, payment) => sum + toNumber(payment.lot_project_payment_amount), 0)
-  );
-
-  const downpaymentPaid = roundMoney(
-    verifiedPayments
-      .filter((payment) => ['downpayment', 'down_payment'].includes(clean(payment.lot_project_payment_type).toLowerCase()))
-      .reduce((sum, payment) => sum + toNumber(payment.lot_project_payment_amount), 0)
-  );
-
   const earnedDpDiscount = approvedDpDiscount <= 0
     ? 0
     : remainingDpCash <= 0
       ? approvedDpDiscount
-      : roundMoney(Math.min(
-          approvedDpDiscount,
-          approvedDpDiscount * (downpaymentPaid / remainingDpCash)
-        ));
-
+      : roundMoney(Math.min(approvedDpDiscount, approvedDpDiscount * (downpaymentPaid / remainingDpCash)));
   const tcp = roundMoney(terms.tcp);
-  const calculatedSettledValue = roundMoney(Math.min(verifiedCash + earnedDpDiscount, tcp));
-  const settledValue = forceFullyPaid && tcp > 0 ? tcp : calculatedSettledValue;
-  const paymentPercent = forceFullyPaid
-    ? 100
-    : tcp <= 0
-      ? 0
-      : Math.min(100, roundMoney((settledValue / tcp) * 100));
-  const remainingBalance = forceFullyPaid ? 0 : roundMoney(Math.max(tcp - settledValue, 0));
+  const waivedLmf = roundMoney(Math.min(Math.max(0, lmfWaived), toNumber(terms.legalMiscFeeAmount)));
+  const settledValue = roundMoney(Math.min(principalPaid + earnedDpDiscount + waivedLmf, tcp));
+  const remainingBalance = roundMoney(Math.max(tcp - settledValue, 0));
+  const settledCents = Math.round(settledValue * 100);
+  const tcpCents = Math.round(tcp * 100);
 
   return {
     tcp,
-    verifiedCash,
-    downpaymentPaid,
+    verifiedCash: roundMoney(verifiedCash),
+    principalPaid: roundMoney(principalPaid),
+    downpaymentPaid: roundMoney(downpaymentPaid),
     approvedDpDiscount,
     earnedDpDiscount,
     settledValue,
-    paymentPercent,
+    // A displayed two-decimal percentage must never cross a stored milestone early.
+    paymentPercent: tcpCents > 0 ? Math.floor(settledCents * 10000 / tcpCents) / 100 : 0,
     remainingBalance,
-    paymentComplete: paymentPercent >= 100 || remainingBalance <= 0.009,
+    paymentComplete: tcp > 0 && remainingBalance <= 0.009,
   };
 };
 
-
-
+export const calculateCommissionPaymentProgress = ({
+  terms = {}, payments = [], cutoffDate = null,
+} = {}) => {
+  const totals = { verifiedCash: 0, principalPaid: 0, downpaymentPaid: 0 };
+  for (const payment of payments) {
+    if (clean(payment.lot_project_payment_status) !== 'verified') continue;
+    const date = String(payment.lot_project_payment_date || '').slice(0, 10);
+    if (cutoffDate && (!date || date > cutoffDate)) continue;
+    const cash = toNumber(payment.lot_project_payment_amount);
+    const principal = Math.max(0, cash - toNumber(payment.interest) - toNumber(payment.penalty));
+    totals.verifiedCash += cash;
+    totals.principalPaid += principal;
+    if (['downpayment', 'down_payment'].includes(clean(payment.lot_project_payment_type))) {
+      totals.downpaymentPaid += principal;
+    }
+  }
+  return calculateProgressFromPrincipal({ terms, ...totals });
+};

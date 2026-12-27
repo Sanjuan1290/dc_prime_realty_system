@@ -875,12 +875,12 @@ const ListingProfile = () => {
               </p>
             </div>
 
-            <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+            {canViewPayments ? <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
               <p className="text-xs font-black uppercase text-slate-500">Balance</p>
               <p className="mt-1 text-sm font-black text-slate-950">
                 {typeof listing.balance === 'string' ? listing.balance : money(listing.balanceAmount || listing.balance)}
               </p>
-            </div>
+            </div> : null}
 
             <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3">
               <p className="text-xs font-black uppercase text-emerald-700">Status</p>
@@ -997,6 +997,8 @@ const ListingProfile = () => {
         <UnitStatus
           listing={listing}
           project={project}
+          canViewPayments={canViewPayments}
+          canViewCommissions={canViewCommissions}
           combination={combination}
           fixedMemberId={isListingEditWorkflow ? searchParams.get('packageMember') || listingId : reviewView ? listingId : null}
           initialMemberId={searchParams.get('packageMember') || listingId}

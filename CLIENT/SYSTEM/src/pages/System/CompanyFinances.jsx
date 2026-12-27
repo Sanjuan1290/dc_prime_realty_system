@@ -59,6 +59,7 @@ function TransactionDetails({ transaction, user, onClose }) {
   const unit = unitQuery.data?.data
   const canOpenUnit = unit?.listing_id && hasPermission(user, PERMISSIONS.LOT_PROJECT_VIEW)
     && hasPermission(user, PERMISSIONS.LOT_LISTING_PROFILE_VIEW) && hasProjectScope(user, unit.project_slug)
+    && (!unit.account_id || hasPermission(user, PERMISSIONS.LOT_ACCOUNT_HISTORY_VIEW))
   const unitPath = canOpenUnit
     ? `/portal/lot-projects/${encodeURIComponent(unit.project_slug)}/listings/${unit.listing_id}${unit.account_id ? `/accounts/${unit.account_id}` : ''}`
     : null

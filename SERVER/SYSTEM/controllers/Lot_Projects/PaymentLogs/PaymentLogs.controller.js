@@ -39,6 +39,7 @@ export const getLotProjectPaymentLogs = async (req, res) => {
     const category = resolveAuditCategory(String(req.query.category || 'all').trim());
     const canViewCommissionReleases = roleHasPermission(req.authUser, PERMISSIONS.LOT_COMMISSIONS_VIEW);
     const canViewListingProfiles = roleHasPermission(req.authUser, PERMISSIONS.LOT_LISTING_PROFILE_VIEW);
+    const canViewAccountHistory = roleHasPermission(req.authUser, PERMISSIONS.LOT_ACCOUNT_HISTORY_VIEW);
     if (!canViewCommissionReleases && ['seller_commission', 'company_profit'].includes(category)) {
       return res.status(403).json({ success: false, message: 'Commission viewing permission is required for payout history.' });
     }
@@ -342,6 +343,7 @@ export const getLotProjectPaymentLogs = async (req, res) => {
       unavailableCategories,
       canViewCommissionReleases,
       canViewListingProfiles,
+      canViewAccountHistory,
       project: {
         ...project,
         id: project.lot_project_id,

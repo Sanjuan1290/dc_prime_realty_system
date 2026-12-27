@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 
-import { columnExists, getComputedSoaTerms, tableExists } from '../controllers/Lot_Projects/_shared/lotProject.shared.js';
-import { calculateCommissionPaymentProgress } from '../utils/commissionProgress.js';
+import { columnExists, tableExists, todayDateOnly } from '../controllers/Lot_Projects/_shared/lotProject.shared.js';
+import { getAccountPaymentProgress, loadProjectAccountReportLedger } from '../controllers/Lot_Projects/Dashboard/accountReportLedger.js';
 
 const toMoney = (value) => Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
 
@@ -139,18 +139,9 @@ export const calculateCommissionableRetainedPercent = ({ retainedAmount, commiss
 export const loadCancellationPaymentProgress = async (
   connection, { projectId, listingId, clientProfileId, accountId, cutoffDate = null }
 ) => {
-  const [[profile]] = await connection.query(
-    `SELECT cp.*, listing.lot_project_listing_tcp, listing.lot_project_listing_lmf_amount,
-            listing.lot_project_listing_reservation_fee
-     FROM lot_project_client_profiles cp
-     JOIN lot_project_listings listing ON listing.lot_project_listing_id = cp.lot_project_listing_id
-     WHERE cp.lot_project_id = ? AND cp.lot_project_listing_id = ? AND cp.lot_project_client_profile_id = ?`,
-    [projectId, listingId, clientProfileId]
-  );
-  if (!profile) return null;
-  const [payments] = await connection.query(
-    `SELECT lot_project_payment_amount, lot_project_payment_type, lot_project_payment_status,
-            lot_project_payment_date
+  if (!accountId || !clientProfileId) return null;
+  await connection.query(
+    `SELECT lot_project_payment_id
      FROM lot_project_payments
      WHERE lot_project_id = ? AND lot_project_listing_id = ? AND lot_project_client_profile_id = ?
        AND (lot_project_account_id = ? OR lot_project_account_id IS NULL)
@@ -159,12 +150,12 @@ export const loadCancellationPaymentProgress = async (
      FOR UPDATE`,
     [projectId, listingId, clientProfileId, accountId]
   );
-  const progress = calculateCommissionPaymentProgress({
-    terms: getComputedSoaTerms(profile),
-    payments,
-    cutoffDate,
-  });
-  return { ...progress, hasSavedContractPrice: Number(profile.soa_selected_tcp) > 0 };
+  const date = cutoffDate || todayDateOnly();
+  const { accounts, payments } = await loadProjectAccountReportLedger(connection, projectId, date, { clientProfileId });
+  const account = accounts.find(row => String(row.account_id) === String(accountId) && String(row.lot_project_listing_id) === String(listingId));
+  if (!account) return null;
+  const progress = getAccountPaymentProgress(account, payments.filter(row => String(row.account_id) === String(accountId)), date);
+  return { ...progress, hasSavedContractPrice: Number(account.soa_selected_tcp) > 0 };
 };
 
 export const settleCancellationCommissionStages = async (

@@ -24,7 +24,7 @@ export default function CommissionPaymentProgress({ paymentPercent = 0, cancella
   if (!cancellationPayments) return (
     <div className="mt-3">
       <PaymentBar label="Total Payment Made (%)" percent={paymentPercent}
-        description="Buyer payment progress toward TCP, including earned downpayment discounts." />
+        description="Principal paid plus earned contract credits. Interest and penalties are excluded." />
     </div>
   )
 
@@ -34,7 +34,7 @@ export default function CommissionPaymentProgress({ paymentPercent = 0, cancella
       <PaymentBar label="Payment Progress Before Refund" percent={preRefundPercent} amount={beforeRefund}
         description={preRefundPercent == null
           ? 'The pre-refund milestone percentage needs verification.'
-          : 'Commission milestones use this percentage, including earned downpayment discounts.'} />
+          : 'The amount shown is cash collected. Commission progress uses principal paid and earned contract credits before the refund.'} />
       <PaymentBar label="Payments After Refund" percent={tcp > 0 ? afterRefund / tcp * 100 : null} amount={afterRefund}
         description={`Cash retained as a share of TCP after a ${money.format(refund)} refund.`} />
     </div>

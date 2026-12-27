@@ -98,10 +98,8 @@ test('commission payment progress credits the full DP discount and reports a ful
   assert.equal(earnedDiscount, 22500);
   assert.equal(paymentPercent, 100);
 
-  assert.match(commissionController, /const principalTcpSql = `[\s\S]*separate_soa_row[\s\S]*effectiveLmfAmountSql/);
-  assert.match(commissionController, /const downpaymentDiscountTotalSql = `[\s\S]*downpaymentTargetSql[\s\S]*soa_dp_discount_percentage/);
-  assert.match(commissionController, /const remainingDownpaymentCashSql = `[\s\S]*discountedDownpaymentTargetSql[\s\S]*reservationFeeDownpaymentCreditSql/);
-  assert.match(commissionController, /lot_project_listing_sold_substatus[\s\S]*fully_paid[\s\S]*THEN 100/);
+  assert.match(commissionController, /applyCommissionAccountProgress/);
+  assert.doesNotMatch(commissionController, /fully_paid[\s\S]*THEN 100/);
   assert.doesNotMatch(commissionController, /downpaymentGrossSql/);
 
   assert.match(dashboardController, /const principalTcpExpr = hasClientProfiles[\s\S]*separate_soa_row/);

@@ -11,7 +11,7 @@ import {
   todayDateOnly,
 } from '../Lot_Projects/_shared/lotProject.shared.js';
 import { calculateContractPricing } from '../Lot_Projects/_shared/listingPricing.js';
-import { calculateCommissionPaymentProgress } from '../../utils/commissionProgress.js';
+import { getAccountPaymentProgress, groupAccountPayments, loadProjectAccountReportLedger } from '../Lot_Projects/Dashboard/accountReportLedger.js';
 import { calculateCommissionableRetainedPercent } from '../../services/lotProjectAccount.service.js';
 import { buildAccountContext } from '../../services/accountContext.service.js';
 import { reconcileCommission } from '../../services/commissionReconciliation.service.js';
@@ -380,8 +380,20 @@ const loadIntegrityDataset = async (connection, scope = {}) => {
     ackScope.params
   );
 
+  const accountPaymentLedgers = new Map();
+  const projectIds = new Set(accounts.map(account => account.lot_project_id));
+  for (const projectId of projectIds) {
+    const clientProfileId = accounts.length === 1 ? accounts[0].lot_project_client_profile_id : null;
+    const ledger = await loadProjectAccountReportLedger(connection, projectId, todayDateOnly(), { clientProfileId });
+    const grouped = groupAccountPayments(ledger.payments);
+    for (const account of ledger.accounts) accountPaymentLedgers.set(String(account.account_id), {
+      account, payments: grouped.get(String(account.account_id)) || [],
+    });
+  }
+
   return {
     accounts,
+    accountPaymentLedgers,
     payments,
     schedules,
     commissions,
@@ -547,11 +559,9 @@ const buildAccountReports = (dataset) => {
     }
 
     const terms = getComputedSoaTerms(account, schedules);
-    const progressSnapshot = calculateCommissionPaymentProgress({
-      terms,
-      payments,
-      forceFullyPaid: clean(account.lot_project_listing_sold_substatus).toLowerCase() === 'fully_paid',
-    });
+    const ledger = dataset.accountPaymentLedgers.get(String(accountId));
+    const cutoff = clean(account.account_status).toLowerCase() === 'cancelled' ? dateOnly(account.cancellation_date || account.closed_at) : today;
+    const progressSnapshot = getAccountPaymentProgress(ledger?.account || account, ledger?.payments || [], cutoff);
     const verifiedCash = progressSnapshot.verifiedCash;
     const earnedDpDiscount = progressSnapshot.earnedDpDiscount;
     const settledValue = progressSnapshot.settledValue;
@@ -765,16 +775,12 @@ const buildAccountReports = (dataset) => {
           }));
         }
         if (clean(release.release_entry_mode).toLowerCase() === 'historical' && actualDate && !release.cancellation_earning_reason) {
-          const historicalProgress = calculateCommissionPaymentProgress({
-            terms,
-            payments,
-            cutoffDate: actualDate,
-          }).paymentPercent;
+          const historicalProgress = getAccountPaymentProgress(ledger?.account || account, ledger?.payments || [], actualDate).paymentPercent;
           const triggerPercent = toNumber(release.release_trigger_percent);
           if (historicalProgress + 0.01 < triggerPercent) {
             addIssue(report, makeIssue({
               category: 'commissions', severity: 'critical', title: 'Historical release is not supported by encoded payment history',
-              message: `${release.release_stage} required ${triggerPercent.toFixed(2)}% progress on ${actualDate}, but verified cash plus earned DP discount encoded on or before that date supports only ${historicalProgress.toFixed(2)}%.`,
+              message: `${release.release_stage} required ${triggerPercent.toFixed(2)}% progress on ${actualDate}. Principal and approved credits recorded by that date support ${historicalProgress.toFixed(2)}%.`,
               entityType: 'commission_release', entityId: release.lot_project_commission_release_id,
             }));
           }

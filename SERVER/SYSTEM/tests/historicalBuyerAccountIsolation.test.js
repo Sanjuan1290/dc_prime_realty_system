@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { PERMISSIONS, roleHasPermission } from '../config/permissions.js';
+import { RECOMMENDED_ROLE_PERMISSIONS } from '../config/recommendedRolePermissions.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +9,19 @@ import { fileURLToPath } from 'node:url';
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(dirname, '..', '..', '..');
 const read = (relativePath) => fs.readFileSync(path.join(root, relativePath), 'utf8');
+
+test('recommended role defaults allow history for internal operations and retain editable permissions', () => {
+  const history = PERMISSIONS.LOT_ACCOUNT_HISTORY_VIEW;
+  for (const role of ['super_admin', 'system_admin', 'auditor', 'sales_staff', 'sales_head',
+    'accounting_staff', 'accounting_head', 'operations_staff', 'operations_head']) {
+    assert.equal(roleHasPermission({ role, permissions: RECOMMENDED_ROLE_PERMISSIONS[role] }, history), true, role);
+  }
+  for (const role of ['marketing_staff', 'marketing_head', 'sales_agent', 'external_group']) {
+    assert.equal(roleHasPermission({ role, permissions: RECOMMENDED_ROLE_PERMISSIONS[role] }, history), false, role);
+  }
+  assert.equal(roleHasPermission({ role: 'marketing_staff', permissions: [history] }, history), true);
+  assert.equal(roleHasPermission({ role: 'sales_staff', permissions: [] }, history), false);
+});
 
 test('buyer account history opens an account-specific listing route', () => {
   const app = read('CLIENT/SYSTEM/src/App.jsx');
@@ -61,7 +76,8 @@ test('current account routes stay editable while older accounts stay protected',
   const payments = read('CLIENT/SYSTEM/src/components/Lot_Projects/ListingProfileComponents/PaymentsSOA/Payments_SOA.jsx');
   const documents = read('CLIENT/SYSTEM/src/components/Lot_Projects/ListingProfileComponents/Documents/Documents.jsx');
 
-  assert.match(controller, /isAccountRoute && \(Number\(row\.current_account_id \|\| 0\) !== selectedAccountId/);
+  assert.match(controller, /const readOnly = isAccountRoute && historicalAccount/);
+  assert.match(controller, /if \(historicalAccount && !canViewAccountHistory\)/);
   assert.match(controller, /\['cancelled', 'deletion_pending'\]\.includes\(row\.account_status\)/);
   assert.match(profile, /const historicalAccount = Boolean\(profile\.readOnly\)/);
   assert.match(profile, /const readOnly = reviewView \|\| historicalAccount/);

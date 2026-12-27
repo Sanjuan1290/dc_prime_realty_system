@@ -17,11 +17,13 @@ import { useUploadSecurity } from './UploadSecurityCenter/UploadSecurityProvider
 import {
   appendCloudinarySecurityFields,
   canOpenMalwareScannedFile,
+  checkProtectedFileScan,
   createCloudinaryMalwareQuotaError,
   getMalwareScanStatus,
   isCloudinaryMalwareQuotaError,
   isMalwareQuotaFallbackError,
   malwareScanLabel,
+  malwareScanCheckLabel,
 } from '../../utils/cloudinaryUploadSecurity'
 
 const MAX_FILE_BYTES = 15 * 1024 * 1024
@@ -45,6 +47,7 @@ const SignedCopyUploadModal = ({
   category = 'Signed copy',
   basePath,
   readOnly = false,
+  allowUnscannedUpload = true,
   viewLabel = 'View / Print',
   allowDelete = false,
   deleteLabel = 'Delete Signed Copy',
@@ -91,6 +94,19 @@ const SignedCopyUploadModal = ({
   useEffect(() => { load() }, [basePath]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const openSignedCopy = async () => {
+    if (signedCopy && malwareScanCheckLabel(signedCopy)) {
+      setIsOpening(true)
+      try {
+        const status = await checkProtectedFileScan(signedCopy.accessPath || `${basePath}/access-url`, signedCopy)
+        setSignedCopy(current => current ? { ...current, malwareScanStatus: status } : current)
+        setNotice({ type: status === 'approved' ? 'success' : 'warning', message: malwareScanLabel({ malwareScanStatus: status }) })
+      } catch (error) {
+        setNotice({ type: 'error', message: error?.message || 'Could not check the security scan result.' })
+      } finally {
+        setIsOpening(false)
+      }
+      return
+    }
     if (!signedCopy || !canOpenMalwareScannedFile(signedCopy)) {
       setNotice({ type: 'warning', message: malwareScanLabel(signedCopy || {}) })
       return
@@ -211,7 +227,7 @@ const SignedCopyUploadModal = ({
       await load({ quiet: true })
       onChanged?.(saveResult)
     } catch (error) {
-      if (isMalwareQuotaFallbackError(error)) {
+      if (allowUnscannedUpload && isMalwareQuotaFallbackError(error)) {
         setScanFallback({ fallbackToken: error.fallbackToken || error?.data?.fallbackToken || fallbackToken, confirmationToken })
         setNotice({ type: 'warning', message: 'Security scanning is temporarily unavailable. You can cancel, retry later, or explicitly upload this trusted file without malware scanning.' })
         if (taskIdRef.current) updateUpload(taskIdRef.current, { status: 'unscanned', message: 'Security scan quota is unavailable. Waiting for your decision.' })
@@ -266,7 +282,7 @@ const SignedCopyUploadModal = ({
               <section className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div><p className="text-xs font-black uppercase tracking-wide text-slate-500">Current signed copy</p>{signedCopy ? <><p className="mt-1 break-words text-sm font-black text-slate-950">{signedCopy.fileName}</p><p className="mt-1 text-xs font-semibold text-slate-500">Version {signedCopy.version || 1} · {formatBytes(signedCopy.fileSize)} · {formatDateTime(signedCopy.uploadedAt)}</p><p className={`mt-1 text-xs font-black ${getMalwareScanStatus(signedCopy) === 'approved' ? 'text-emerald-700' : getMalwareScanStatus(signedCopy) === 'rejected' || getMalwareScanStatus(signedCopy) === 'error' ? 'text-red-700' : 'text-amber-700'}`}>{malwareScanLabel(signedCopy)}</p></> : <p className="mt-1 text-sm font-semibold text-slate-500">No signed copy uploaded yet.</p>}</div>
-                  {signedCopy ? <div className="flex shrink-0 flex-wrap justify-end gap-2"><button type="button" onClick={openSignedCopy} disabled={isOpening || !canOpenMalwareScannedFile(signedCopy)} className="inline-flex h-10 items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 text-sm font-black text-blue-700 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50">{isOpening ? <FiLoader className="animate-spin" /> : <FiExternalLink />}{viewLabel}</button>{allowDelete && !readOnly ? <button type="button" onClick={deleteSignedCopy} disabled={isBusy} className="inline-flex h-10 items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 text-sm font-black text-red-700 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50">{isDeleting ? <FiLoader className="animate-spin" /> : <FiTrash2 />}{isDeleting ? 'Deleting...' : deleteLabel}</button> : null}</div> : null}
+                  {signedCopy ? <div className="flex shrink-0 flex-wrap justify-end gap-2"><button type="button" onClick={openSignedCopy} disabled={isOpening || (!canOpenMalwareScannedFile(signedCopy) && !malwareScanCheckLabel(signedCopy))} className="inline-flex h-10 items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 text-sm font-black text-blue-700 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50">{isOpening ? <FiLoader className="animate-spin" /> : <FiExternalLink />}{isOpening ? 'Checking?' : malwareScanCheckLabel(signedCopy) || viewLabel}</button>{allowDelete && !readOnly ? <button type="button" onClick={deleteSignedCopy} disabled={isBusy} className="inline-flex h-10 items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 text-sm font-black text-red-700 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50">{isDeleting ? <FiLoader className="animate-spin" /> : <FiTrash2 />}{isDeleting ? 'Deleting...' : deleteLabel}</button> : null}</div> : null}
                 </div>
               </section>
 

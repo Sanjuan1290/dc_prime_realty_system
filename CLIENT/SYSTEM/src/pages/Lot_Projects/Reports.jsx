@@ -275,6 +275,7 @@ const Reports = () => {
   const [dateTo, setDateTo] = useState(() => defaultDateRange().to)
   const { data: currentUser } = useCurrentUser()
   const canOpenAccount = hasPermission(currentUser?.user, PERMISSIONS.LOT_LISTING_PROFILE_VIEW)
+  const canOpenHistory = hasPermission(currentUser?.user, PERMISSIONS.LOT_ACCOUNT_HISTORY_VIEW)
   const hasInvalidDateRange = dateRange === 'custom' && (!dateFrom || !dateTo || dateFrom > dateTo)
   const canLoadDateRange = !hasInvalidDateRange
 
@@ -400,6 +401,7 @@ const Reports = () => {
           rows={data?.data?.recentUnits}
           projectSlug={projectSlug}
           canOpenAccount={canOpenAccount}
+          canOpenHistory={canOpenHistory}
           isLoading={isLoading}
           unavailable={isError || !canLoadDateRange}
         />

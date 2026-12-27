@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { mapSellerSaleUnits, sellerAccountJoin, sellerSnapshotFields } from '../../services/saleIdentitySnapshot.service.js';
 import { makeCommissionCashReference } from '../../services/commissionCashReference.js';
 import { validateReleaseReceiptDetails } from '../../services/releaseReceiptDetails.js';
 import { db } from '../../db/connect.js';
@@ -630,13 +631,6 @@ export const normalizeSellerIncomeRange = (startDateValue, endDateValue) => {
   return { startDate, endDate, dayCount };
 };
 
-const incomeRangeUnits = (row) => {
-  const members = typeof row.combination_members === 'string'
-    ? JSON.parse(row.combination_members) : row.combination_members;
-  const units = (members || []).map(({ id, unitId }) => ({ listingId: Number(id), unitId }));
-  return units.length ? units : [{ listingId: Number(row.lot_project_listing_id || 0), unitId: row.lot_project_listing_unit_id }];
-};
-
 export const mapSellerIncomeRangeRow = (row = {}) => ({
   releaseId: Number(row.lot_project_commission_release_id || 0),
   commissionId: Number(row.lot_project_commission_id || 0),
@@ -645,12 +639,11 @@ export const mapSellerIncomeRangeRow = (row = {}) => ({
   projectId: Number(row.lot_project_id || 0),
   projectSlug: row.lot_project_slug || null,
   listingId: Number(row.lot_project_listing_id || 0),
-  accountId: Number(row.lot_project_account_id || 0) || null,
-  units: incomeRangeUnits(row),
+  accountId: Number(row.resolved_account_id || row.lot_project_account_id || 0) || null,
+  ...mapSellerSaleUnits(row),
   clientProfileId: Number(row.lot_project_client_profile_id || 0),
   projectName: row.lot_project_name,
   projectLocation: row.lot_project_location,
-  unitId: row.lot_project_listing_unit_id,
   buyerName: row.buyer_full_name,
   commissionRole: row.commission_role,
   commissionRateType: row.commission_rate_type || (row.commission_seller_type === 'selling_agent' ? 'direct' : 'override'),
@@ -730,7 +723,7 @@ export const summarizeSellerIncomeRangeRows = (entries = []) => {
 };
 
 export const buildSellerIncomeRangeQuery = (hasTransferredPayees = false, hasCombinations = false, projectIds = null) => `
-  SELECT income_rows.*, project.lot_project_slug${hasCombinations ? ', combined_lots.members AS combination_members' : ''}
+  SELECT income_rows.*, project.lot_project_slug, ${sellerSnapshotFields(hasCombinations)}
   FROM (
     SELECT
       r.lot_project_commission_release_id,
@@ -748,7 +741,7 @@ export const buildSellerIncomeRangeQuery = (hasTransferredPayees = false, hasCom
       c.gross_commission_amount,
       lp.lot_project_name,
       lp.lot_project_location,
-      l.lot_project_listing_unit_id,
+      NULL AS archived_unit_snapshot,
       cp.buyer_full_name,
       r.release_stage,
       r.release_trigger_percent,
@@ -760,17 +753,15 @@ export const buildSellerIncomeRangeQuery = (hasTransferredPayees = false, hasCom
       r.release_entry_mode,
       r.release_recorded_at,
       r.historical_release_note,
-      receipt.lot_project_commission_receipt_id,
-      receipt.receipt_date,
-      receipt.reference_number,
+      COALESCE(receipt.lot_project_commission_receipt_id, archived_receipt.source_commission_receipt_id) AS lot_project_commission_receipt_id,
+      COALESCE(receipt.receipt_date, archived_receipt.receipt_date) AS receipt_date,
+      COALESCE(receipt.reference_number, archived_receipt.receipt_reference_number) AS reference_number,
       0 AS is_archived
     FROM lot_project_commission_releases r
     INNER JOIN lot_project_commissions c
       ON c.lot_project_commission_id = r.lot_project_commission_id
     INNER JOIN lot_projects lp
       ON lp.lot_project_id = c.lot_project_id
-    INNER JOIN lot_project_listings l
-      ON l.lot_project_listing_id = c.lot_project_listing_id
     INNER JOIN lot_project_client_profiles cp
       ON cp.lot_project_client_profile_id = c.lot_project_client_profile_id
     LEFT JOIN lot_project_commission_receipt_items receipt_item
@@ -778,11 +769,18 @@ export const buildSellerIncomeRangeQuery = (hasTransferredPayees = false, hasCom
     LEFT JOIN lot_project_commission_receipts receipt
       ON receipt.lot_project_commission_receipt_id = receipt_item.lot_project_commission_receipt_id
      AND receipt.receipt_status = 'active'
+    LEFT JOIN lot_project_archived_commission_releases archived_receipt
+      ON archived_receipt.source_commission_release_id = r.lot_project_commission_release_id
+      AND archived_receipt.source_commission_id = c.lot_project_commission_id
+      AND archived_receipt.lot_project_id = c.lot_project_id
+      AND archived_receipt.source_commission_receipt_id IS NOT NULL
+      AND COALESCE(archived_receipt.receipt_status, 'active') = 'active'
+      AND receipt_item.lot_project_commission_receipt_item_id IS NULL
     ${hasTransferredPayees ? 'LEFT JOIN lot_project_transferred_release_payees original ON original.release_id=r.lot_project_commission_release_id' : ''}
     WHERE (
-        COALESCE(receipt.accredited_seller_id, ${hasTransferredPayees ? 'original.original_payee_id,' : ''} c.accredited_seller_id) = ?
+        COALESCE(receipt.accredited_seller_id, archived_receipt.accredited_seller_id, ${hasTransferredPayees ? 'original.original_payee_id,' : ''} c.accredited_seller_id) = ?
         OR (
-          receipt.accredited_seller_id IS NULL ${hasTransferredPayees ? 'AND original.original_payee_id IS NULL' : ''}
+          receipt.accredited_seller_id IS NULL AND archived_receipt.accredited_seller_id IS NULL ${hasTransferredPayees ? 'AND original.original_payee_id IS NULL' : ''}
           AND c.commission_rate_type = 'direct'
           AND c.sale_owner_accredited_seller_id = ?
         )
@@ -808,7 +806,7 @@ export const buildSellerIncomeRangeQuery = (hasTransferredPayees = false, hasCom
       archived.gross_commission_amount,
       archived.project_name_snapshot AS lot_project_name,
       archived.project_location_snapshot AS lot_project_location,
-      archived.unit_id_snapshot AS lot_project_listing_unit_id,
+      archived.unit_id_snapshot AS archived_unit_snapshot,
       archived.buyer_name_snapshot AS buyer_full_name,
       archived.release_stage,
       archived.release_trigger_percent,
@@ -840,14 +838,11 @@ export const buildSellerIncomeRangeQuery = (hasTransferredPayees = false, hasCom
       )
   ) income_rows
   LEFT JOIN lot_projects project ON project.lot_project_id = income_rows.lot_project_id
-  ${hasCombinations ? `LEFT JOIN lot_project_combination_accounts package_account
-    ON package_account.account_id = income_rows.lot_project_account_id
-  LEFT JOIN lot_project_listing_combinations combined_lots
-    ON combined_lots.id = package_account.combination_id AND combined_lots.project_id = income_rows.lot_project_id` : ''}
+  ${sellerAccountJoin('income_rows', hasCombinations)}
   WHERE 1 = 1 ${projectFilter('income_rows.lot_project_id', projectIds)}
   ORDER BY income_rows.actual_release_date ASC,
     income_rows.lot_project_name ASC,
-    income_rows.lot_project_listing_unit_id ASC,
+    COALESCE(sale_account.unit_id_snapshot, income_rows.archived_unit_snapshot) ASC,
     FIELD(income_rows.release_stage, '1st Release', '2nd Release', '3rd Release', '4th Release', 'Retention') ASC,
     income_rows.lot_project_commission_release_id ASC
 `;
@@ -876,16 +871,26 @@ const mapReleaseForReceipt = (row = {}) => {
   };
 };
 
-const mapReceiptRows = (receiptRows = [], itemRows = []) => {
+// The caller supplies live records first. Source IDs are shared by live rows and their archives.
+export const mapReceiptRows = (receiptRows = [], itemRows = []) => {
+  const receiptMap = new Map();
+  for (const row of receiptRows) {
+    const id = String(row.lot_project_commission_receipt_id);
+    if (!receiptMap.has(id)) receiptMap.set(id, row);
+  }
   const itemMap = new Map();
-  itemRows.forEach((row) => {
-    const receiptId = Number(row.lot_project_commission_receipt_id || 0);
+  const seenReleases = new Set();
+  for (const row of itemRows) {
+    const receiptId = String(row.lot_project_commission_receipt_id);
+    const releaseId = String(row.lot_project_commission_release_id);
+    if (!receiptMap.has(receiptId) || seenReleases.has(releaseId)) continue;
+    seenReleases.add(releaseId);
     if (!itemMap.has(receiptId)) itemMap.set(receiptId, []);
     itemMap.get(receiptId).push(mapReleaseForReceipt(row));
-  });
+  }
 
-  return receiptRows.map((row) => {
-    const releases = itemMap.get(Number(row.lot_project_commission_receipt_id)) || [];
+  return [...receiptMap.entries()].map(([id, row]) => {
+    const releases = itemMap.get(id) || [];
     const grossCommission = roundMoney(row.commission_gross_amount);
     const releasePercent = releases.reduce(
       (sum, release) => sum + Number(release.releasePercent || 0),
@@ -905,8 +910,7 @@ const mapReceiptRows = (receiptRows = [], itemRows = []) => {
       accreditedSellerId: Number(row.accredited_seller_id),
       projectName: row.lot_project_name,
       projectLocation: row.lot_project_location,
-      unitId: row.lot_project_listing_unit_id,
-      oldUnitIds: row.lot_project_listing_old_unit_ids || '',
+      ...mapSellerSaleUnits(row),
       buyerName: row.buyer_full_name,
       commissionRole: row.commission_role,
       commissionRate: Number(row.commission_rate || 0),
@@ -972,11 +976,22 @@ const getSellerReceiptIdentity = async (connection, sellerId) => {
   return rows[0] || null;
 };
 
+const activeArchivedReceiptExists = `EXISTS (
+  SELECT 1 FROM lot_project_archived_commission_releases archived_receipt
+  WHERE archived_receipt.source_commission_release_id = r.lot_project_commission_release_id
+    AND archived_receipt.source_commission_id = c.lot_project_commission_id
+    AND archived_receipt.lot_project_id = c.lot_project_id
+    AND archived_receipt.source_commission_receipt_id IS NOT NULL
+    AND COALESCE(archived_receipt.receipt_status, 'active') = 'active'
+)`;
+
 const loadSellerReceiptData = async (connection, sellerId, projectIds) => {
   const seller = await getSellerReceiptIdentity(connection, sellerId);
   if (!seller) return null;
 
   const hasTransferredPayees = await tableExists(connection, 'lot_project_transferred_release_payees');
+  const hasCombinations = await tableExists(connection, 'lot_project_combination_accounts');
+  const hasArchives = await tableExists(connection, 'lot_project_archived_commission_releases');
   const [availableRows] = await connection.query(
     `
       SELECT
@@ -992,8 +1007,7 @@ const loadSellerReceiptData = async (connection, sellerId, projectIds) => {
         c.gross_commission_amount AS commission_gross_amount,
         lp.lot_project_name,
         lp.lot_project_location,
-        l.lot_project_listing_unit_id,
-        l.lot_project_listing_old_unit_ids,
+        ${sellerSnapshotFields(hasCombinations)},
         cp.buyer_full_name,
         r.lot_project_commission_release_id,
         r.release_stage,
@@ -1011,8 +1025,7 @@ const loadSellerReceiptData = async (connection, sellerId, projectIds) => {
         ON c.lot_project_commission_id = r.lot_project_commission_id
       INNER JOIN lot_projects lp
         ON lp.lot_project_id = c.lot_project_id
-      INNER JOIN lot_project_listings l
-        ON l.lot_project_listing_id = c.lot_project_listing_id
+      ${sellerAccountJoin('c', hasCombinations)}
       INNER JOIN lot_project_client_profiles cp
         ON cp.lot_project_client_profile_id = c.lot_project_client_profile_id
       LEFT JOIN lot_project_commission_receipt_items receipt_item
@@ -1027,6 +1040,7 @@ const loadSellerReceiptData = async (connection, sellerId, projectIds) => {
         )
         AND r.release_status = 'Released'
         AND receipt_item.lot_project_commission_receipt_item_id IS NULL
+        ${hasArchives ? `AND NOT ${activeArchivedReceiptExists}` : ''}
         ${projectFilter('c.lot_project_id', projectIds)}
       ORDER BY r.actual_release_date ASC,
         FIELD(r.release_stage, '1st Release', '2nd Release', '3rd Release', '4th Release', 'Retention') ASC,
@@ -1053,8 +1067,7 @@ const loadSellerReceiptData = async (connection, sellerId, projectIds) => {
         grossCommission: roundMoney(row.commission_gross_amount),
         projectName: row.lot_project_name,
         projectLocation: row.lot_project_location,
-        unitId: row.lot_project_listing_unit_id,
-        oldUnitIds: row.lot_project_listing_old_unit_ids || '',
+        ...mapSellerSaleUnits(row),
         buyerName: row.buyer_full_name,
         releases: [],
         totalAmount: 0,
@@ -1107,8 +1120,7 @@ const loadSellerReceiptData = async (connection, sellerId, projectIds) => {
         ${signedReceiptSelect}
         lp.lot_project_name,
         lp.lot_project_location,
-        l.lot_project_listing_unit_id,
-        l.lot_project_listing_old_unit_ids,
+        ${sellerSnapshotFields(hasCombinations)},
         cp.buyer_full_name,
         c.commission_role,
         c.commission_rate,
@@ -1116,7 +1128,7 @@ const loadSellerReceiptData = async (connection, sellerId, projectIds) => {
         ${fullNameSql('creator')} AS created_by_name
       FROM lot_project_commission_receipts receipt
       INNER JOIN lot_projects lp ON lp.lot_project_id = receipt.lot_project_id
-      INNER JOIN lot_project_listings l ON l.lot_project_listing_id = receipt.lot_project_listing_id
+      ${sellerAccountJoin('receipt', hasCombinations)}
       INNER JOIN lot_project_client_profiles cp ON cp.lot_project_client_profile_id = receipt.lot_project_client_profile_id
       INNER JOIN lot_project_commissions c ON c.lot_project_commission_id = receipt.lot_project_commission_id
       ${signedReceiptJoin}
@@ -1167,7 +1179,7 @@ const loadSellerReceiptData = async (connection, sellerId, projectIds) => {
 
   let archivedReceiptRows = [];
   let archivedItemRows = [];
-  if (await tableExists(connection, 'lot_project_archived_commission_releases')) {
+  if (hasArchives) {
     [archivedReceiptRows] = await connection.query(
       `
         SELECT
@@ -1179,8 +1191,9 @@ const loadSellerReceiptData = async (connection, sellerId, projectIds) => {
           archived.accredited_seller_id,
           archived.project_name_snapshot AS lot_project_name,
           archived.project_location_snapshot AS lot_project_location,
-          archived.unit_id_snapshot AS lot_project_listing_unit_id,
-          NULL AS lot_project_listing_old_unit_ids,
+          archived.unit_id_snapshot AS archived_unit_snapshot,
+          MAX(sale_account.unit_id_snapshot) AS account_unit_snapshot,
+          ${hasCombinations ? 'MAX(sale_package.combination_id) AS combination_id, MAX(CAST(sale_package.reservation_snapshot AS CHAR)) AS reservation_snapshot,' : ''}
           archived.buyer_name_snapshot AS buyer_full_name,
           archived.commission_role,
           archived.commission_rate,
@@ -1203,6 +1216,7 @@ const loadSellerReceiptData = async (connection, sellerId, projectIds) => {
           NULL AS signed_copy_uploaded_at,
           1 AS is_archived
         FROM lot_project_archived_commission_releases archived
+        ${sellerAccountJoin('archived', hasCombinations)}
         WHERE archived.accredited_seller_id = ?
           AND archived.source_commission_receipt_id IS NOT NULL
           ${projectFilter('archived.lot_project_id', projectIds)}
@@ -1388,6 +1402,7 @@ export const createAccreditedSellerProofOfIncomeReceipt = async (req, res) => {
 
     const placeholders = releaseIds.map(() => '?').join(', ');
     const hasTransferredPayees = await tableExists(connection,'lot_project_transferred_release_payees');
+    const hasArchives = await tableExists(connection, 'lot_project_archived_commission_releases');
     const [releaseRows] = await connection.query(
       `
         SELECT
@@ -1413,6 +1428,7 @@ export const createAccreditedSellerProofOfIncomeReceipt = async (req, res) => {
           r.release_status,
           r.actual_release_date,
           receipt_item.lot_project_commission_receipt_item_id,
+          ${hasArchives ? activeArchivedReceiptExists : '0'} AS has_archived_receipt,
           ${hasTransferredPayees ? 'original.original_payee_id' : 'NULL AS original_payee_id'}
         FROM lot_project_commission_releases r
         INNER JOIN lot_project_commissions c
@@ -1464,7 +1480,7 @@ export const createAccreditedSellerProofOfIncomeReceipt = async (req, res) => {
         !belongsToSeller ||
         Number(row.lot_project_commission_id) !== commissionId ||
         row.release_status !== 'Released' ||
-        row.lot_project_commission_receipt_item_id
+        row.lot_project_commission_receipt_item_id || Number(row.has_archived_receipt)
       );
     });
 

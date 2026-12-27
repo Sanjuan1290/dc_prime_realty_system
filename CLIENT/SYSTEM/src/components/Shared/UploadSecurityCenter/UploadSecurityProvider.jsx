@@ -12,7 +12,7 @@ import {
   FiX,
   FiXCircle,
 } from 'react-icons/fi'
-import { requestApi } from '../../../utils/apiClient'
+import { checkProtectedFileScan } from '../../../utils/cloudinaryUploadSecurity'
 
 const UploadSecurityContext = createContext(null)
 
@@ -104,14 +104,14 @@ const statusMeta = (task = {}) => {
       return {
         icon: FiLoader,
         iconClass: 'animate-spin text-amber-600',
-        title: 'Upload successful · Security scan in progress...',
+        title: 'Scan not finished',
         textClass: 'text-amber-700',
       }
     case 'scan_delayed':
       return {
         icon: FiAlertTriangle,
         iconClass: 'text-amber-600',
-        title: 'Security scanning is taking longer than expected.',
+        title: 'Scan not finished',
         textClass: 'text-amber-700',
       }
     case 'passed':
@@ -139,7 +139,7 @@ const statusMeta = (task = {}) => {
       return {
         icon: FiXCircle,
         iconClass: 'text-red-600',
-        title: 'Security scan error',
+        title: 'Security scan failed',
         textClass: 'text-red-700',
       }
     case 'cancelled':
@@ -337,18 +337,9 @@ const UploadSecurityProvider = ({ children }) => {
     }
 
     try {
-      const result = await requestApi(task.accessPath, {
-        method: 'GET',
-        redirectOnUnavailable: false,
-        timeoutMs: 12_000,
-        headers: { Accept: 'application/json' },
+      const scanStatus = await checkProtectedFileScan(task.accessPath, {
+        malwareScanStatus: task.status === 'scan_error' ? 'error' : 'pending',
       })
-
-      const scanStatus = clean(
-        result?.data?.malwareScanStatus ||
-        result?.malwareScanStatus ||
-        ''
-      ).toLowerCase()
 
       if (scanStatus === 'pending') {
         const elapsed = Date.now() - Number(task.scanStartedAt || task.createdAt || Date.now())
@@ -361,10 +352,6 @@ const UploadSecurityProvider = ({ children }) => {
         })
         return
       }
-      if (!['approved', 'rejected', 'error', 'not_scanned'].includes(scanStatus)) {
-        throw new Error('The security scan result could not be verified. Try checking again shortly.')
-      }
-
       beginSecurityScan(task.id, {
         accessPath: task.accessPath,
         malwareScanStatus: scanStatus,
@@ -376,46 +363,9 @@ const UploadSecurityProvider = ({ children }) => {
         return
       }
 
-      if (error?.code === 'MALWARE_SCAN_PENDING' || httpStatus === 423) {
-        if (manual) {
-          updateUpload(task.id, {
-            status: 'scan_delayed',
-            message: 'Automatic checks stopped after 5 minutes.',
-            pollFailures: 0,
-          })
-          return
-        }
-
-        const elapsed = Date.now() - Number(task.scanStartedAt || task.createdAt || Date.now())
-        updateUpload(task.id, {
-          status: elapsed >= AUTO_POLL_TIMEOUT_MS ? 'scan_delayed' : 'scanning',
-          message: elapsed >= AUTO_POLL_TIMEOUT_MS
-            ? 'Automatic checks stopped after 5 minutes.'
-            : 'The upload completed. Waiting for the malware scan result.',
-          pollFailures: 0,
-        })
-        return
-      }
-
-      if (error?.code === 'MALWARE_DETECTED') {
-        updateUpload(task.id, {
-          status: 'rejected',
-          message: error?.message || 'Malware or malicious content was detected. The file is blocked.',
-        })
-        return
-      }
-
-      if (error?.code === 'MALWARE_SCAN_ERROR') {
-        updateUpload(task.id, {
-          status: 'scan_error',
-          message: error?.message || 'The security scan did not complete successfully.',
-        })
-        return
-      }
-
       if (manual) {
         updateUpload(task.id, {
-          status: 'scan_delayed',
+          status: task.status === 'scan_error' ? 'scan_error' : 'scan_delayed',
           message: error?.message || 'Could not check the scan status right now. Try again when ready.',
         })
         return
@@ -570,7 +520,7 @@ const UploadSecurityProvider = ({ children }) => {
                         {task.message ? (
                           <p className="mt-0.5 text-[11px] font-semibold leading-4 text-slate-500">{task.message}</p>
                         ) : null}
-                        {task.status === 'scan_delayed' && task.accessPath ? (
+                        {['scanning', 'scan_delayed', 'scan_error'].includes(task.status) && task.accessPath ? (
                           <button
                             type="button"
                             onClick={() => void checkScanStatus(task, { manual: true })}
@@ -578,7 +528,7 @@ const UploadSecurityProvider = ({ children }) => {
                             className="mt-2 inline-flex h-8 items-center justify-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 text-[11px] font-black text-amber-800 transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-60"
                           >
                             <FiRefreshCw className={task.checkingScanStatus ? 'animate-spin' : ''} />
-                            {task.checkingScanStatus ? 'Checking...' : 'Check Scan Status'}
+                            {task.checkingScanStatus ? 'Checking...' : task.status === 'scan_error' ? 'Retry Scan Check' : 'Check Status'}
                           </button>
                         ) : null}
                       </div>

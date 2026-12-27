@@ -132,14 +132,14 @@ test('an income entry lists the lots on its buyer account and counts each lot on
   const account = {
     lot_project_account_id: 12,
     lot_project_listing_id: 62,
-    lot_project_listing_unit_id: 'LA-1804',
+    account_unit_snapshot: 'LA-1804',
     lot_project_slug: 'luntiang-aguinaldo',
     net_release_amount: 18480,
   };
-  const live = mapSellerIncomeRangeRow({ ...account, combination_members: JSON.stringify(members) });
-  const archived = mapSellerIncomeRangeRow({ ...account, combination_members: members, is_archived: 1 });
+  const live = mapSellerIncomeRangeRow({ ...account, reservation_snapshot: JSON.stringify({ members }) });
+  const archived = mapSellerIncomeRangeRow({ ...account, reservation_snapshot: { members }, is_archived: 1 });
   const priorSingleLot = mapSellerIncomeRangeRow({
-    lot_project_account_id: 11, lot_project_listing_id: 63, lot_project_listing_unit_id: 'LA-1805',
+    lot_project_account_id: 11, lot_project_listing_id: 63, account_unit_snapshot: 'LA-1805',
   });
   assert.equal(live.accountId, 12);
   assert.equal(live.projectSlug, 'luntiang-aguinaldo');
@@ -155,7 +155,7 @@ test('income range query filters released stages by actual release date', () => 
   const SELLER_INCOME_RANGE_QUERY = buildSellerIncomeRangeQuery();
   assert.match(SELLER_INCOME_RANGE_QUERY, /r\.release_status = 'Released'/);
   assert.match(SELLER_INCOME_RANGE_QUERY, /r\.actual_release_date BETWEEN \? AND \?/);
-  assert.match(SELLER_INCOME_RANGE_QUERY, /COALESCE\(receipt\.accredited_seller_id,\s*c\.accredited_seller_id\) = \?/);
+  assert.match(SELLER_INCOME_RANGE_QUERY, /COALESCE\(receipt\.accredited_seller_id, archived_receipt\.accredited_seller_id,\s*c\.accredited_seller_id\) = \?/);
   assert.match(SELLER_INCOME_RANGE_QUERY, /c\.sale_owner_accredited_seller_id = \?/);
   assert.match(SELLER_INCOME_RANGE_QUERY, /c\.commission_rate_type = 'direct'/);
   assert.match(SELLER_INCOME_RANGE_QUERY, /commission_rate_type/);
@@ -167,9 +167,18 @@ test('combined income rows link by buyer account for current and archived releas
   const query = buildSellerIncomeRangeQuery(true, true);
   assert.match(query, /c\.lot_project_account_id/);
   assert.match(query, /archived\.lot_project_account_id/);
-  assert.match(query, /package_account\.account_id = income_rows\.lot_project_account_id/);
-  assert.match(query, /combined_lots\.members AS combination_members/);
+  assert.match(query, /sale_package\.account_id = sale_account\.lot_project_account_id/);
+  assert.match(query, /sale_package\.reservation_snapshot/);
+  assert.doesNotMatch(query, /combined_lots\.members/);
   assert.doesNotMatch(buildSellerIncomeRangeQuery(), /lot_project_combination_accounts/);
+});
+
+test('missing account and package snapshots do not borrow live Unit IDs', () => {
+  const base = { lot_project_listing_id: 62, lot_project_listing_unit_id: 'LA-NEW' };
+  assert.equal(mapSellerIncomeRangeRow(base).unitId, 'Original Unit ID snapshot unavailable');
+  assert.equal(mapSellerIncomeRangeRow({ ...base, archived_unit_snapshot: 'LA-OLD' }).unitId, 'LA-OLD');
+  assert.equal(mapSellerIncomeRangeRow({ ...base, combination_id: 2, account_unit_snapshot: 'LA-OLD' }).unitId,
+    'Original package snapshot unavailable');
 });
 
 

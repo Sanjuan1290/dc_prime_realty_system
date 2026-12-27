@@ -120,6 +120,7 @@ export default function NetworkProfitProofOfIncomeModal({ group, canPrint = fals
       title="Signed Company Receipt" category="Signed Network Company Profit"
       recordLabel={`NCP-${signedChoice.stage.id}`}
       description="Upload only the signed company receipt for this Company Profit milestone. You do not need to upload every seller's receipt here."
+      allowUnscannedUpload={false}
       basePath={`/projects/lot-projects/${signedChoice.profit.projectSlug}/network-company-profit/${signedChoice.profit.id}/releases/${signedChoice.stage.id}/signed-copy`}
       readOnly={!canUpload} onClose={() => setSignedChoice(null)} /> : null}
   </div>

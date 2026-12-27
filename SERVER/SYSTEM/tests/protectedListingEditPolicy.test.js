@@ -36,9 +36,8 @@ test('protected listing financial fields are rejected and never written by gener
   assert.match(listingController, /protectedContractFieldChanges\.push\('Annual Interest Rate'\)/);
 });
 
-test('protected Unit ID correction keeps current account and reservation history identity aligned', () => {
-  assert.match(listingController, /UPDATE lot_project_accounts[\s\S]*SET unit_id_snapshot = \?/);
-  assert.match(listingController, /UPDATE lot_project_reservation_history[\s\S]*SET unit_id_snapshot = \?/);
+test('protected Unit ID correction preserves saved account and reservation identities', () => {
+  assert.doesNotMatch(listingController, /SET unit_id_snapshot = \?/);
 });
 
 test('listing document requirements lock after reservation on both routes', () => {

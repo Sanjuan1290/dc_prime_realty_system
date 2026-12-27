@@ -97,7 +97,7 @@ const PaginationControls = ({ page, pageSize, totalItems, onPageChange, onPageSi
 }
 
 export default function RecentUnitRecords({
-  rows = [], projectSlug, showProject = false, canOpenAccount = false, isLoading = false, unavailable = false,
+  rows = [], projectSlug, showProject = false, canOpenAccount = false, canOpenHistory = false, isLoading = false, unavailable = false,
 }) {
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('all')
@@ -114,7 +114,7 @@ export default function RecentUnitRecords({
   })
   const currentPage = Math.min(page, Math.max(1, Math.ceil(records.length / pageSize)))
   const pageRows = records.slice((currentPage - 1) * pageSize, currentPage * pageSize)
-  const columns = [...(showProject ? ['Project'] : []), 'Unit', 'Buyer', 'TCP', 'Cash Collected', 'Discount',
+  const columns = [...(showProject ? ['Project'] : []), 'Unit', 'Buyer', 'TCP', 'Cash Collected', 'Refunded', 'Retained', 'Discount',
     'Settlement', 'Pending Balance', 'Overdue', 'Documents', 'Status']
   let emptyMessage = 'No recent unit records yet.'
   if (isLoading) emptyMessage = 'Loading recent unit records…'
@@ -140,13 +140,14 @@ export default function RecentUnitRecords({
         </div>
       </div>
       <div className="overflow-x-auto">
-        <table className="min-w-[1480px] w-full divide-y divide-slate-200 text-sm">
+        <table className="min-w-[1680px] w-full divide-y divide-slate-200 text-sm">
           <thead className="bg-slate-50"><tr>{columns.map((head) => <th scope="col" key={head} className="px-5 py-3 text-left text-xs font-black uppercase tracking-wider text-slate-500">{head}</th>)}</tr></thead>
           <tbody className="divide-y divide-slate-100">
             {!pageRows.length && <tr><td colSpan={columns.length} className="px-5 py-8 text-center text-sm font-semibold text-slate-500">{emptyMessage}</td></tr>}
             {pageRows.map((row) => {
               const slug = row.projectSlug || projectSlug
-              const path = canOpenAccount && buyerAccountListingPath(slug, row.listingId, row.historicalAccount ? row.accountId : null)
+              const canOpen = canOpenAccount && (!row.historicalAccount || canOpenHistory)
+              const path = canOpen && buyerAccountListingPath(slug, row.listingId, row.historicalAccount ? row.accountId : null)
               return <tr key={`${slug}:${row.accountId ? `account-${row.accountId}` : `listing-${row.listingId || row.id}`}`} className="align-top transition hover:bg-slate-50">
                 {showProject && <td className="px-5 py-4 font-semibold text-slate-700">{row.projectName}</td>}
                 <td className="px-5 py-4 font-black text-slate-950">
@@ -156,6 +157,8 @@ export default function RecentUnitRecords({
                 <td className="px-5 py-4 font-semibold text-slate-700">{row.buyer}<p className="text-xs text-slate-500">{row.accountReference}</p></td>
                 <td className="px-5 py-4 font-black text-slate-900">{money(row.tcp)}</td>
                 <td className="px-5 py-4 font-semibold text-emerald-700">{money(row.cashCollected ?? row.collected)}</td>
+                <td className="px-5 py-4 font-semibold text-slate-700">{row.refundAmount == null ? '—' : money(row.refundAmount)}</td>
+                <td className="px-5 py-4 font-semibold text-slate-700">{row.retainedCash == null ? '—' : money(row.retainedCash)}</td>
                 <td className="px-5 py-4 font-semibold text-amber-700">{money(row.discountApplied)}</td>
                 <td className="px-5 py-4 font-semibold text-indigo-700">{row.progress || '0%'}</td>
                 <td className="px-5 py-4"><PendingBalanceCell row={row} /></td>

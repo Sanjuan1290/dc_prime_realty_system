@@ -1,4 +1,5 @@
 import { db, getProjectBySlug, getErrorMessage, tableExists } from '../_shared/lotProject.shared.js';
+import { mapSellerSaleUnits, sellerAccountJoin, sellerSnapshotFields } from '../../../services/saleIdentitySnapshot.service.js';
 
 export const getCommissionReleaseReceipt = async (req, res) => {
   const commissionId = Number(req.params.commissionId);
@@ -10,13 +11,15 @@ export const getCommissionReleaseReceipt = async (req, res) => {
   try {
     const project = await getProjectBySlug(String(req.params.projectSlug || ''));
     if (!project) return res.status(404).json({ success: false, message: 'Project not found.' });
+    const hasCombinations = await tableExists(connection, 'lot_project_combination_accounts');
     const [rows] = await connection.query(`
       SELECT receipt.lot_project_commission_receipt_id, receipt.accredited_seller_id,
         receipt.bank_name, receipt.account_number, receipt.receipt_date, receipt.reference_number,
         receipt.witness_name, receipt.total_amount,
         TRIM(CONCAT_WS(' ', payee_user.first_name, payee_user.middle_name, payee_user.last_name)) AS payee_name,
         payee_group.seller_group_type AS payee_group_type, payee_group.seller_group_name AS payee_group_name,
-        listing.lot_project_listing_unit_id AS unit_id, profile.buyer_full_name AS buyer_name,
+        receipt.lot_project_listing_id, ${sellerSnapshotFields(hasCombinations)},
+        profile.buyer_full_name AS buyer_name,
         commission.commission_role, commission.commission_rate,
         commission.gross_commission_amount AS gross_commission,
         stage.release_stage, stage.release_percent, stage.release_trigger_percent,
@@ -31,8 +34,7 @@ export const getCommissionReleaseReceipt = async (req, res) => {
         ON stage.lot_project_commission_release_id = item.lot_project_commission_release_id
       INNER JOIN lot_project_commissions commission
         ON commission.lot_project_commission_id = stage.lot_project_commission_id
-      INNER JOIN lot_project_listings listing
-        ON listing.lot_project_listing_id = receipt.lot_project_listing_id
+      ${sellerAccountJoin('receipt', hasCombinations)}
       INNER JOIN lot_project_client_profiles profile
         ON profile.lot_project_client_profile_id = receipt.lot_project_client_profile_id
       WHERE commission.lot_project_id = ? AND commission.lot_project_commission_id = ?
@@ -102,7 +104,7 @@ export const getCommissionReleaseReceipt = async (req, res) => {
         bankName: row.bank_name, accountNumber: row.account_number,
         receiptDate: row.receipt_date, referenceNumber: row.reference_number,
         witnessName: row.witness_name, totalAmount: Number(row.total_amount),
-        unitId: row.unit_id, buyerName: row.buyer_name, commissionRole: row.commission_role,
+        ...mapSellerSaleUnits(row), buyerName: row.buyer_name, commissionRole: row.commission_role,
         commissionRate: Number(row.commission_rate), grossCommission: Number(row.gross_commission),
         releasePercent: includedReleases.reduce((sum, release) => sum + release.releasePercent, 0),
         cumulativeTargetPercent: Math.max(0, ...includedReleases.map((release) => release.triggerPercent)),
