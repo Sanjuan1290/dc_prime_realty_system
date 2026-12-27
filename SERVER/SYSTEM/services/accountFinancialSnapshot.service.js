@@ -50,6 +50,7 @@ export const summarizeSoaFinancials = ({ soaRows = [], payments = [], asOfDate =
   const cutoff = dateOnly(asOfDate) || todayManilaDate();
   const activeRows = soaRows.filter((row) => rowStatus(row) !== 'cancelled');
   const outstandingRows = activeRows.map((row) => ({ row, outstanding: rowOutstanding(row) }));
+  const remainingMonthlyPayments = outstandingRows.filter(({ row, outstanding }) => rowType(row) === 'monthly' && outstanding > 0.009);
   const finalBalanceRow = [...activeRows].reverse().find((row) => Number.isFinite(Number(row.endingBalance ?? row.ending_balance)));
 
   let overdueExcludingPenalty = 0;
@@ -75,11 +76,10 @@ export const summarizeSoaFinancials = ({ soaRows = [], payments = [], asOfDate =
     overdueRowCount += 1;
   }
 
-  const verifiedCollections = roundFinancialMoney(
-    payments
-      .filter((payment) => clean(payment.status || payment.lot_project_payment_status) === 'verified')
-      .reduce((sum, payment) => sum + pickNumber(payment, ['amount', 'lot_project_payment_amount']), 0)
-  );
+  const verified = payments.filter((payment) => clean(payment.status || payment.lot_project_payment_status) === 'verified');
+  const verifiedCollections = roundFinancialMoney(verified.reduce((sum, payment) => sum + pickNumber(payment, ['amount', 'lot_project_payment_amount']), 0));
+  const latestPrincipalPayment = verified.filter(payment => payment.principalPayment && payment.paymentDate <= cutoff)
+    .sort((left, right) => right.paymentDate.localeCompare(left.paymentDate) || Number(right.paymentId) - Number(left.paymentId))[0]?.principalPayment;
 
   return {
     verifiedCollections,
@@ -89,6 +89,10 @@ export const summarizeSoaFinancials = ({ soaRows = [], payments = [], asOfDate =
         : fallbackRemainingPrincipal
     ),
     outstandingLmf: roundFinancialMoney(outstandingLmf),
+    remainingMonthlyPayments: remainingMonthlyPayments.length,
+    expectedFinishDate: remainingMonthlyPayments.map(({ row }) => rowDueDate(row)).filter(Boolean).sort().at(-1) || null,
+    originalMaturityDate: latestPrincipalPayment?.originalMaturityDate ?? null,
+    regularMonthlyPayment: latestPrincipalPayment?.regularMonthlyPayment ?? null,
     totalAccountOutstanding: roundFinancialMoney(outstandingRows.reduce((sum, item) => sum + item.outstanding, 0)),
     overdueExcludingPenalty: roundFinancialMoney(overdueExcludingPenalty),
     outstandingPenalty: roundFinancialMoney(overduePenalty),

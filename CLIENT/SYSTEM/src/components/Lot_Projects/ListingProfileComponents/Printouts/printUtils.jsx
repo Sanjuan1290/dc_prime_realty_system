@@ -85,6 +85,8 @@ export const getNormalizedSoaRows = (soaRows = []) => {
     id: row.id || row.lot_project_payment_schedule_id || index + 1,
     dueDate: row.dueDate || row.due_date || '-',
     description: row.description || row.payment_description || '-',
+    scheduleType: row.scheduleType || row.schedule_type || '',
+    appliedToDues: cleanMoney(row.appliedToDues),
     dueAmount: cleanMoney(row.dueAmount ?? row.due_amount),
     principalAmount: cleanMoney(row.principalAmount ?? row.principal_amount ?? row.dueAmount ?? row.due_amount),
     interest: cleanMoney(row.interest ?? row.interestAmount ?? row.interest_amount),

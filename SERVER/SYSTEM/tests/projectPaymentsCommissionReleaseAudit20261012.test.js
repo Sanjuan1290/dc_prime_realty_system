@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { EXTRA_PRINCIPAL, EXTRA_PRINCIPAL_LABEL } from '../utils/principalPayment.js';
 import {
   mapSellerReleaseAuditRow, mapCompanyProfitAuditRow, combineProjectPaymentAudit,
   formatPaymentAuditMethod, resolveSellerReleaseAuditMethods,
@@ -188,6 +189,7 @@ const buildHandler = (permission, exists = true, archivedRows = []) => {
     release: () => { released = true; },
   }) };
   const dependencies = {
+    EXTRA_PRINCIPAL, EXTRA_PRINCIPAL_LABEL,
     db, getProjectBySlug: async () => ({ lot_project_id: 14, lot_project_name: 'Bailen Project', lot_project_slug: 'bailen' }),
     getErrorMessage: (err) => err.message,
     tableExists: async (_connection, table) => exists || ['lot_project_payment_logs', 'lot_project_payments', 'lot_project_listings'].includes(table),

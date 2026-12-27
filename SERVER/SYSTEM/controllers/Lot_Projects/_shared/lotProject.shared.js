@@ -2116,6 +2116,7 @@ export const createBalloonPrincipalRow = (payment = {}, index = 1) => {
 
   return {
     id: `balloon-${paymentId}`,
+    paymentId: Number(paymentId),
     scheduleType: 'balloon',
     sequence: 100000 + Number(index || 0),
     dueDate: normalizeDateInput(paidDate),
@@ -2168,6 +2169,57 @@ export const sortComputedRows = (rows = []) =>
 
     return Number(a.sequence || 0) - Number(b.sequence || 0);
   });
+
+export const createExtraPrincipalRows = (payments, asOfDate = todayDateOnly()) => {
+  const rows = new Map();
+  for (const payment of payments) {
+    const paymentId = Number(payment.paymentId || payment.id);
+    const datePaid = plainDate(payment.paymentDate, null);
+    const split = payment.principalPayment;
+    const amountPaid = roundMoneyValue(split?.appliedToPrincipal);
+    if (!paymentId || !datePaid || datePaid > asOfDate || payment.status !== 'Verified'
+      || payment.paymentTypeValue !== EXTRA_PRINCIPAL || !(amountPaid > 0)) continue;
+    rows.set(paymentId, {
+      id: `extra-principal-${paymentId}`,
+      scheduleId: null,
+      scheduleType: EXTRA_PRINCIPAL,
+      paymentId,
+      datePaid,
+      dueDate: null,
+      description: EXTRA_PRINCIPAL_LABEL,
+      referenceId: payment.referenceId,
+      principalBefore: split.principalBefore,
+      amountPaid,
+      principalAmount: amountPaid,
+      paidPrincipalAmount: amountPaid,
+      appliedToDues: Number(split.appliedToDues || 0),
+      dueAmount: 0,
+      totalDue: 0,
+      status: 'Paid',
+      displayStatus: 'Paid',
+    });
+  }
+  return [...rows.values()];
+};
+
+// Present received money first, by actual payment date and receipt, then the
+// outstanding schedule by due date. An allocation precedes the principal
+// portion of its own receipt even if that allocation paid a future bill.
+const orderPrincipalStatementRows = (rows) => {
+  const paid = [];
+  const unpaid = [];
+  for (const row of sortComputedRows(rows)) {
+    (Number(row.amountPaid) > 0 ? paid : unpaid).push(row);
+  }
+  paid.sort((left, right) => {
+    const dateOrder = String(plainDate(left.datePaid || left.dueDate, '') || '')
+      .localeCompare(String(plainDate(right.datePaid || right.dueDate, '') || ''));
+    return dateOrder || Number(left.paymentId || 0) - Number(right.paymentId || 0)
+      || Number(left.scheduleType === EXTRA_PRINCIPAL) - Number(right.scheduleType === EXTRA_PRINCIPAL)
+      || Number(left.allocationId || 0) - Number(right.allocationId || 0);
+  });
+  return [...paid, ...unpaid];
+};
 
 
 export const getReserveSellerOptions = async (
@@ -2757,12 +2809,13 @@ const getPaymentBreakdownForRow = (row = {}, amountPaid = 0) => {
   return { penaltyPaid, interestPaid, principalPaid };
 };
 
-export const recomputeComputedSoaBalances = (rows = [], terms = {}, { preserveScheduledAmounts = false } = {}) => {
+export const recomputeComputedSoaBalances = (rows = [], terms = {}, { preserveScheduledAmounts = false, preserveStatuses = false } = {}) => {
   const today = todayDateOnly();
   let runningBalance = roundMoneyValue(terms.principalTcp ?? terms.tcp ?? 0);
   let projectedMonthlyBalance = roundMoneyValue(terms.financedBalance || 0);
   const monthlyRate = Number(terms.annualInterestRate || 0) / 100 / 12;
-  const sortedRows = sortComputedRows(rows);
+  const hasExtraPrincipal = rows.some(row => row.scheduleType === EXTRA_PRINCIPAL);
+  const sortedRows = hasExtraPrincipal ? orderPrincipalStatementRows(rows) : sortComputedRows(rows);
   const monthlyRows = sortedRows.filter((row) => row.scheduleType === 'monthly');
   const visibleRows = [];
   let monthlyIndex = 0;
@@ -2771,9 +2824,19 @@ export const recomputeComputedSoaBalances = (rows = [], terms = {}, { preserveSc
     const scheduleType = row.scheduleType;
     let amountPaid = roundMoneyValue(Number(row.amountPaid || 0));
 
-    if (runningBalance <= 0 && amountPaid <= 0 && !['legal_misc'].includes(scheduleType)) break;
+    if (!hasExtraPrincipal && runningBalance <= 0 && amountPaid <= 0 && scheduleType !== 'legal_misc') break;
 
     row.beginningBalance = runningBalance;
+
+    if (scheduleType === EXTRA_PRINCIPAL) {
+      // Posting locked this opening principal after the receipt's scheduled
+      // allocations. Continue from it if older rows lack allocation details.
+      const principalBefore = row.principalBefore ?? runningBalance;
+      row.beginningBalance = roundMoneyValue(principalBefore);
+      runningBalance = roundMoneyValue(Math.max(principalBefore - row.paidPrincipalAmount, 0));
+      visibleRows.push({ ...row, endingBalance: runningBalance });
+      continue;
+    }
 
     if (scheduleType === 'balloon') {
       row.interest = 0;
@@ -2825,7 +2888,7 @@ export const recomputeComputedSoaBalances = (rows = [], terms = {}, { preserveSc
         totalDue: principalPaid,
       });
 
-      if (runningBalance <= 0) break;
+      if (!hasExtraPrincipal && runningBalance <= 0) break;
       continue;
     }
 
@@ -2853,7 +2916,7 @@ export const recomputeComputedSoaBalances = (rows = [], terms = {}, { preserveSc
       monthlyIndex += 1;
     }
 
-    if (scheduleType === 'full_payment') {
+    if (scheduleType === 'full_payment' && !preserveScheduledAmounts) {
       row.dueAmount = roundMoneyValue(Math.min(Number(row.dueAmount || 0), runningBalance));
       row.principalAmount = row.dueAmount;
       row.monthlyAmortizationAmount = row.dueAmount;
@@ -2913,12 +2976,14 @@ export const recomputeComputedSoaBalances = (rows = [], terms = {}, { preserveSc
     const hasDueDate = /^\d{4}-\d{2}-\d{2}$/.test(String(row.dueDate || ''));
     const hasPaidDate = /^\d{4}-\d{2}-\d{2}$/.test(String(row.datePaid || ''));
 
-    if (amountPaid <= 0) {
-      row.status = hasDueDate && row.dueDate < today ? 'Overdue' : 'Unpaid';
-    } else if (amountPaid + 0.009 < totalDue) {
-      row.status = 'Partial';
-    } else {
-      row.status = 'Paid';
+    if (!preserveStatuses) {
+      if (amountPaid <= 0) {
+        row.status = hasDueDate && row.dueDate < today ? 'Overdue' : 'Unpaid';
+      } else if (amountPaid + 0.009 < totalDue) {
+        row.status = 'Partial';
+      } else {
+        row.status = 'Paid';
+      }
     }
 
     visibleRows.push({
@@ -2952,13 +3017,13 @@ export const recomputeComputedSoaBalances = (rows = [], terms = {}, { preserveSc
       paidPenaltyAmount: penaltyPaid,
       referenceId: row.referenceId || '-',
       status: row.status,
-      paymentTiming: getSchedulePaymentTiming(row),
+      paymentTiming: row.paymentTiming || getSchedulePaymentTiming(row),
       displayStatus: getScheduleDisplayStatus(row),
       endingBalance: row.endingBalance,
       totalDue,
     });
 
-    if (runningBalance <= 0 && amountPaid > 0) break;
+    if (!hasExtraPrincipal && runningBalance <= 0 && amountPaid > 0) break;
   }
 
   return visibleRows;
@@ -3150,7 +3215,8 @@ export const getListingSoaRows = async (
       })
     : false;
 
-  if (!readOnly && existingScheduleRows.length && (hasLegacyBalloonAllocation || hasLegacyLegalMiscPrincipalReduction || hasLegacyReservationPrincipal)) {
+  const extraPrincipalRows = createExtraPrincipalRows(payments, todayDateOnly());
+  if (!readOnly && !extraPrincipalRows.length && existingScheduleRows.length && (hasLegacyBalloonAllocation || hasLegacyLegalMiscPrincipalReduction || hasLegacyReservationPrincipal)) {
     await recomputeListingScheduleBalances(connection, {
       ...(listingRow || {}),
       lot_project_id: lotProjectId,
@@ -3197,12 +3263,15 @@ export const getListingSoaRows = async (
     const storedRows = visibleScheduleRows.map((row, index) => {
       const scheduleId = Number(row.lot_project_payment_schedule_id || 0);
       const snapshot = snapshots.get(scheduleId) || {};
-      const allocationTiming = allocationTimingMap.get(scheduleId)?.timing || null;
+      const allocation = allocationTimingMap.get(scheduleId);
+      const allocationTiming = allocation?.timing || null;
       return {
         id: scheduleId,
         scheduleId,
         lot_project_payment_schedule_id: scheduleId,
         scheduleType: getStoredScheduleType(row),
+        paymentId: allocation?.paymentId,
+        allocationId: allocation?.allocationId,
         sequence: index + 1,
         dueDate: plainDate(row.due_date, null),
         description: row.description,
@@ -3225,7 +3294,7 @@ export const getListingSoaRows = async (
         activePenaltyExtension: snapshot.activeExtension || null,
         canGrantPenaltyExtension: Boolean(snapshot.canGrantExtension),
         canWaivePenalty: Boolean(snapshot.canWaivePenalty),
-        datePaid: plainDate(row.date_paid),
+        datePaid: allocation?.paymentDate || plainDate(row.date_paid),
         amountPaid: Number(row.amount_paid || 0),
         paidPrincipalAmount: Number(row.paid_principal_amount || 0),
         paidInterestAmount: Number(row.paid_interest_amount || 0),
@@ -3249,7 +3318,7 @@ export const getListingSoaRows = async (
     );
 
     const sortedRows = sortComputedRows([...storedRows, ...balloonRows]);
-    if (readOnly) {
+    if (readOnly && !extraPrincipalRows.length) {
       return sortedRows.map((row) => ({
         ...row,
         totalDue: getScheduleTotalDue(row),
@@ -3260,7 +3329,8 @@ export const getListingSoaRows = async (
     // Stored schedules already include balloon repricing and settlement
     // adjustments. Rebuilding their interest here would undo those adjustments
     // in the UI even though the persisted cash and allocations are correct.
-    return recomputeComputedSoaBalances(sortedRows, terms, { preserveScheduledAmounts: true }).map(row => ({...row, remainingDue: installmentRemainingDue(row)}));
+    return recomputeComputedSoaBalances([...sortedRows, ...extraPrincipalRows], terms,
+      { preserveScheduledAmounts: true, preserveStatuses: readOnly }).map(row => ({ ...row, remainingDue: installmentRemainingDue(row) }));
   }
 
   const computedRows = createComputedSoaRows(terms);

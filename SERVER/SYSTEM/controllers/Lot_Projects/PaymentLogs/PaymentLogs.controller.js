@@ -1,4 +1,5 @@
 import { displayBusinessInstant } from '../../../utils/businessDateTime.js';
+import { EXTRA_PRINCIPAL, EXTRA_PRINCIPAL_LABEL } from '../../../utils/principalPayment.js';
 import { PERMISSIONS, roleHasPermission } from '../../../config/permissions.js';
 import {
   combineProjectPaymentAudit, formatPaymentAuditMethod, mapCompanyProfitAuditRow,
@@ -169,7 +170,7 @@ export const getLotProjectPaymentLogs = async (req, res) => {
       accountReference: row.account_reference || '-',
       accountStatus: row.account_status || '-',
       amount: toNumber(row.lot_project_payment_amount),
-      paymentType: titleCase(row.lot_project_payment_type),
+      paymentType: row.lot_project_payment_type === EXTRA_PRINCIPAL ? EXTRA_PRINCIPAL_LABEL : titleCase(row.lot_project_payment_type),
       paymentMethod: formatPaymentAuditMethod(row.lot_project_payment_method),
       paymentDate: dateOnly(row.lot_project_payment_date),
       referenceId: row.lot_project_payment_reference_id || '-',

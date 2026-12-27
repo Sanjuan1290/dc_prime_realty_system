@@ -60,6 +60,12 @@ const Printouts = ({
   }, [autoOpenAcknowledgements])
 
   const handlePreview = (item, extraPayload = {}) => {
+    if (item.type === 'statement-of-account') {
+      const params = new URLSearchParams({ listingId: listingLookup })
+      if (account?.id) params.set('accountId', account.id)
+      window.open(`${import.meta.env.BASE_URL}portal/lot-projects/${encodeURIComponent(projectSlug)}/printouts/${item.path}?${params}`, '_blank')
+      return
+    }
     const printKey = window.crypto?.randomUUID?.()
       || `${Date.now()}-${Math.random().toString(36).slice(2)}`
     const storageKey = `lot_project_print_payload:${printKey}`

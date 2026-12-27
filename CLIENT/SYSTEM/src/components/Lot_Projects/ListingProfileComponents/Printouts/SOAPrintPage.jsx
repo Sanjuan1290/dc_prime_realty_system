@@ -1,3 +1,6 @@
+import { useQuery } from '@tanstack/react-query'
+import { useParams, useSearchParams } from 'react-router-dom'
+import { useFetch } from '../../../../utils/useFetch'
 import PrintPageShell from './PrintPageShell'
 import {
   cleanMoney,
@@ -23,14 +26,34 @@ const AmountRow = ({ label, value }) => (
 )
 
 const SOAPrintPage = () => {
-  const { listing = {}, client = {}, soaRows = [] } = readPrintPayload()
+  const { projectSlug } = useParams()
+  const [params] = useSearchParams()
+  const oldPayload = params.has('listingId') ? {} : readPrintPayload()
+  const listingId = params.get('listingId') ?? getValue(oldPayload.listing, ['id', 'listingId', 'lot_project_listing_id', 'unitCode', 'unit_id'], '')
+  const accountId = params.get('accountId') ?? oldPayload.account?.id
+  const profileUrl = `/projects/lot-projects/${encodeURIComponent(projectSlug)}/listings/${encodeURIComponent(listingId)}${accountId ? `/accounts/${encodeURIComponent(accountId)}` : ''}`
+  const { data, isFetching, isSuccess } = useQuery({
+    queryKey: ['statement-of-account', projectSlug, listingId, accountId || 'current'],
+    queryFn: () => useFetch(profileUrl),
+    enabled: Boolean(projectSlug && listingId),
+    refetchOnMount: 'always',
+    retry: false,
+  })
+  const { listing = {}, client = {}, soaRows = [], financialSnapshot } = data?.data || {}
+  const message = isFetching ? 'Loading the statement of account…'
+    : !isSuccess || !financialSnapshot ? 'The statement could not be loaded. Reopen it from the buyer account’s Printouts tab.' : ''
+  if (message) {
+    return <PrintPageShell title="Statement of Account" printDisabled printDisabledMessage={message}>
+      <p role={isFetching ? 'status' : 'alert'} className="p-6 text-center">{message}</p>
+    </PrintPageShell>
+  }
 
   const unitNo = listing.combinationLabel?.replace(/^COMB-\d+\s*·\s*/i, '') || getValue(listing, ['unit_id', 'unitCode'], '-')
   const rows = getNormalizedSoaRows(soaRows)
   const tcp = cleanMoney(getValue(listing, ['tcpAmount', 'tcp'], 0))
   const legalMisc = cleanMoney(getValue(listing, ['lmfAmount', 'legalMiscAmount'], 0))
   const totalAmount = tcp
-  const latestBalance = cleanMoney(rows[rows.length - 1]?.remainingBalance || 0)
+  const { remainingLotPrincipal, remainingMonthlyPayments, regularMonthlyPayment, expectedFinishDate, originalMaturityDate } = financialSnapshot.receivable
 
   return (
     <PrintPageShell title="Statement of Account">
@@ -64,7 +87,7 @@ const SOAPrintPage = () => {
 
               <SOAInfoRow
                 label="Statement Date:"
-                value={getValue(listing, ['statementDate'], new Date().toISOString().slice(0, 10))}
+                value={financialSnapshot.asOfDate}
               />
               <SOAInfoRow
                 label="Property Address:"
@@ -122,10 +145,13 @@ const SOAPrintPage = () => {
 
                     <td className="border border-black px-2 py-1 font-bold">
                       {row.description}
+                      {row.scheduleType === 'extra_principal' && row.appliedToDues > 0 ? (
+                        <div>{money(row.appliedToDues)} applied to scheduled dues under this receipt</div>
+                      ) : null}
                     </td>
 
                     <td className="border border-black px-2 py-1 text-right font-black">
-                      {money(row.dueAmount)}
+                      {row.scheduleType === 'extra_principal' ? '—' : money(row.dueAmount)}
                     </td>
 
                     <td className="border border-black px-2 py-1 text-right font-bold">
@@ -164,9 +190,16 @@ const SOAPrintPage = () => {
               <p className="px-2 text-right font-semibold">
                 Remaining principal balance as of statement date
               </p>
-              <p className="px-2 text-right font-black">{money(latestBalance)}</p>
+              <p className="px-2 text-right font-black">{money(remainingLotPrincipal)}</p>
             </div>
           </div>
+          {originalMaturityDate ? (
+            <div className="mt-2 text-right text-[10px] font-semibold">
+              <p>{remainingMonthlyPayments} monthly payments remaining · Regular installment {money(regularMonthlyPayment)}</p>
+              {expectedFinishDate ? <p>Expected finish {expectedFinishDate}</p> : null}
+              <p>Original maturity {originalMaturityDate}</p>
+            </div>
+          ) : null}
 
           <div className="mt-8 grid grid-cols-2 gap-20 text-[11px] font-semibold">
             <div>

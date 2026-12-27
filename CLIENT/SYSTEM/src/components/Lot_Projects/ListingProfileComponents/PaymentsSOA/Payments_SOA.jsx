@@ -85,6 +85,7 @@ const normalizeRows = (rows = []) => {
     dueDate: row.dueDate || row.due_date || '',
     description: row.description || row.payment_description || '',
     scheduleType: row.scheduleType || row.schedule_type || '',
+    appliedToDues: Number(row.appliedToDues || 0),
     beginningBalance: cleanMoney(row.beginningBalance ?? row.beginning_balance),
     dueAmount: cleanMoney(row.dueAmount ?? row.due_amount),
     monthlyAmortizationAmount: cleanMoney(row.monthlyAmortizationAmount ?? row.monthly_amortization_amount ?? row.dueAmount ?? row.due_amount),
@@ -984,6 +985,7 @@ const PaymentsSOA = ({
   )
 
   const refreshProfile = async () => {
+    await queryClient.invalidateQueries({ queryKey: ['lot-listing-profile', projectSlug, listingId], refetchType: 'none' })
     // Refetch the exact route-level profile currently rendered on screen.
     // The current route uses the literal `current` cache scope, while archived
     // routes use their account ID. Do not derive this key from listing.accountId.
@@ -993,10 +995,15 @@ const PaymentsSOA = ({
       refetchType: 'active',
     })
 
-    void queryClient.invalidateQueries({ queryKey: ['lot-listings', projectSlug] })
-    void queryClient.invalidateQueries({ queryKey: ['lot-dashboard', projectSlug] })
-    void queryClient.invalidateQueries({ queryKey: ['lot-payment-logs', projectSlug] })
-    void queryClient.invalidateQueries({ queryKey: ['system-payment-notifications'] })
+    const affectedQueries = [
+      ['lot-listings', projectSlug], ['lot-dashboard', projectSlug],
+      ['lot-payment-logs', projectSlug], ['lot-commissions', projectSlug], ['lot-sales-analytics', projectSlug],
+      ['system-sales-analytics'], ['system-dashboard-project-stats'], ['system-reports'], ['system-management-summary-print'], ['company-finances'],
+      ['system-payment-notifications'], ['payment-acknowledgement-receipts', projectSlug], ['statement-of-account', projectSlug],
+    ]
+    for (const queryKey of affectedQueries) {
+      void queryClient.invalidateQueries({ queryKey })
+    }
   }
 
   const paymentPreflightMutation = useMutation({
@@ -1352,21 +1359,20 @@ const PaymentsSOA = ({
 
   const balloonPrincipalReduction = useMemo(
     () => paymentRecords
-      .filter((payment) => String(payment.paymentType || payment.type || '').toLowerCase() === 'balloon')
+      .filter((payment) => payment.status === 'Verified' && String(payment.paymentType || payment.type || '').toLowerCase() === 'balloon')
       .reduce((sum, payment) => sum + Number(payment.amount || 0), 0),
     [paymentRecords]
   )
-  const latestPrincipalPayment = paymentRecords
+  const principalPayments = paymentRecords
     .filter(payment => payment.status === 'Verified' && payment.principalPayment)
-    .sort((left, right) => right.paymentDate.localeCompare(left.paymentDate) || Number(right.id) - Number(left.id))[0]?.principalPayment
+    .sort((left, right) => right.paymentDate.localeCompare(left.paymentDate) || Number(right.id) - Number(left.id))
+  const latestPrincipalPayment = principalPayments[0]?.principalPayment
+  const expectedFinishDate = canonicalReceivable ? canonicalReceivable.expectedFinishDate : latestPrincipalPayment?.expectedFinishDate
+  const extraPrincipalTotal = principalPayments.reduce((sum, payment) => sum + Number(payment.principalPayment.appliedToPrincipal), 0)
 
-  const remainingMonthlyTerms = useMemo(
-    () => rows.filter((row) => {
-      const description = String(row.description || '').toLowerCase()
-      return description.includes('monthly') && String(row.status || '').toLowerCase() !== 'cancelled'
-    }).length,
-    [rows]
-  )
+  const remainingMonthlyTerms = canonicalReceivable?.remainingMonthlyPayments ?? rows.filter(row =>
+    row.scheduleType === 'monthly' && row.status !== 'Cancelled' && row.remainingDue > 0.009
+  ).length
 
   const localRemainingBalance = useMemo(() => {
     if (!rows.length) return cleanMoney(listing?.balanceAmount ?? listing?.balance)
@@ -1652,15 +1658,16 @@ const PaymentsSOA = ({
       <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
         <SummaryCard label="Payment Records" value={paymentRecords.length} isMoney={false} />
         <SummaryCard label="Total Payments Made" value={totalPaid} tone="emerald" />
-        <SummaryCard label="Balloon Principal Reduction" value={balloonPrincipalReduction} tone="blue" />
+        <SummaryCard label="Extra Principal Paid" value={extraPrincipalTotal} tone="blue" />
+        {balloonPrincipalReduction > 0 ? <SummaryCard label="Balloon Principal Reduction" value={balloonPrincipalReduction} tone="blue" /> : null}
         <SummaryCard label="Remaining Monthly Terms" value={remainingMonthlyTerms} isMoney={false} />
         <SummaryCard label="Unpaid Scheduled Due" value={totalDue} tone="blue" hint={`Includes ${money(getUnpaidScheduledInterest(rows))} in unpaid scheduled interest.`} />
         <SummaryCard label="Remaining Principal Balance" value={remainingBalance} tone="amber" />
       </div>
       {latestPrincipalPayment ? (
         <p className="mt-3 text-sm text-slate-700">
-          Expected finish <strong>{latestPrincipalPayment.expectedFinishDate}</strong>
-          {' · '}Original maturity <strong>{latestPrincipalPayment.originalMaturityDate}</strong>
+          {expectedFinishDate ? <>Expected finish <strong>{expectedFinishDate}</strong>{' · '}</> : null}
+          Original maturity <strong>{latestPrincipalPayment.originalMaturityDate}</strong>
         </p>
       ) : null}
 
@@ -1972,6 +1979,9 @@ const PaymentsSOA = ({
 
                   <td className="px-4 py-3 font-black text-slate-950">
                     {row.description}
+                    {row.scheduleType === 'extra_principal' && row.appliedToDues > 0 ? (
+                      <p className="text-xs font-semibold text-slate-600">{money(row.appliedToDues)} applied to scheduled dues under this receipt</p>
+                    ) : null}
                   </td>
 
                   <td className="px-4 py-3 font-semibold text-slate-600">
@@ -1979,7 +1989,7 @@ const PaymentsSOA = ({
                   </td>
 
                   <td className="px-4 py-3 font-black text-slate-950">
-                    {money(row.dueAmount)}
+                    {row.scheduleType === 'extra_principal' ? '—' : money(row.dueAmount)}
                   </td>
 
                   <td className="px-4 py-3 font-semibold text-blue-700">
@@ -2049,7 +2059,7 @@ const PaymentsSOA = ({
                   </td>
 
                   <td className="px-4 py-3">
-                    {row.scheduleType === 'balloon' ? (
+                    {['balloon', 'extra_principal'].includes(row.scheduleType) ? (
                       <span className="text-xs font-semibold text-slate-400">Not applicable</span>
                     ) : readOnly ? (
                       <span className="text-xs font-black text-slate-400">Read-only</span>
