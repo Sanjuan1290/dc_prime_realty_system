@@ -122,6 +122,7 @@ const cleanDisplay = (value, fallback = '-') => {
 }
 
 const getPaymentPurpose = (payment = {}) => {
+  if (payment.principalPayment) return 'Extra Payment to Principal'
   const scheduleDescription = cleanDisplay(
     payment.scheduleDescription || payment.schedule_description,
     ''
@@ -311,6 +312,12 @@ const AcknowledgementReceiptPage = ({
           represented by <span className="font-semibold uppercase">{administrator}</span>,
           Attorney-in-Fact/Administrator.
         </p>
+        {payment.principalPayment ? (
+          <p className="mt-2 text-[11.5px]">
+            Applied to current and overdue dues <strong>Php {numberFormatter.format(payment.principalPayment.appliedToDues)}</strong>
+            {' · '}Applied directly to principal <strong>Php {numberFormatter.format(payment.principalPayment.appliedToPrincipal)}</strong>
+          </p>
+        ) : null}
 
         <div className="mt-6 ml-auto w-[47%] text-center">
           <p>Broker:</p>

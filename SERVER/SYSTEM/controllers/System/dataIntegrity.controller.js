@@ -15,6 +15,7 @@ import { getAccountPaymentProgress, groupAccountPayments, loadProjectAccountRepo
 import { calculateCommissionableRetainedPercent } from '../../services/lotProjectAccount.service.js';
 import { buildAccountContext } from '../../services/accountContext.service.js';
 import { reconcileCommission } from '../../services/commissionReconciliation.service.js';
+import { principalPaymentSummary } from '../../utils/principalPayment.js';
 
 const MONEY_TOLERANCE = 0.05;
 const VALID_SCAN_STATUSES = new Set(['pending', 'approved', 'rejected', 'not_scanned', 'error']);
@@ -634,7 +635,8 @@ const buildAccountReports = (dataset) => {
       const status = clean(payment.lot_project_payment_status).toLowerCase();
       const type = clean(payment.lot_project_payment_type).toLowerCase();
       const paymentAmount = roundMoney(payment.lot_project_payment_amount);
-      const allocationTotal = roundMoney(payment.allocation_total);
+      const allocationTotal = roundMoney(Number(payment.allocation_total || 0)
+        + Number(principalPaymentSummary(payment.lot_project_payment_principal_json)?.appliedToPrincipal || 0));
       const explicitAccountId = Number(payment.lot_project_account_id || 0);
       if (explicitAccountId && explicitAccountId !== accountId) continue;
 
@@ -917,10 +919,11 @@ const buildAccountReports = (dataset) => {
       status: row.lot_project_payment_status,
       date: dateOnly(row.lot_project_payment_date),
       amount: roundMoney(row.lot_project_payment_amount),
-      allocationTotal: roundMoney(row.allocation_total),
+      allocationTotal: roundMoney(Number(row.allocation_total || 0) + Number(principalPaymentSummary(row.lot_project_payment_principal_json)?.appliedToPrincipal || 0)),
       difference: clean(row.lot_project_payment_type).toLowerCase() === 'balloon'
         ? 0
-        : moneyDiff(row.lot_project_payment_amount, row.allocation_total),
+        : moneyDiff(row.lot_project_payment_amount, Number(row.allocation_total || 0)
+          + Number(principalPaymentSummary(row.lot_project_payment_principal_json)?.appliedToPrincipal || 0)),
     }));
     report.soa = schedules.map((row) => ({
       id: Number(row.lot_project_payment_schedule_id),

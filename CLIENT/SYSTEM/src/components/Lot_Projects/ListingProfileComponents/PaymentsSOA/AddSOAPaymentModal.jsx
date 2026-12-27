@@ -42,6 +42,7 @@ const correctionPaymentTypes = [
   'Full Payment',
   'Other',
 ]
+const extraPrincipalLabel = 'Extra Payment to Principal'
 
 const getListingValue = (listing, keys, fallback = '') => {
   for (const key of keys) {
@@ -106,6 +107,7 @@ const getSuggestedRowForPaymentType = (rows = [], paymentType = '') => {
 }
 
 const normalizePaymentType = (value = '') => {
+  if (['extra_principal', extraPrincipalLabel.toLowerCase()].includes(String(value).trim().toLowerCase())) return extraPrincipalLabel
   const clean = String(value || '').trim()
   return correctionPaymentTypes.includes(clean) ? clean : 'Other'
 }
@@ -253,7 +255,10 @@ const AddSOAPaymentModal = ({
 
   const isBalloonPayment = form.paymentType === 'Balloon'
   const isFullPayment = form.paymentType === 'Full Payment'
-  const requiresSoaRow = !isBalloonPayment && !isFullPayment
+  const isExtraPrincipal = form.paymentType === extraPrincipalLabel
+  const requiresSoaRow = !isBalloonPayment && !isFullPayment && !isExtraPrincipal
+  const principalAmountInput = isExtraPrincipal ? cleanPaymentNumber(form.amount) : null
+  const principalQuote = paymentPreview?.principalPayment
 
   const selectedRow = useMemo(
     () => rows.find((row) => String(row.id) === String(form.soaRowId)),
@@ -316,6 +321,7 @@ const AddSOAPaymentModal = ({
           soaRowId: requiresSoaRow ? form.soaRowId : null,
           paymentType: paymentTypeForRequest,
           paymentDate: form.paymentDate,
+          ...(isExtraPrincipal ? { amount: principalAmountInput } : {}),
           excludePaymentId: isEdit ? Number(initialPayment?.paymentId || initialPayment?.id || 0) : 0,
           settlementReview: form.paymentType === 'Full Payment' ? settlementReview : undefined,
         })
@@ -326,7 +332,7 @@ const AddSOAPaymentModal = ({
         const previewPenalty = Number(result?.selectedRow?.penaltyOutstanding || 0)
         const previewAmount = form.paymentType === 'Full Payment'
           ? Number(result?.fullPaymentAmount || 0)
-          : form.paymentType === 'Balloon'
+          : form.paymentType === 'Balloon' || isExtraPrincipal
             ? 0
             : Math.max(Number(result?.selectedRow?.totalPayable || 0) - (penaltyHandling === 'waive' && canWaivePenalty ? previewPenalty : 0), 0)
 
@@ -362,6 +368,8 @@ const AddSOAPaymentModal = ({
     penaltyHandlingChanged,
     canWaivePenalty,
     requiresSoaRow,
+    isExtraPrincipal,
+    principalAmountInput,
     settlementReview,
   ])
 
@@ -434,6 +442,7 @@ const AddSOAPaymentModal = ({
   const hasAmountOverrideWarning = Boolean(
     !isFullPayment &&
     !isBalloonPayment &&
+    !isExtraPrincipal &&
     amountManuallyEdited &&
     amountComparisonBaseline > 0 &&
     Math.abs(amountDifference) > 0.009
@@ -483,8 +492,9 @@ const AddSOAPaymentModal = ({
       if (key === 'paymentType') {
         const nextType = normalizePaymentType(value)
 
-        if (nextType === 'Balloon') {
+        if (nextType === 'Balloon' || nextType === extraPrincipalLabel) {
           next.soaRowId = ''
+          if (nextType === extraPrincipalLabel && !isEdit) next.amount = ''
         } else if (nextType === 'Full Payment') {
           next.soaRowId = ''
           next.amount = formatPaymentAmountInput(fullPaymentAmount)
@@ -504,7 +514,7 @@ const AddSOAPaymentModal = ({
       if (key === 'soaRowId') {
         const nextRow = rows.find((row) => String(row.id) === String(value))
 
-        if (nextRow && next.paymentType !== 'Balloon' && next.paymentType !== 'Full Payment') {
+        if (nextRow && !['Balloon', 'Full Payment', extraPrincipalLabel].includes(next.paymentType)) {
           next.paymentType = getPaymentTypeFromDescription(nextRow.description)
 
           if (!shouldPreserveManualAmount) {
@@ -564,6 +574,11 @@ const AddSOAPaymentModal = ({
 
     if (paymentAmount <= 0) {
       setAlert({ type: 'error', message: 'Payment amount is required.' })
+      return
+    }
+
+    if (isExtraPrincipal && (!principalQuote?.valid || principalQuote.totalReceived !== paymentAmount || !paymentPreview?.principalQuoteKey)) {
+      setAlert({ type: 'error', message: principalQuote?.message || 'Refresh the extra principal preview before confirming the payment.' })
       return
     }
 
@@ -637,7 +652,7 @@ const AddSOAPaymentModal = ({
 
       await onSave({
         paymentId: initialPayment?.paymentId || initialPayment?.id,
-        soaRowId: isBalloonPayment || isFullPayment ? null : form.soaRowId,
+        soaRowId: requiresSoaRow ? form.soaRowId : null,
         paymentType: paymentTypeForRequest,
         amount: paymentAmount,
         paymentDate: form.paymentDate,
@@ -652,6 +667,7 @@ const AddSOAPaymentModal = ({
         penaltyWaiverInternalNotes: isPenaltyWaivedForPayment ? penaltyWaiverInternalNotes.trim() : '',
         requestKey: isEdit ? undefined : requestKeyRef.current,
         settlementReview: isFullPayment ? settlementReview : undefined,
+        ...(isExtraPrincipal ? { principalPayment: principalQuote, principalQuoteKey: paymentPreview.principalQuoteKey } : {}),
       })
     } catch (error) {
       submitLockRef.current = false
@@ -705,7 +721,9 @@ const AddSOAPaymentModal = ({
                   {buyerName} · {unitCode} · {projectName}
                 </p>
 
-                {isBalloonPayment ? (
+                {isExtraPrincipal ? (
+                  <p className="mt-1 text-xs font-semibold text-blue-700">This payment covers unpaid dues first and applies the rest to the buyer account’s financed principal.</p>
+                ) : isBalloonPayment ? (
                   <p className="mt-1 text-xs font-semibold text-blue-700">
                     Balloon payment applies directly to principal and shortens the remaining monthly rows.
                   </p>
@@ -824,8 +842,30 @@ const AddSOAPaymentModal = ({
             </div>
           ) : null}
 
+          {isExtraPrincipal && principalQuote ? (
+            <section aria-label="Extra principal allocation" className="mb-4 rounded-xl border border-blue-200 bg-blue-50 p-4">
+              <dl className="grid gap-3 text-sm sm:grid-cols-3">
+                {[
+                  ['Current and overdue dues', money(principalQuote.unpaidDues)],
+                  ['Regular monthly installment', `${money(principalQuote.regularMonthlyPayment)} · Unchanged`],
+                  ['Minimum extra principal', money(principalQuote.minimumExtra)],
+                  ['Total received', money(principalQuote.totalReceived)],
+                  ['Applied to dues', money(principalQuote.appliedToDues)],
+                  ['Applied to principal', principalQuote.valid ? money(principalQuote.appliedToPrincipal) : '—'],
+                  ['New principal balance', principalQuote.valid ? money(principalQuote.principalAfter) : '—'],
+                  ['Expected remaining payments', principalQuote.remainingPayments ?? '—'],
+                  ['Expected finish date', principalQuote.expectedFinishDate || '—'],
+                  ['Original contract term', `${principalQuote.originalTerm} months`],
+                  ['Original maturity date', principalQuote.originalMaturityDate],
+                ].map(([label, value]) => <div key={label}><dt className="text-slate-600">{label}</dt><dd className="font-bold text-slate-950">{value}</dd></div>)}
+              </dl>
+              {principalQuote.message ? <p role="status" className="mt-3 text-sm font-semibold text-amber-800">{principalQuote.message}</p> : null}
+              {principalQuote.fullPaymentRequired && !isEdit ? <button type="button" className="mt-2 text-sm font-bold text-blue-800 underline" onClick={() => updateField('paymentType', 'Full Payment')}>Open Full Payment quote</button> : null}
+            </section>
+          ) : null}
+
           <div className="grid gap-4 md:grid-cols-2">
-            {isBalloonPayment || isFullPayment ? (
+            {isExtraPrincipal ? null : isBalloonPayment || isFullPayment ? (
               <div className="flex flex-col gap-1.5">
                 <span className="text-sm font-black text-slate-700">Apply To SOA Row</span>
                 <div className="flex min-h-11 items-center rounded-xl border border-slate-200 bg-slate-100 px-3 text-sm font-semibold text-slate-600">
@@ -857,7 +897,8 @@ const AddSOAPaymentModal = ({
 
             {isEdit ? (
               <SelectField label="Payment Type" value={form.paymentType} onChange={(value) => updateField('paymentType', value)} required>
-                {correctionPaymentTypes.map(type => <option key={type} value={type}>{type}</option>)}
+                {(normalizePaymentType(initialPayment?.paymentType || initialPayment?.type) === extraPrincipalLabel
+                  ? [extraPrincipalLabel] : correctionPaymentTypes).map(type => <option key={type} value={type}>{type}</option>)}
               </SelectField>
             ) : (
               <SelectField
@@ -868,13 +909,14 @@ const AddSOAPaymentModal = ({
                 required
               >
                 {payableSchedules.length > 0 && <option value="scheduled">Scheduled Payment</option>}
-                {!pendingStage && balloonPrincipalCapacity > 0 && <option value="Balloon">Balloon</option>}
+                {String(listing?.modeOfPayment || listing?.soaModeOfPayment || 'installment').toLowerCase() === 'installment'
+                  && (balloonPrincipalCapacity > 0 || isExtraPrincipal) && <option value={extraPrincipalLabel}>{extraPrincipalLabel}</option>}
                 <option value="Full Payment">Full Payment</option>
               </SelectField>
             )}
 
             <Field
-              label="Amount"
+              label={isExtraPrincipal ? 'Total Amount Received' : 'Amount'}
               type="number"
               value={displayedAmount}
               onChange={(value) => updateField('amount', value)}
@@ -882,7 +924,9 @@ const AddSOAPaymentModal = ({
               helper={
                 isFullPayment
                   ? `Payoff as of ${form.paymentDate}: ${money(fullPaymentAmount)}. Future scheduled interest is excluded.`
-                  : isBalloonPayment
+                  : isExtraPrincipal
+                    ? 'Enter the total collected for current dues and extra principal.'
+                    : isBalloonPayment
                     ? `Direct principal reduction. Maximum available: ${money(balloonPrincipalCapacity)}. The regular monthly amount stays the same while the final monthly rows are removed.`
                     : isEdit
                       ? `Recorded amount: ${money(Number(initialPayment?.amount || 0))}. Calculated unpaid amount for the selected SOA row as of ${form.paymentDate}: ${money(adjustedSuggestedAmount)}${isPenaltyWaivedForPayment ? ' after penalty waiver' : ''}`

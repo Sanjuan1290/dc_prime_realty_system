@@ -132,6 +132,7 @@ const normalizePayments = (payments = [], listing = {}) => {
 
   return payments.map((payment, index) => ({
     settlement: payment.settlement || null,
+    principalPayment: payment.principalPayment || null,
     id: payment.id || payment.paymentId || index + 1,
     paymentId: payment.paymentId || payment.id,
     soaRowId: payment.soaRowId || payment.lot_project_payment_schedule_id || '',
@@ -176,6 +177,7 @@ const paymentTypeOptions = [
   'Monthly',
   'Advance Payment',
   'Balloon',
+  'Extra Payment to Principal',
   'Full Payment',
   'Other',
 ]
@@ -369,6 +371,10 @@ const PaymentCorrectionAuthorizationModal = ({ request, actorRole, auditCaseId =
                   <div><p className="text-xs font-bold text-slate-500">Amount</p><p className="font-black text-blue-800">{money(proposed.amount)}</p></div>
                   <div><p className="text-xs font-bold text-slate-500">Payment Date</p><p className="font-black text-blue-800">{formatDate(proposed.paymentDate)}</p></div>
                   <div><p className="text-xs font-bold text-slate-500">Type</p><p className="font-black text-blue-800">{proposed.paymentType || '-'}</p></div>
+                  {proposed.principalPayment ? <>
+                    <div><p className="text-xs font-bold text-slate-500">Applied to Dues</p><p className="font-black text-blue-800">{money(proposed.principalPayment.appliedToDues)}</p></div>
+                    <div><p className="text-xs font-bold text-slate-500">Applied to Principal</p><p className="font-black text-blue-800">{money(proposed.principalPayment.appliedToPrincipal)}</p></div>
+                  </> : null}
                   <div><p className="text-xs font-bold text-slate-500">Method</p><p className="font-black text-blue-800">{proposed.method || '-'}</p></div>
                 </div>
               </div>
@@ -1337,7 +1343,9 @@ const PaymentsSOA = ({
   const lmfWaivedAmount = cleanMoney(getListingValue(listing, ['soaLmfWaivedAmount'], 0))
 
   const localTotalPaid = useMemo(
-    () => paymentRecords.reduce((sum, payment) => sum + Number(payment.amount || 0), 0),
+    () => paymentRecords.reduce((sum, payment) => (
+      payment.status === 'Verified' ? sum + Number(payment.amount || 0) : sum
+    ), 0),
     [paymentRecords]
   )
   const totalPaid = canonicalCash?.verifiedCollections ?? localTotalPaid
@@ -1348,6 +1356,9 @@ const PaymentsSOA = ({
       .reduce((sum, payment) => sum + Number(payment.amount || 0), 0),
     [paymentRecords]
   )
+  const latestPrincipalPayment = paymentRecords
+    .filter(payment => payment.status === 'Verified' && payment.principalPayment)
+    .sort((left, right) => right.paymentDate.localeCompare(left.paymentDate) || Number(right.id) - Number(left.id))[0]?.principalPayment
 
   const remainingMonthlyTerms = useMemo(
     () => rows.filter((row) => {
@@ -1646,6 +1657,12 @@ const PaymentsSOA = ({
         <SummaryCard label="Unpaid Scheduled Due" value={totalDue} tone="blue" hint={`Includes ${money(getUnpaidScheduledInterest(rows))} in unpaid scheduled interest.`} />
         <SummaryCard label="Remaining Principal Balance" value={remainingBalance} tone="amber" />
       </div>
+      {latestPrincipalPayment ? (
+        <p className="mt-3 text-sm text-slate-700">
+          Expected finish <strong>{latestPrincipalPayment.expectedFinishDate}</strong>
+          {' · '}Original maturity <strong>{latestPrincipalPayment.originalMaturityDate}</strong>
+        </p>
+      ) : null}
 
       <div className="mt-6 flex flex-wrap justify-end gap-3">
         <select
@@ -1735,6 +1752,9 @@ const PaymentsSOA = ({
 
                   <td className="px-4 py-4 font-semibold text-slate-600">
                     {payment.type}
+                    {payment.principalPayment ? <p className="mt-1 text-xs text-slate-500">
+                      {money(payment.principalPayment.appliedToDues)} to dues · {money(payment.principalPayment.appliedToPrincipal)} to principal
+                    </p> : null}
                   </td>
 
                   <td className="px-4 py-4 font-semibold text-slate-600">

@@ -1,4 +1,4 @@
-const scheduledTypes = new Set(['downpayment', 'down payment', 'monthly amortization', 'monthly', 'advance payment', 'advance', 'full payment', 'full']);
+const scheduledTypes = new Set(['downpayment', 'down payment', 'monthly amortization', 'monthly', 'advance payment', 'advance', 'full payment', 'full', 'extra principal']);
 export function locksSoaFirstDueDate(payment = {}) {
   const status = String(payment.lot_project_payment_status ?? payment.status ?? 'Verified').trim().toLowerCase();
   if (['cancelled', 'void', 'voided', 'rejected'].includes(status)) return false;

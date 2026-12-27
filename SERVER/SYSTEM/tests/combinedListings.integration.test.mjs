@@ -76,6 +76,10 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   const preRefundMigration = await readFile(new URL('../migrations/20261223_pre_refund_commission_progress.sql', import.meta.url), 'utf8');
   await admin.query(preRefundMigration);
   await admin.query(preRefundMigration);
+  await admin.query(await readFile(new URL('../migrations/20261118_full_payment_settlements.sql', import.meta.url), 'utf8'));
+  const extraPrincipalMigration = await readFile(new URL('../migrations/20261227_extra_principal_payments.sql', import.meta.url), 'utf8');
+  await admin.query(extraPrincipalMigration);
+  await admin.query(extraPrincipalMigration);
   await admin.query("CREATE USER 'qa_combined_listings'@'127.0.0.1' IDENTIFIED BY ?", [password]);
   userCreated = true;
   await admin.query("GRANT ALL ON dc_prime_combined_listings_qa.* TO 'qa_combined_listings'@'127.0.0.1'");
@@ -1696,5 +1700,175 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
       const other = ok(await call(profileHandlers.getLotProjectListingProfile,{params:beforePayment.params}));
       assert.deepEqual(other.listing.commissionAdjustment.companyProfit,[]);
     });
+  });
+
+  await t.test('verified extra principal uses one receipt and versions the single and combined schedules', async () => {
+    const { createLotProjectAccount } = await import('../services/lotProjectAccount.service.js');
+    const { getAccountPaymentProgress, loadProjectAccountReportLedger } = await import('../controllers/Lot_Projects/Dashboard/accountReportLedger.js');
+    const { getExistingSoaScheduleRows, getListingPayments, getListingForPayment, rebuildListingPaymentAllocationsChronologically } =
+      await import('../controllers/Lot_Projects/_shared/lotProject.shared.js');
+    const { assertPrincipalChronology, postPrincipalPrepayment, restorePrincipalPrepayment } =
+      await import('../services/principalPrepayment.service.js');
+    const [projectRow] = await admin.query(
+      "INSERT INTO lot_projects(lot_project_name,lot_project_slug,lot_project_location,lot_project_location_code) VALUES ('Principal QA','principal-qa','Test','QP')",
+    );
+    const projectId = projectRow.insertId;
+    const effectiveDate = '2025-12-01';
+    const round = value => Math.round((value + Number.EPSILON) * 100) / 100;
+    for (const combined of [false, true]) {
+      const rate = combined ? 0 : 12;
+      const monthly = combined ? 10000 : 13346.67;
+      const unit = combined ? 'QP-2' : 'QP-1';
+      const insertUnit = code => admin.query(
+        `INSERT INTO lot_project_listings(lot_project_id,lot_project_listing_unit_id,lot_project_listing_unit_type,
+           lot_project_listing_area_sqm,lot_project_listing_price_per_sqm,annual_interest_rate,
+           lot_project_listing_reservation_fee,lot_project_listing_status,lot_project_listing_sold_substatus)
+         VALUES (?,?, 'Inner', 300,2000,?,0,'sold','active')`, [projectId, code, rate],
+      );
+      const [primary] = await insertUnit(unit);
+      const listingId = primary.insertId;
+      const params = { listingId, projectSlug: 'principal-qa' };
+      const [profile] = await admin.query(
+        `INSERT INTO lot_project_client_profiles(lot_project_id,lot_project_listing_id,buyer_full_name,
+          soa_selected_tcp,soa_mode_of_payment,soa_reservation_fee,soa_downpayment_percentage,
+          soa_downpayment_terms,soa_monthly_terms,soa_starting_date,soa_first_due_date,soa_annual_interest_rate)
+         VALUES (?,?,'Principal Test Buyer',600000,'installment',0,0,0,60,'2024-01-01','2024-01-01',?)`,
+        [projectId, listingId, rate],
+      );
+      const { accountId } = await createLotProjectAccount(admin, {
+        projectId, listingId, clientProfileId: profile.insertId, buyerName: 'Principal Test Buyer', unitId: unit,
+        reservedAt: '2024-01-01',
+      });
+      if (combined) {
+        const [member] = await insertUnit('QP-3');
+        const members = [{ id: listingId, unitId: unit, area: 150 }, { id: member.insertId, unitId: 'QP-3', area: 150 }];
+        const [group] = await admin.query(
+          'INSERT INTO lot_project_listing_combinations(project_id,primary_listing_id,members,created_by) VALUES (?,?,?,?)',
+          [projectId, listingId, JSON.stringify(members), actorRow.insertId],
+        );
+        await admin.query('INSERT INTO lot_project_combination_accounts(account_id,combination_id,documents,reservation_snapshot) VALUES (?,?,?,?)',
+          [accountId, group.insertId, '[]', JSON.stringify({ members, primaryListingId: listingId, combinationReference: 'COMB-QA' })]);
+        await admin.query('INSERT INTO lot_project_active_combination_members(listing_id,combination_id) VALUES (?,?),(?,?)',
+          [listingId, group.insertId, member.insertId, group.insertId]);
+      }
+      let principal = 600000;
+      const originalRows = Array.from({ length: 60 }, (_, index) => {
+        const id = index + 1;
+        const interest = round(principal * rate / 1200);
+        const paidPrincipal = id === 60 ? principal : round(monthly - interest);
+        const due = round(paidPrincipal + interest);
+        const date = new Date(Date.UTC(2024, index, 1)).toISOString().slice(0, 10);
+        const before = principal;
+        principal = round(principal - paidPrincipal);
+        return [projectId, listingId, profile.insertId, accountId, date, `${id} Monthly Payment`, before, due,
+          interest, paidPrincipal, monthly, id <= 23 ? principal : before,
+          id <= 23 ? due : 0, id <= 23 ? interest : 0, id <= 23 ? paidPrincipal : 0,
+          id <= 23 ? 'Paid' : 'Unpaid', id <= 23 ? date : null, '2024-01-01 01:00:00'];
+      });
+      await admin.query(`INSERT INTO lot_project_payment_schedules(lot_project_id,lot_project_listing_id,lot_project_client_profile_id,
+        lot_project_account_id,due_date,description,beginning_balance,due_amount,interest_amount,principal_amount,
+        monthly_amortization_amount,ending_balance,amount_paid,paid_interest_amount,paid_principal_amount,schedule_status,date_paid,created_at)
+        VALUES ?`, [originalRows]);
+      const readRows = () => getExistingSoaScheduleRows(admin, projectId, listingId, profile.insertId, accountId);
+      const start = await readRows();
+      for (const schedule of start.slice(0, 23)) {
+        const [payment] = await admin.query(
+          `INSERT INTO lot_project_payments(lot_project_id,lot_project_listing_id,lot_project_client_profile_id,
+             lot_project_account_id,lot_project_payment_schedule_id,lot_project_payment_type,lot_project_payment_date,lot_project_payment_amount)
+           VALUES (?,?,?,?,?,'monthly_amortization',?,?)`,
+          [projectId, listingId, profile.insertId, accountId, schedule.lot_project_payment_schedule_id, schedule.due_date, schedule.due_amount],
+        );
+        await admin.query('INSERT INTO lot_project_payment_allocations (lot_project_payment_id,lot_project_payment_schedule_id,applied_amount) VALUES (?,?,?)',
+          [payment.insertId, schedule.lot_project_payment_schedule_id, schedule.due_amount]);
+      }
+      const body = { amount: round(monthly + 100000), paymentDate: effectiveDate, paymentType: 'extra_principal', method: 'Cash',
+        requestKey: `principal-qa-${unit}` };
+      const preview = await call(previewLotProjectListingPayment, { params, body });
+      ok(preview);
+      assert.equal(preview.principalPayment.appliedToDues, monthly);
+      assert.equal(preview.principalPayment.appliedToPrincipal, 100000);
+      assert.equal(preview.principalPayment.principalAfter, combined ? 260000 : 301834.86);
+      assert.equal(preview.principalPayment.remainingPayments, 26);
+      assert.equal(preview.principalPayment.expectedFinishDate, '2028-02-01');
+      const stale = await call(createLotProjectListingPayment, { params, body: { ...body, principalQuoteKey: 'stale' } });
+      assert.equal(stale.status, 409);
+      assert.equal(stale.code, 'PRINCIPAL_PAYMENT_QUOTE_CHANGED');
+      const post = () => call(createLotProjectListingPayment, { params, body: { ...body, principalQuoteKey: preview.principalQuoteKey } });
+      const results = await Promise.all([post(), post()]);
+      assert.deepEqual(results.map(row => row.status).sort(), [200, 201], JSON.stringify(results));
+      const paymentId = results[0].payment_id;
+      assert.equal(paymentId, results[1].payment_id);
+      const active = await readRows();
+      assert.deepEqual(active.slice(0, 23), start.slice(0, 23));
+      assert.equal(active.length, 50);
+      assert.equal(active[23].schedule_status, 'Paid');
+      assert.equal(Number(active[23].ending_balance), combined ? 360000 : 401834.86);
+      assert.equal(active[24].due_date, '2026-01-01');
+      assert.equal(Number(active[24].interest_amount), combined ? 0 : 3018.35);
+      assert.equal(active[24].schedule_status, 'Unpaid');
+      assert.equal(Number(active.at(-1).due_amount), combined ? 10000 : 10231.33);
+      const [[posted]] = await admin.query('SELECT * FROM lot_project_payments WHERE lot_project_payment_id = ?', [paymentId]);
+      const storedRecord = posted.lot_project_payment_principal_json;
+      const record = typeof storedRecord === 'string' ? JSON.parse(storedRecord) : storedRecord;
+      assert.equal(record.replaced.length, 36);
+      assert.equal(record.created.length, 26);
+      const [[retired]] = await admin.query(
+        'SELECT COUNT(*) AS count FROM lot_project_payment_schedules WHERE lot_project_account_id = ? AND principal_prepayment_retired = 1 AND schedule_status = ?',
+        [accountId, 'Cancelled'],
+      );
+      assert.equal(retired.count, 36);
+      const receipts = await getListingPayments(admin, projectId, listingId, profile.insertId, accountId);
+      assert.deepEqual(receipts.find(row => row.paymentId === paymentId).principalPayment, preview.principalPayment);
+      const ledger = await loadProjectAccountReportLedger(admin, projectId, effectiveDate, { clientProfileId: profile.insertId });
+      assert.equal(getAccountPaymentProgress(ledger.accounts[0], ledger.payments, effectiveDate).principalPaid, round(600000 - preview.principalPayment.principalAfter));
+      assert.equal(getAccountPaymentProgress(ledger.accounts[0], ledger.payments, effectiveDate).verifiedCash, round(monthly * 24 + 100000));
+      const listing = await getListingForPayment(admin, { lot_project_id: projectId }, String(listingId));
+
+      await admin.beginTransaction();
+      try {
+        await admin.query("UPDATE lot_project_payments SET lot_project_payment_status = 'Pending' WHERE lot_project_payment_id = ?", [paymentId]);
+        await assert.rejects(postPrincipalPrepayment(admin, listing, paymentId, 'fixture', { summary: preview.principalPayment }), /Only a verified payment/);
+        await admin.query("UPDATE lot_project_payments SET lot_project_payment_status = 'Rejected' WHERE lot_project_payment_id = ?", [paymentId]);
+        await assert.rejects(postPrincipalPrepayment(admin, listing, paymentId, 'fixture', { summary: preview.principalPayment }), /Only a verified payment/);
+        await restorePrincipalPrepayment(admin, listing, posted);
+        await admin.query("UPDATE lot_project_payments SET lot_project_payment_status = 'Cancelled' WHERE lot_project_payment_id = ?", [paymentId]);
+        assert.deepEqual((await readRows()).map(row => row.lot_project_payment_schedule_id), start.map(row => row.lot_project_payment_schedule_id));
+        await rebuildListingPaymentAllocationsChronologically(admin, listing, { finalAsOfDate: effectiveDate });
+        assert.equal((await readRows()).length, 60);
+      } finally {
+        await admin.rollback();
+      }
+
+      const scheduled = { paymentDate: '2026-01-01', amount: monthly, paymentType: 'Monthly', method: 'Cash',
+        soaRowId: active[24].lot_project_payment_schedule_id, requestKey: `following-principal-qa-${unit}` };
+      ok(await call(createLotProjectListingPayment, { params, body: scheduled }), 201);
+      const after = await readRows();
+      assert.equal(after[24].schedule_status, 'Paid');
+      assert.ok(['Overdue', 'Unpaid'].includes(after[25].schedule_status));
+      assert.equal(Number(after[24].interest_amount), combined ? 0 : 3018.35);
+      await assert.rejects(assertPrincipalChronology(admin, listing, effectiveDate, paymentId), { code: 'PRINCIPAL_PAYMENT_CORRECTION_REQUIRED' });
+      const backdated = await call(previewLotProjectListingPayment, { params, body });
+      assert.equal(backdated.status, 409);
+      assert.equal(backdated.code, 'PRINCIPAL_PAYMENT_CORRECTION_REQUIRED');
+      const payoff = await call(previewLotProjectListingPayment, {
+        params, body: { paymentDate: '2026-01-01', paymentType: 'Full Payment' },
+      });
+      ok(payoff);
+      assert.equal(payoff.fullSummary.reviewRequired, false);
+      assert.equal(payoff.fullSummary.principalOutstanding, combined ? 250000 : 291506.54);
+      const secondExtra = await call(previewLotProjectListingPayment, {
+        params, body: { ...body, paymentDate: scheduled.paymentDate, amount: 100000 },
+      });
+      ok(secondExtra);
+      assert.equal(secondExtra.principalPayment.unpaidDues, 0);
+      assert.equal(secondExtra.principalPayment.principalAfter, combined ? 150000 : 191506.54);
+      assert.equal(secondExtra.principalPayment.originalMaturityDate, '2028-12-01');
+      assert.equal(secondExtra.principalPayment.regularMonthlyPayment, monthly);
+      const excess = await call(createLotProjectListingPayment, {
+        params, body: { ...body, paymentDate: scheduled.paymentDate, amount: 500000, requestKey: `principal-payoff-qa-${unit}` },
+      });
+      assert.equal(excess.status, 409);
+      assert.equal(excess.code, 'FULL_PAYMENT_REQUIRED');
+    }
   });
 });

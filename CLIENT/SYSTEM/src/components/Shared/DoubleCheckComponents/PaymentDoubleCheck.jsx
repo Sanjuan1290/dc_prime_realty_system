@@ -15,6 +15,15 @@ const paymentFields = (payment = {}) => {
     { label: 'Account No. / Wallet', value: pick(payment, 'accountNumber') },
     { label: 'Reference ID / OR / Transaction No.', value: pick(payment, 'referenceId'), wide: true },
   ]
+  const principal = payment.principalPayment
+  if (principal) fields.push(
+    { label: 'Applied to Current and Overdue Dues', value: principal.appliedToDues, formatter: money, tone: 'financial' },
+    { label: 'Applied Directly to Principal', value: principal.appliedToPrincipal, formatter: money, tone: 'financial' },
+    { label: 'New Principal Balance', value: principal.principalAfter, formatter: money, tone: 'financial' },
+    { label: 'Monthly Installment (Unchanged)', value: principal.regularMonthlyPayment, formatter: money },
+    { label: 'Expected Remaining Payments', value: principal.remainingPayments },
+    { label: 'Expected Finish Date', value: principal.expectedFinishDate, formatter: formatDate },
+  )
   if (penaltyHandling === 'waive') fields.push(
     { label: 'Penalty Handling', value: 'Waive penalty for this payment', wide: true },
     { label: 'Calculated Penalty to Waive', value: pick(payment, 'penaltyPreviewAmount'), formatter: money, tone: 'financial' },

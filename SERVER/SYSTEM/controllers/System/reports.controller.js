@@ -8,6 +8,7 @@ import { summarizeContractFinancials } from '../../services/accountFinancialSnap
 import { reconcileCommissionCohort, resolveCommissionReleaseStatusAsOf } from '../../services/commissionReconciliation.service.js'
 import { getAccessibleProjectIds } from '../../services/projectAccess.service.js'
 import { getAccountPaymentProgress, groupAccountPayments, loadProjectAccountReportLedger } from '../Lot_Projects/Dashboard/accountReportLedger.js'
+import { EXTRA_PRINCIPAL, EXTRA_PRINCIPAL_LABEL, principalPaymentSummary } from '../../utils/principalPayment.js'
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 const clean = (value = '') => String(value ?? '').trim()
@@ -118,7 +119,8 @@ const mapPayment = (row = {}) => ({
   unit: row.unit_id_snapshot || row.lot_project_listing_unit_id || '-',
   buyer: row.buyer_full_name || row.buyer_name_snapshot || '-',
   accountReference: row.account_reference || '-',
-  type: row.lot_project_payment_type || '-',
+  type: row.lot_project_payment_type === EXTRA_PRINCIPAL ? EXTRA_PRINCIPAL_LABEL : row.lot_project_payment_type || '-',
+  principalPayment: principalPaymentSummary(row.lot_project_payment_principal_json),
   method: row.lot_project_payment_method || '-',
   bank: row.lot_project_payment_bank_name || '',
   accountNumber: row.lot_project_payment_account_number || '',

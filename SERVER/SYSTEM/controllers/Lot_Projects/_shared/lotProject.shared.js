@@ -7,6 +7,7 @@ import { hydrateUserPermissions } from '../../../services/accessControl.service.
 import { getUserProjectAccess } from '../../../services/projectAccess.service.js';
 import { buildLatestScheduleAllocationTiming } from '../../../services/paymentTiming.service.js';
 import { calculateFullPaymentSettlement, readFullPaymentSettlement } from '../../../services/fullPaymentSettlement.service.js';
+import { EXTRA_PRINCIPAL, EXTRA_PRINCIPAL_LABEL, principalPaymentSummary, readPrincipalPayment } from '../../../utils/principalPayment.js';
 import { cleanAcknowledgementName } from '../../../../../CLIENT/shared/paymentAcknowledgement.js';
 
 export { db, jwt, bcrypt };
@@ -3179,9 +3180,10 @@ export const getListingSoaRows = async (
       todayDateOnly()
     );
 
+    const currentVersionRows = existingScheduleRows.filter(row => !Number(row.principal_prepayment_retired));
     const visibleScheduleRows = readOnly
-      ? existingScheduleRows
-      : existingScheduleRows.filter(
+      ? currentVersionRows
+      : currentVersionRows.filter(
           (row) => String(row.schedule_status || '').toLowerCase() !== 'cancelled'
         );
     const allocationTimingMap = await getScheduleAllocationTimingMap(
@@ -3341,6 +3343,8 @@ export const getListingForPayment = async (connection, project, listingLookup, {
         l.lot_project_id,
         l.lot_project_listing_unit_id,
         l.lot_project_listing_tcp,
+        l.annual_interest_rate,
+        l.lot_project_listing_sold_substatus,
         account.lot_project_account_id,
         account.account_reference,
         account.account_status,
@@ -3423,6 +3427,7 @@ export const normalizePaymentType = (value = '') => {
   if (clean === 'monthly' || clean === 'monthly amortization') return 'monthly_amortization';
   if (clean === 'advance payment' || clean === 'advance') return 'advance_payment';
   if (clean === 'balloon' || clean === 'balloon payment') return 'balloon';
+  if (clean === 'extra principal' || clean === 'extra payment to principal') return EXTRA_PRINCIPAL;
   if (clean === 'full payment' || clean === 'full') return 'full_payment';
   if (clean === 'legal misc' || clean === 'legal/misc' || clean === 'legal misc fee' || clean === 'legal / misc fee' || clean === 'lmf') return 'legal_misc';
   return 'other';
@@ -3435,6 +3440,7 @@ export const getPaymentTypeLabel = (value = '') => {
     monthly_amortization: 'Monthly',
     advance_payment: 'Advance Payment',
     balloon: 'Balloon',
+    [EXTRA_PRINCIPAL]: EXTRA_PRINCIPAL_LABEL,
     full_payment: 'Full Payment',
     legal_misc: 'Other',
     other: 'Other',
@@ -3466,6 +3472,7 @@ export const getNextCashReference = async (_connection, unitCode, paymentId, { p
 
 export const mapPaymentRow = (row = {}) => ({
   settlement: readFullPaymentSettlement(row.lot_project_payment_settlement_json),
+  principalPayment: principalPaymentSummary(row.lot_project_payment_principal_json),
   id: row.lot_project_payment_id,
   paymentId: row.lot_project_payment_id,
   storageCode: row.lot_project_payment_storage_code || null,
@@ -4016,8 +4023,23 @@ export const getBalloonPrincipalCapacity = async (
   );
 };
 
+export const getLatestPrincipalPayment = async (connection, listing, { excludePaymentId = null, throughDate = null } = {}) => {
+  if (!listing.lot_project_account_id) return null;
+  const [[row]] = await connection.query(
+    `SELECT p.* FROM lot_project_payments p
+     WHERE lot_project_account_id = ? AND lot_project_payment_type = 'extra_principal' AND lot_project_payment_status = 'Verified'
+       AND (? IS NULL OR lot_project_payment_id <> ?) AND (? IS NULL OR lot_project_payment_date <= ?)
+     ORDER BY lot_project_payment_date DESC, lot_project_payment_id DESC LIMIT 1`,
+    [listing.lot_project_account_id, excludePaymentId, excludePaymentId, throughDate, throughDate],
+  );
+  const record = readPrincipalPayment(row?.lot_project_payment_principal_json);
+  return record ? { ...record, paymentId: Number(row.lot_project_payment_id) } : null;
+};
+
 export const recomputeListingScheduleBalances = async (connection, listing, { asOfDate = todayDateOnly() } = {}) => {
-  await removeLegacyBalloonAllocations(connection, listing);
+  const cleanAsOfDate = plainDate(asOfDate, todayDateOnly());
+  const checkpoint = await getLatestPrincipalPayment(connection, listing);
+  if (!checkpoint) await removeLegacyBalloonAllocations(connection, listing);
 
   const [rows] = await connection.query(
     `
@@ -4049,8 +4071,7 @@ export const recomputeListingScheduleBalances = async (connection, listing, { as
 
   const clientProfile = { ...(listing || {}), ...(clientProfileRows[0] || {}) };
   const terms = getComputedSoaTerms(clientProfile, rows);
-  const cleanAsOfDate = plainDate(asOfDate, todayDateOnly());
-  const balloonPayments = await getVerifiedBalloonPayments(connection, listing, { throughDate: cleanAsOfDate });
+  const balloonPayments = checkpoint ? [] : await getVerifiedBalloonPayments(connection, listing, { throughDate: cleanAsOfDate });
   const balloonPrincipal = roundMoneyValue(
     balloonPayments.reduce(
       (sum, payment) => sum + Number(payment.lot_project_payment_amount || 0),
@@ -4058,19 +4079,19 @@ export const recomputeListingScheduleBalances = async (connection, listing, { as
     )
   );
   const monthlyRows = rows.filter((row) => getStoredScheduleType(row) === 'monthly');
-  const adjustedMonthly = buildBalloonAdjustedMonthlyRows(
+  const adjustedMonthly = checkpoint ? null : buildBalloonAdjustedMonthlyRows(
     monthlyRows,
     terms,
     balloonPrincipal
   );
   const monthlyAdjustments = new Map(
-    adjustedMonthly.rows.map((row) => [
+    (adjustedMonthly?.rows || []).map((row) => [
       Number(row.lot_project_payment_schedule_id || row.scheduleId || row.id || 0),
       row,
     ])
   );
 
-  let runningBalance = roundMoneyValue(terms.principalTcp ?? terms.tcp ?? 0);
+  let runningBalance = checkpoint?.summary.principalAfter ?? roundMoneyValue(terms.principalTcp ?? terms.tcp ?? 0);
   let monthlyIndex = 0;
   let balloonApplied = false;
   const today = cleanAsOfDate;
@@ -4104,6 +4125,7 @@ export const recomputeListingScheduleBalances = async (connection, listing, { as
     const scheduleType = getStoredScheduleType(row);
     const scheduleId = Number(row.lot_project_payment_schedule_id || 0);
     const isCancelled = String(row.schedule_status || '').toLowerCase() === 'cancelled';
+    if (checkpoint && (!row.due_date || plainDate(row.due_date) <= checkpoint.summary.effectiveDate)) continue;
 
     // A waived separate LMF stays cancelled. Recomputing principal balances must
     // not reactivate a non-monthly row that was intentionally removed.
@@ -4112,7 +4134,7 @@ export const recomputeListingScheduleBalances = async (connection, listing, { as
     if (
       scheduleType === 'monthly' &&
       !balloonApplied &&
-      monthlyIndex === adjustedMonthly.balloonApplyIndex
+      monthlyIndex === adjustedMonthly?.balloonApplyIndex
     ) {
       runningBalance = roundMoneyValue(
         Math.max(runningBalance - balloonPrincipal, 0)
@@ -4163,23 +4185,23 @@ export const recomputeListingScheduleBalances = async (connection, listing, { as
       continue;
     }
 
-    const dueAmount = scheduleType === 'monthly'
-      ? roundMoneyValue(adjustment?.dueAmount || 0)
+    const dueAmount = adjustment
+      ? roundMoneyValue(adjustment.dueAmount)
       : roundMoneyValue(row.due_amount || 0);
-    const interestDue = scheduleType === 'monthly'
-      ? roundMoneyValue(adjustment?.interest || 0)
+    const interestDue = adjustment
+      ? roundMoneyValue(adjustment.interest)
       : roundMoneyValue(row.interest_amount || 0);
     const isLegalMiscFee = scheduleType === 'legal_misc';
     const principalDue = isLegalMiscFee
       ? 0
-      : scheduleType === 'monthly'
-        ? roundMoneyValue(adjustment?.principalAmount || 0)
+        : adjustment
+          ? roundMoneyValue(adjustment.principalAmount)
         : scheduleType === 'reservation'
           // Older schedules stored 0 principal on installment reservation rows.
           ? roundMoneyValue(row.due_amount || 0)
           : roundMoneyValue(row.principal_amount ?? row.due_amount ?? 0);
-    const monthlyAmount = scheduleType === 'monthly'
-      ? roundMoneyValue(adjustment?.monthlyAmortizationAmount || dueAmount)
+    const monthlyAmount = adjustment
+      ? roundMoneyValue(adjustment.monthlyAmortizationAmount || dueAmount)
       : roundMoneyValue(row.monthly_amortization_amount ?? row.due_amount ?? 0);
     const paidAmount = roundMoneyValue(row.amount_paid || 0);
     const penaltyDue = roundMoneyValue(row.penalty_amount || 0);
@@ -4278,8 +4300,8 @@ export const recomputeListingScheduleBalances = async (connection, listing, { as
 
   return {
     balloonPrincipal,
-    activeMonthlyTerms: adjustedMonthly.activeTerms,
-    cancelledMonthlyTerms: adjustedMonthly.cancelledTerms,
+    activeMonthlyTerms: adjustedMonthly?.activeTerms ?? monthlyRows.length,
+    cancelledMonthlyTerms: adjustedMonthly?.cancelledTerms ?? 0,
   };
 };
 
@@ -4525,7 +4547,7 @@ export const rebuildListingPaymentAllocationsChronologically = async (
   const profileId = Number(listing.lot_project_client_profile_id || 0);
   const accountId = Number(listing.lot_project_account_id || 0);
 
-  const [verifiedPayments] = await connection.query(
+  const [accountPayments] = await connection.query(
     `
       SELECT *
       FROM lot_project_payments
@@ -4540,6 +4562,13 @@ export const rebuildListingPaymentAllocationsChronologically = async (
     [projectId, listingId, profileId, profileId, accountId, accountId]
   );
 
+  const checkpoint = accountPayments.findLast(row => row.lot_project_payment_type === EXTRA_PRINCIPAL);
+  const checkpointDate = checkpoint ? plainDate(checkpoint.lot_project_payment_date) : null;
+  const isAfterCheckpoint = (row) => !checkpoint
+    || plainDate(row.lot_project_payment_date) > checkpointDate
+    || (plainDate(row.lot_project_payment_date) === checkpointDate
+      && Number(row.lot_project_payment_id) > Number(checkpoint.lot_project_payment_id));
+  const verifiedPayments = accountPayments.filter(isAfterCheckpoint);
   const paymentIds = verifiedPayments.map((row) => Number(row.lot_project_payment_id || 0)).filter(Boolean);
   // Restore adjustments from both verified and voided settlements before replay.
   // This also handles the final receipt being voided, leaving no verified rows.
@@ -4548,7 +4577,7 @@ export const rebuildListingPaymentAllocationsChronologically = async (
       `SELECT * FROM lot_project_payments WHERE lot_project_id = ? AND lot_project_listing_id = ?
        AND lot_project_client_profile_id = ? AND lot_project_account_id = ? AND lot_project_payment_settlement_json IS NOT NULL
        ORDER BY lot_project_payment_date DESC, lot_project_payment_id DESC`, [projectId, listingId, profileId, accountId]);
-    for (const payment of settlements) await restoreFullPaymentSettlement(connection, listing, payment);
+    for (const payment of settlements.filter(isAfterCheckpoint)) await restoreFullPaymentSettlement(connection, listing, payment);
   }
   if (paymentIds.length) {
     const placeholders = paymentIds.map(() => '?').join(', ');
@@ -4564,7 +4593,9 @@ export const rebuildListingPaymentAllocationsChronologically = async (
   if (await columnExists(connection, 'lot_project_payment_schedules', 'paid_principal_amount')) paidColumns.push('paid_principal_amount = 0');
 
   const replayRows = await getExistingSoaScheduleRows(connection, projectId, listingId, profileId, accountId, { includeCancelled: true });
-  const replayIds = replayRows.map((row) => Number(row.lot_project_payment_schedule_id));
+  const replayIds = replayRows.filter(row => !Number(row.principal_prepayment_retired)
+    && (!checkpoint || (row.due_date && plainDate(row.due_date) > checkpointDate)))
+    .map(row => Number(row.lot_project_payment_schedule_id));
   if (!replayIds.length) return;
   await connection.query(
     `
@@ -4582,6 +4613,25 @@ export const rebuildListingPaymentAllocationsChronologically = async (
     `,
     replayIds
   );
+
+  if (checkpoint) {
+    const [preserved] = await connection.query(
+      `SELECT a.lot_project_payment_schedule_id, SUM(a.applied_amount) AS paid,
+              MAX(p.lot_project_payment_date) AS paid_on,
+              SUBSTRING_INDEX(GROUP_CONCAT(p.lot_project_payment_reference_id
+                ORDER BY p.lot_project_payment_date DESC, p.lot_project_payment_id DESC), ',', 1) AS reference_id
+       FROM lot_project_payment_allocations a
+       JOIN lot_project_payments p ON p.lot_project_payment_id = a.lot_project_payment_id
+       WHERE a.lot_project_payment_schedule_id IN (?) AND p.lot_project_payment_status = 'Verified'
+       GROUP BY a.lot_project_payment_schedule_id`, [replayIds],
+    );
+    for (const row of preserved) {
+      await connection.query(
+        `UPDATE lot_project_payment_schedules SET amount_paid = ?, date_paid = ?, reference_id = ?
+         WHERE lot_project_payment_schedule_id = ?`, [row.paid, row.paid_on, row.reference_id, row.lot_project_payment_schedule_id],
+      );
+    }
+  }
 
   const firstPaymentDate = verifiedPayments[0]?.lot_project_payment_date
     ? plainDate(verifiedPayments[0].lot_project_payment_date)

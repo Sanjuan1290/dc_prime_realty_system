@@ -1,6 +1,7 @@
-import { calculateScheduleDailyPenalty, getComputedSoaTerms, getLatestActiveScheduleGenerationPredicate, getListingPenaltySnapshots, plainDate, tableExists } from '../_shared/lotProject.shared.js';
+import { calculateScheduleDailyPenalty, columnExists, getComputedSoaTerms, getLatestActiveScheduleGenerationPredicate, getListingPenaltySnapshots, plainDate, tableExists } from '../_shared/lotProject.shared.js';
 import { reconcileCommission } from '../../../services/commissionReconciliation.service.js';
 import { calculateProgressFromPrincipal } from '../../../utils/commissionProgress.js';
+import { readPrincipalPayment } from '../../../utils/principalPayment.js';
 
 const cents = (value) => Math.round(Number(value || 0) * 100);
 const amount = (value) => value / 100;
@@ -28,6 +29,10 @@ export const getAccountPaymentProgress = (account, payments, cutoff) => {
 };
 
 const applyAllocationToPayment = (payment, allocation, paidPenalty, interestRemaining) => {
+  if (payment?.principalDues) {
+    const saved = payment.principalDues.get(String(allocation.lot_project_payment_schedule_id));
+    return Math.max(0, interestRemaining - cents(saved?.interest));
+  }
   const penalty = cents(paidPenalty);
   const interest = Math.min(interestRemaining, Math.max(cents(allocation.applied_amount) - penalty, 0));
   if (payment) {
@@ -36,6 +41,15 @@ const applyAllocationToPayment = (payment, allocation, paidPenalty, interestRema
     if (payment.downpayment) payment.downpayment = amount(principalCents(payment));
   }
   return interestRemaining - interest;
+};
+
+const applySavedPrincipalSplit = (row, value) => {
+  const record = readPrincipalPayment(value);
+  if (!record) return;
+  row.principalDues = new Map(record.dues.map(due => [String(due.scheduleId), due]));
+  row.interest = amount(record.dues.reduce((sum, due) => sum + cents(due.interest), 0));
+  row.penalty = amount(record.dues.reduce((sum, due) => sum + cents(due.penalty), 0));
+  row.downpayment = amount(record.dues.reduce((sum, due) => sum + (due.kind === 'downpayment' ? cents(due.principal) : 0), 0));
 };
 
 const archivedPaymentRow = (payment, accountId) => ({
@@ -79,6 +93,7 @@ const addArchivedPayments = async (connection, { projectId, today, clientProfile
       const row = archivedPaymentRow(payment, archive.account_id);
       if (!id || String(payment.lot_project_payment_status).toLowerCase() !== 'verified' || !row.paid_on || row.paid_on > today) continue;
       savedPayments.set(id, row);
+      applySavedPrincipalSplit(row, payment.lot_project_payment_principal_json);
       if (seen.has(id)) continue;
       seen.add(id);
       missingPayments.set(id, row);
@@ -124,10 +139,12 @@ export const loadProjectAccountReportLedger = async (connection, projectId, toda
      WHERE a.lot_project_id=? ${clientProfileId ? 'AND a.lot_project_client_profile_id=?' : ''}`,
     clientProfileId ? [projectId, clientProfileId] : [projectId],
   );
+  const hasPrincipalSplit = await columnExists(connection, 'lot_project_payments', 'lot_project_payment_principal_json');
   const [payments] = await connection.query(
     `SELECT COALESCE(p.lot_project_account_id,a.lot_project_account_id) AS account_id,
        p.lot_project_payment_id AS payment_id, p.lot_project_payment_date AS paid_on, 1 AS payment_count,
        p.lot_project_payment_amount AS cash,
+       ${hasPrincipalSplit ? 'p.lot_project_payment_principal_json' : 'NULL'} AS principal_split,
        CASE WHEN p.lot_project_payment_type IN ('downpayment', 'down_payment') THEN p.lot_project_payment_amount ELSE 0 END AS downpayment
      FROM lot_project_payments p
      LEFT JOIN lot_project_accounts a ON p.lot_project_account_id IS NULL
@@ -138,6 +155,7 @@ export const loadProjectAccountReportLedger = async (connection, projectId, toda
      ORDER BY p.lot_project_payment_date,p.lot_project_payment_id`,
     clientProfileId ? [projectId, today, clientProfileId] : [projectId, today],
   );
+  for (const row of payments) applySavedPrincipalSplit(row, row.principal_split);
   if (payments.length && await tableExists(connection, 'lot_project_payment_allocations')) {
     const [schedules] = await connection.query(
       `SELECT s.*, a.lot_project_account_id AS report_account_id

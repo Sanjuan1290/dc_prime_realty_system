@@ -303,7 +303,10 @@ router.patch('/lot-projects/:projectSlug/listings/:listingId/documents/:document
 router.patch('/lot-projects/:projectSlug/listings/:listingId/documents/:documentId/clear', requirePermission(PERMISSIONS.LOT_BUYER_DOCUMENTS_UPDATE), clearLotProjectListingDocument);
 router.put('/lot-projects/:projectSlug/listings/:listingId/soa-terms', requirePermission(PERMISSIONS.LOT_PAYMENTS_EDIT), updateLotProjectListingSoaTerms);
 router.post('/lot-projects/:projectSlug/listings/:listingId/payments/preflight', requirePermission(PERMISSIONS.LOT_PAYMENTS_CREATE), getLotProjectListingPaymentPreflight);
-router.post('/lot-projects/:projectSlug/listings/:listingId/payments/preview', requirePermission(PERMISSIONS.LOT_PAYMENTS_CREATE), previewLotProjectListingPayment);
+router.post('/lot-projects/:projectSlug/listings/:listingId/payments/preview', (req, res, next) => {
+  const isCorrection = Number(req.body?.excludePaymentId || req.body?.paymentId || 0) > 0;
+  return requirePermission(isCorrection ? PERMISSIONS.LOT_PAYMENTS_EDIT : PERMISSIONS.LOT_PAYMENTS_CREATE)(req, res, next);
+}, previewLotProjectListingPayment);
 router.post('/lot-projects/:projectSlug/listings/:listingId/payments', requirePermission(PERMISSIONS.LOT_PAYMENTS_CREATE), createLotProjectListingPayment);
 router.post('/lot-projects/:projectSlug/listings/:listingId/payments/:paymentId/correction-code', requirePaymentCorrectionPermission, requestLotProjectPaymentCorrectionCode);
 router.put('/lot-projects/:projectSlug/listings/:listingId/payments/:paymentId', requirePermission(PERMISSIONS.LOT_PAYMENTS_EDIT), updateLotProjectListingPayment);
