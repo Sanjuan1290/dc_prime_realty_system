@@ -199,6 +199,8 @@ const AddSOAPaymentModal = ({
     .map(row => ({ row, type: getScheduleType(row), unpaid: row.remainingDue ?? getRowUnpaidAmount(row) }))
   const pendingStage = getPendingSoaPaymentStage(outstandingSchedules)
   const payableSchedules = outstandingSchedules.filter(({ type, unpaid }) => unpaid >= 0.01 && canPaySoaSchedule(type, pendingStage))
+  const canSelectExtraPrincipal = String(listing.modeOfPayment || listing.soaModeOfPayment || 'installment').trim().toLowerCase() === 'installment'
+    && outstandingSchedules.some(({ type, unpaid }) => type === 'monthly' && unpaid >= 0.01)
   const suggestedRow = isEdit
     ? rows.find((row) => String(row.id) === String(initialPayment.soaRowId)) || getSuggestedRow(rows)
     : payableSchedules.find(({ type }) => type !== 'legal_misc')?.row || payableSchedules[0]?.row
@@ -909,8 +911,7 @@ const AddSOAPaymentModal = ({
                 required
               >
                 {payableSchedules.length > 0 && <option value="scheduled">Scheduled Payment</option>}
-                {String(listing?.modeOfPayment || listing?.soaModeOfPayment || 'installment').toLowerCase() === 'installment'
-                  && (balloonPrincipalCapacity > 0 || isExtraPrincipal) && <option value={extraPrincipalLabel}>{extraPrincipalLabel}</option>}
+                {(canSelectExtraPrincipal || isExtraPrincipal) && <option value={extraPrincipalLabel}>{extraPrincipalLabel}</option>}
                 <option value="Full Payment">Full Payment</option>
               </SelectField>
             )}

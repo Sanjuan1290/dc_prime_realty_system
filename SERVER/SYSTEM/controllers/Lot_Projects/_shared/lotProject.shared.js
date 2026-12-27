@@ -4092,6 +4092,7 @@ export const recomputeListingScheduleBalances = async (connection, listing, { as
   );
 
   let runningBalance = checkpoint?.summary.principalAfter ?? roundMoneyValue(terms.principalTcp ?? terms.tcp ?? 0);
+  const preservedScheduleIds = new Set(checkpoint?.preserved);
   let monthlyIndex = 0;
   let balloonApplied = false;
   const today = cleanAsOfDate;
@@ -4125,7 +4126,7 @@ export const recomputeListingScheduleBalances = async (connection, listing, { as
     const scheduleType = getStoredScheduleType(row);
     const scheduleId = Number(row.lot_project_payment_schedule_id || 0);
     const isCancelled = String(row.schedule_status || '').toLowerCase() === 'cancelled';
-    if (checkpoint && (!row.due_date || plainDate(row.due_date) <= checkpoint.summary.effectiveDate)) continue;
+    if (checkpoint && (!row.due_date || plainDate(row.due_date) <= checkpoint.summary.effectiveDate || preservedScheduleIds.has(scheduleId))) continue;
 
     // A waived separate LMF stays cancelled. Recomputing principal balances must
     // not reactivate a non-monthly row that was intentionally removed.
@@ -4564,6 +4565,7 @@ export const rebuildListingPaymentAllocationsChronologically = async (
 
   const checkpoint = accountPayments.findLast(row => row.lot_project_payment_type === EXTRA_PRINCIPAL);
   const checkpointDate = checkpoint ? plainDate(checkpoint.lot_project_payment_date) : null;
+  const preservedScheduleIds = new Set(readPrincipalPayment(checkpoint?.lot_project_payment_principal_json)?.preserved);
   const isAfterCheckpoint = (row) => !checkpoint
     || plainDate(row.lot_project_payment_date) > checkpointDate
     || (plainDate(row.lot_project_payment_date) === checkpointDate
@@ -4594,7 +4596,8 @@ export const rebuildListingPaymentAllocationsChronologically = async (
 
   const replayRows = await getExistingSoaScheduleRows(connection, projectId, listingId, profileId, accountId, { includeCancelled: true });
   const replayIds = replayRows.filter(row => !Number(row.principal_prepayment_retired)
-    && (!checkpoint || (row.due_date && plainDate(row.due_date) > checkpointDate)))
+    && (!checkpoint || (row.due_date && plainDate(row.due_date) > checkpointDate
+      && !preservedScheduleIds.has(Number(row.lot_project_payment_schedule_id)))))
     .map(row => Number(row.lot_project_payment_schedule_id));
   if (!replayIds.length) return;
   await connection.query(

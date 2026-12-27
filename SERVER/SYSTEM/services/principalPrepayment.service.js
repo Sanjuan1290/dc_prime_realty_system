@@ -14,17 +14,25 @@ const paymentFields = ['amount_paid', 'date_paid', 'reference_id', 'schedule_sta
 
 export function calculatePrincipalPrepayment({ rows, snapshots, terms, effectiveDate, totalReceived = 0, previous = null, originalMaturityDate = null, contract = {} }) {
   const monthly = rows.filter(row => getStoredScheduleType(row) === 'monthly');
-  const future = monthly.filter(row => plainDate(row.due_date, '') > effectiveDate);
-  if (terms.modeOfPayment !== 'installment' || !future.length || monthly.some(row => !row.due_date)) {
+  const futureMonthly = monthly.filter(row => plainDate(row.due_date, '') > effectiveDate);
+  if (terms.modeOfPayment !== 'installment' || !futureMonthly.length || monthly.some(row => !row.due_date)) {
     throw conflict('Extra principal requires an installment account with a dated remaining monthly schedule.');
   }
-  if (future.some(row => cents(row.amount_paid) > 0)) {
-    throw conflict('A future installment already has a posted payment. Accounting must review its allocation before applying extra principal.', 'PRINCIPAL_PAYMENT_CORRECTION_REQUIRED');
+  const monthlyRate = Number(terms.annualInterestRate) / 1200;
+  const preservedScheduleIds = new Set(rows.filter(row => {
+    const snapshot = snapshots.get(rowId(row));
+    return plainDate(row.due_date, '') > effectiveDate && row.schedule_status === 'Paid' && snapshot
+      && !cents(snapshot.unpaidBaseAmount) && !cents(snapshot.outstandingPenaltyAmount);
+  }).map(rowId));
+  const future = futureMonthly.filter(row => !preservedScheduleIds.has(rowId(row)));
+  if (future.some(row => cents(row.amount_paid) > 0)
+    || futureMonthly.some(row => preservedScheduleIds.has(rowId(row)) && (monthlyRate !== 0 || cents(row.interest_amount) !== 0))) {
+    throw conflict('An advance installment has accrued interest or is partially paid. Accounting must review it before applying extra principal.', 'PRINCIPAL_PAYMENT_CORRECTION_REQUIRED');
   }
+  if (!future.length) throw conflict('There are no unpaid future installments to revise.');
   const regular = cents(previous?.summary.regularMonthlyPayment ?? terms.monthlyAmortization);
   const principal = future.reduce((sum, row) => sum + cents(row.principal_amount), 0);
   if (regular <= 0 || principal <= 0) throw conflict('There is no financed principal available for an extra payment.');
-  const monthlyRate = Number(terms.annualInterestRate) / 1200;
   let balance = principal;
   for (const row of future) {
     const rowPrincipal = cents(row.principal_amount);
@@ -91,8 +99,9 @@ export function calculatePrincipalPrepayment({ rows, snapshots, terms, effective
     message: fullPaymentRequired ? 'This amount would settle the financed principal. Use the dated Full Payment quote and confirmation.'
       : valid ? null : `Pay ${pesos.format(money(due))} in current and overdue dues plus at least ${pesos.format(money(regular))} toward principal.`,
   };
-  const quoteKey = createHash('sha256').update(JSON.stringify([summary, dues, revised.map(row => [rowId(row), row.dueAmount, row.interest])])).digest('hex');
-  return { version: 1, summary, quoteKey, dues, replaced: future, revised };
+  const preserved = [...preservedScheduleIds];
+  const quoteKey = createHash('sha256').update(JSON.stringify([summary, dues, revised.map(row => [rowId(row), row.dueAmount, row.interest]), preserved])).digest('hex');
+  return { version: 1, summary, quoteKey, dues, replaced: future, revised, preserved };
 }
 
 export async function assertPrincipalChronology(connection, listing, effectiveDate, paymentId = null) {
@@ -199,7 +208,7 @@ export async function postPrincipalPrepayment(connection, listing, paymentId, re
     );
     created.push(result.insertId);
   }
-  const record = { version: 1, summary: plan.summary, dues: plan.dues, replaced, created, previousVersions };
+  const record = { version: 1, summary: plan.summary, dues: plan.dues, replaced, created, preserved: plan.preserved, previousVersions };
   await connection.query('UPDATE lot_project_payments SET lot_project_payment_principal_json = ? WHERE lot_project_payment_id = ?',
     [JSON.stringify(record), paymentId]);
   return record;

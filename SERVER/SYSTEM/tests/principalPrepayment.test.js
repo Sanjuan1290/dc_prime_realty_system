@@ -94,6 +94,40 @@ test('interest-free installments shorten and a payoff requires Full Payment', ()
   }
 });
 
+test('interest-free prepayment preserves the first two fully paid future installments', () => {
+  const effectiveDate = '2026-12-27';
+  const regular = 57200;
+  const rows = Array.from({ length: 12 }, (_, index) => ({
+    lot_project_payment_schedule_id: index + 1,
+    description: `${index + 1} Monthly Payment`,
+    due_date: new Date(Date.UTC(2027, index + 2, 27)).toISOString().slice(0, 10),
+    schedule_status: index < 2 ? 'Paid' : 'Unpaid',
+    amount_paid: index < 2 ? regular : 0,
+    due_amount: regular,
+    principal_amount: regular,
+    interest_amount: 0,
+  }));
+  const monthlyTerms = rows.length;
+  const terms = { modeOfPayment: 'installment', monthlyTerms, monthlyAmortization: regular, annualInterestRate: 0 };
+  const snapshots = new Map(rows.map(row => [row.lot_project_payment_schedule_id, {
+    baseDueAmount: regular, unpaidBaseAmount: regular - row.amount_paid, outstandingPenaltyAmount: 0,
+  }]));
+  const downpayment = { ...rows[0], lot_project_payment_schedule_id: 99, description: '3rd Downpayment', due_date: '2027-02-27' };
+  snapshots.set(99, { baseDueAmount: regular, unpaidBaseAmount: 0, outstandingPenaltyAmount: 0 });
+  const input = { rows: [downpayment, ...rows], snapshots, terms, effectiveDate, totalReceived: regular };
+  const plan = calculatePrincipalPrepayment(input);
+  assert.deepEqual(plan.preserved, [99, 1, 2]);
+  assert.equal(plan.replaced[0], rows[2]);
+  assert.equal(plan.summary.appliedToDues, 0);
+  assert.equal(plan.summary.principalBefore, 572000);
+  assert.equal(plan.summary.principalAfter, 514800);
+  assert.equal(plan.summary.remainingPayments, 9);
+  assert.equal(plan.summary.expectedFinishDate, '2028-01-27');
+  assert.throws(() => calculatePrincipalPrepayment({ ...input, terms: { ...terms, annualInterestRate: 12 } }), {
+    code: 'PRINCIPAL_PAYMENT_CORRECTION_REQUIRED',
+  });
+});
+
 test('unrecognized interest schedules and already-posted advance installments require review', () => {
   const input = fixture();
   input.rows[24].interest_amount = 1;
