@@ -41,6 +41,7 @@ const Listings = ({ projectSlug }) => {
   const canDelete = hasPermission(user, PERMISSIONS.LOT_LISTINGS_DELETE)
   const canViewProfile = hasPermission(user, PERMISSIONS.LOT_LISTING_PROFILE_VIEW)
   const canViewSystemDocuments = hasPermission(user, PERMISSIONS.SYSTEM_DOCUMENTS_VIEW)
+  const canViewDocumentTemplates = hasPermission(user, PERMISSIONS.SYSTEM_DOCUMENT_TEMPLATES_VIEW)
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
   const [showAddModal, setShowAddModal] = useState(false)
@@ -86,7 +87,7 @@ const Listings = ({ projectSlug }) => {
   const { data: templatesData, isLoading: isTemplatesLoading } = useQuery({
     queryKey: ['document-templates'],
     queryFn: () => useFetch('/documents/getTemplates'),
-    enabled: canCreate && canViewSystemDocuments,
+    enabled: canCreate && canViewDocumentTemplates,
   })
 
   const addListingMutation = useMutation({
@@ -196,7 +197,7 @@ const Listings = ({ projectSlug }) => {
           <button type="button" onClick={() => setShowExportModal(true)} disabled={isLoading} className="inline-flex h-11 items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-white px-4 text-sm font-black text-slate-700 hover:bg-slate-50 disabled:opacity-60"><FiDownload />Export Listings</button>
           {canImport ? <button type="button" onClick={() => setShowImportHistory(true)} disabled={isLoading} className="inline-flex h-11 items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-white px-4 text-sm font-black text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"><FiClock className="h-4 w-4" />Import History</button> : null}
           {(canImport || canBulkEdit) ? <button type="button" onClick={() => setShowImportChoice(true)} disabled={isLoading} className="inline-flex h-11 items-center justify-center gap-2 rounded-2xl border border-blue-200 bg-blue-50 px-4 text-sm font-black text-blue-700 transition hover:bg-blue-100 disabled:opacity-60"><FiUpload className="h-4 w-4" />Import Excel</button> : null}
-          {canCreate ? <button type="button" onClick={() => setShowAddModal(true)} disabled={isLoading || (canViewSystemDocuments && (isDocumentsLoading || isTemplatesLoading))} className="inline-flex h-11 items-center justify-center gap-2 rounded-2xl bg-blue-600 px-5 text-sm font-black text-white shadow-lg shadow-blue-600/20 transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"><FiPlus className="h-4 w-4" />Add Listing</button> : null}
+          {canCreate ? <button type="button" onClick={() => setShowAddModal(true)} disabled={isLoading || isDocumentsLoading || isTemplatesLoading} className="inline-flex h-11 items-center justify-center gap-2 rounded-2xl bg-blue-600 px-5 text-sm font-black text-white shadow-lg shadow-blue-600/20 transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"><FiPlus className="h-4 w-4" />Add Listing</button> : null}
         </div>
       </section>
 
@@ -297,7 +298,7 @@ const Listings = ({ projectSlug }) => {
           </div>
         </section>
       </div> : null}
-      {showAddModal && canCreate ? <AddListingModal project={project} projectDefaultDocuments={project.defaultDocuments || []} libraryDocuments={documentsData?.documents || []} documentTemplates={templatesData?.templates || []} templateDocuments={templatesData?.template_documents || []} isLoadingDefaults={isDocumentsLoading || isTemplatesLoading} onClose={() => setShowAddModal(false)} onSave={handleAddListing} isSaving={addListingMutation.isPending} /> : null}
+      {showAddModal && canCreate ? <AddListingModal project={project} projectDefaultDocuments={project.defaultDocuments || []} libraryDocuments={canViewSystemDocuments ? documentsData?.documents || [] : []} documentTemplates={canViewDocumentTemplates ? templatesData?.templates || [] : []} templateDocuments={canViewDocumentTemplates ? templatesData?.template_documents || [] : []} isLoadingDefaults={isDocumentsLoading || isTemplatesLoading} onClose={() => setShowAddModal(false)} onSave={handleAddListing} isSaving={addListingMutation.isPending} /> : null}
       {showImportChoice && (canImport || canBulkEdit) ? <ListingImportChoiceModal
         canCreateListings={canImport}
         canEditListings={canBulkEdit}

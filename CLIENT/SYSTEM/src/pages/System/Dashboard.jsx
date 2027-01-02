@@ -153,8 +153,8 @@ const Dashboard = () => {
       to: lotProjectsPath,
     } : null,
     hasPermission(user, PERMISSIONS.SYSTEM_NOTIFICATIONS_VIEW) ? {
-      title: 'Notifications',
-      description: 'Review payment due and document notifications.',
+      title: 'Notices & Reminders',
+      description: 'Review payment reminders and document notices.',
       icon: FiBell,
       to: notificationsPath,
       badge: notificationState.totalCount,
@@ -217,7 +217,7 @@ const Dashboard = () => {
       <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
         <PageHeader
           title="Dashboard"
-          description="Quick overview of projects, notifications, and items that need attention."
+          description="Quick overview of projects and items that need attention."
           icon={FiGrid}
         />
 
@@ -230,7 +230,7 @@ const Dashboard = () => {
 
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
         <OverviewCard
-          label="Notifications"
+          label="Notices & Reminders"
           value={notificationState.isLoading ? '...' : number(notificationState.totalCount)}
           helper={`${number(notificationState.paymentCount)} payment · ${number(notificationState.documentCount)} document`}
           icon={FiBell}
@@ -297,7 +297,7 @@ const Dashboard = () => {
           </div>
           <AttentionRow title="Overdue Payments" description="Payment schedules already past their due date." value={paymentSummary.overdue} tone="red" to={notificationsPath} />
           <AttentionRow title="Payments Due Within 7 Days" description="Upcoming payment schedules requiring monitoring." value={paymentSummary.dueSoon} tone="blue" to={notificationsPath} />
-          <AttentionRow title="Document Notifications" description="Documents missing, rejected, or waiting for approval across all responsible parties." value={notificationState.documentCount} tone="amber" to={notificationsPath} />
+          <AttentionRow title="Document Notices" description="Documents missing, rejected, or waiting for approval across all responsible parties." value={notificationState.documentCount} tone="amber" to={notificationsPath} />
           <AttentionRow title="Units On Hold" description="Units currently held for a client." value={summary.hold} tone="amber" to={lotProjectsPath} />
           <AttentionRow title="Pending Cancellations" description="Units still waiting for cancellation completion." value={summary.pendingCancellation} tone="violet" to={lotProjectsPath} />
         </div>

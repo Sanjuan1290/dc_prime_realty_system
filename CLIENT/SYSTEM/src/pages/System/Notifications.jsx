@@ -125,12 +125,12 @@ const Notifications = () => {
 
   const sendMutation = useMutation({
     mutationFn: ({ scheduleId }) => useFetchPost(`/notifications/payment-dues/${scheduleId}/send`, {}, { confirmationHandled: 'compact' }),
-    onMutate: () => setAlert({ type: 'loading', message: 'Sending payment notification email...' }),
+    onMutate: () => setAlert({ type: 'loading', message: 'Sending payment reminder...' }),
     onSuccess: (response) => {
-      setAlert({ type: 'success', message: response?.message || 'Notification email sent successfully.' })
+      setAlert({ type: 'success', message: response?.message || 'Payment reminder sent.' })
       queryClient.invalidateQueries({ queryKey: ['system-payment-notifications'] })
     },
-    onError: (error) => setAlert({ type: 'error', message: error?.message || 'Failed to send notification email.' }),
+    onError: (error) => setAlert({ type: 'error', message: error?.message || 'Failed to send payment reminder.' }),
   })
 
   const documentSendMutation = useMutation({
@@ -145,7 +145,7 @@ const Notifications = () => {
   })
 
   const contactedMutation = useMutation({
-    mutationFn: ({ scheduleId }) => useFetchPost(`/notifications/payment-dues/${scheduleId}/contacted`, { message: 'Marked as contacted from System Notifications.' }, { confirmationHandled: 'compact' }),
+    mutationFn: ({ scheduleId }) => useFetchPost(`/notifications/payment-dues/${scheduleId}/contacted`, { message: 'Marked as contacted from Notices & Reminders.' }, { confirmationHandled: 'compact' }),
     onMutate: () => setAlert({ type: 'loading', message: 'Marking schedule as contacted...' }),
     onSuccess: (response) => {
       setAlert({ type: 'success', message: response?.message || 'Schedule marked as contacted.' })
@@ -155,6 +155,7 @@ const Notifications = () => {
   })
 
   const activeQuery = tab === 'payments' ? paymentQuery : documentQuery
+  const tabLabel = tab === 'payments' ? 'Payment Reminders' : 'Document Notices'
   const paymentNotifications = paymentQuery.data?.data?.notifications || []
   const paymentSummary = paymentQuery.data?.data?.summary || { total: 0, dueSoon: 0, overdue: 0, totalPaymentDue: 0, totalPenalty: 0 }
   const documentNotifications = documentQuery.data?.data?.notifications || []
@@ -196,16 +197,16 @@ const Notifications = () => {
   return (
     <main className="flex flex-col gap-6">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-        <PageHeader title="Notifications" description="Payment reminders and document status records across all lot projects." icon={FiBell} />
+        <PageHeader title="Notices & Reminders" description="Payment reminders and document status records across all lot projects." icon={FiBell} />
 
       </div>
 
       {alert ? <StatusAlert type={alert.type} message={alert.message} onClose={alert.type === 'loading' ? undefined : () => setAlert(null)} /> : null}
-      {activeQuery.isError ? <StatusAlert type="error" message={activeQuery.error?.message || 'Failed to load notifications.'} /> : null}
+      {activeQuery.isError ? <StatusAlert type="error" message={activeQuery.error?.message || `Failed to load ${tabLabel.toLowerCase()}.`} /> : null}
 
       <section className="inline-flex w-fit rounded-2xl border border-slate-200 bg-white p-1 shadow-sm">
-        <button type="button" onClick={() => changeTab('payments')} className={`inline-flex h-10 items-center gap-2 rounded-xl px-4 text-sm font-black ${tab === 'payments' ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-50'}`}><FiMail /> Payment Notifications</button>
-        <button type="button" onClick={() => changeTab('documents')} className={`inline-flex h-10 items-center gap-2 rounded-xl px-4 text-sm font-black ${tab === 'documents' ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-50'}`}><FiFileText /> Document Notifications</button>
+        <button type="button" onClick={() => changeTab('payments')} className={`inline-flex h-10 items-center gap-2 rounded-xl px-4 text-sm font-black ${tab === 'payments' ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-50'}`}><FiMail /> Payment Reminders</button>
+        <button type="button" onClick={() => changeTab('documents')} className={`inline-flex h-10 items-center gap-2 rounded-xl px-4 text-sm font-black ${tab === 'documents' ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-50'}`}><FiFileText /> Document Notices</button>
       </section>
 
       {tab === 'payments' ? (
@@ -229,7 +230,7 @@ const Notifications = () => {
       <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
         <div className="flex flex-col gap-4 border-b border-slate-200 p-5 lg:flex-row lg:items-center lg:justify-between">
           <div>
-            <h2 className="text-lg font-black text-slate-950">{tab === 'payments' ? 'Payment Notifications' : 'Document Notifications'}</h2>
+            <h2 className="text-lg font-black text-slate-950">{tabLabel}</h2>
             <p className="mt-1 text-sm font-semibold text-slate-500">{tab === 'payments' ? 'Send reminders for dues within 7 days and overdue schedules.' : 'Monitor all listing documents. Email actions include only client-responsibility documents that are missing or rejected.'}</p>
           </div>
           <div className="flex flex-col gap-3 sm:flex-row">
@@ -240,8 +241,8 @@ const Notifications = () => {
           </div>
         </div>
 
-        {activeQuery.isLoading ? <div className="flex min-h-[280px] items-center justify-center"><StatusAlert type="loading" message={`Loading ${tab === 'payments' ? 'payment' : 'document'} notifications...`} /></div> : records.length === 0 ? (
-          <div className="flex min-h-[280px] flex-col items-center justify-center p-8 text-center"><div className="flex h-14 w-14 items-center justify-center rounded-3xl bg-slate-100 text-slate-400">{tab === 'payments' ? <FiBell className="h-7 w-7" /> : <FiFileText className="h-7 w-7" />}</div><h3 className="mt-4 text-lg font-black text-slate-900">No {tab === 'payments' ? 'payment' : 'document'} notifications found</h3><p className="mt-2 text-sm font-semibold text-slate-500">Try another category or search.</p></div>
+        {activeQuery.isLoading ? <div className="flex min-h-[280px] items-center justify-center"><StatusAlert type="loading" message={`Loading ${tabLabel.toLowerCase()}...`} /></div> : records.length === 0 ? (
+          <div className="flex min-h-[280px] flex-col items-center justify-center p-8 text-center"><div className="flex h-14 w-14 items-center justify-center rounded-3xl bg-slate-100 text-slate-400">{tab === 'payments' ? <FiBell className="h-7 w-7" /> : <FiFileText className="h-7 w-7" />}</div><h3 className="mt-4 text-lg font-black text-slate-900">No {tabLabel.toLowerCase()} found</h3><p className="mt-2 text-sm font-semibold text-slate-500">Try another category or search.</p></div>
         ) : tab === 'payments' ? (
           <>
             <div className="overflow-x-auto"><table className="min-w-[1250px] w-full divide-y divide-slate-200 text-sm"><thead className="bg-slate-50"><tr>{['Project', 'Unit ID', 'Buyer', 'Email', 'Due Date', 'Description', 'Payment Due', 'Balance', 'Penalty', 'Status', 'Last Notice', 'Actions'].map((header) => <th key={header} className="px-4 py-3 text-left text-xs font-black uppercase tracking-wide text-slate-500">{header}</th>)}</tr></thead><tbody className="divide-y divide-slate-100">{paginatedRecords.map((item) => <tr key={item.scheduleId} className="align-top hover:bg-slate-50"><td className="px-4 py-4 font-black">{item.projectName}</td><td className="px-4 py-4">{item.listingPath ? <Link to={item.listingPath} className="font-black text-blue-700 hover:underline">{item.unitId}</Link> : <span className="font-black">{item.unitId}</span>}</td><td className="px-4 py-4 font-semibold text-slate-700">{item.buyerName}</td><td className="px-4 py-4 font-semibold text-slate-600">{item.buyerEmail || '-'}</td><td className="px-4 py-4 font-black">{item.dueDate}</td><td className="px-4 py-4 font-semibold text-slate-700">{item.description}</td><td className="px-4 py-4 font-black">{money(item.paymentDue)}</td><td className="px-4 py-4 font-black">{money(item.balance)}</td><td className="px-4 py-4 font-black text-red-700">{money(item.penaltyAmount)}</td><td className="px-4 py-4"><span className={`inline-flex rounded-full border px-3 py-1 text-xs font-black ${statusStyles[item.notificationType]}`}>{item.statusLabel}</span></td><td className="px-4 py-4"><span className={`inline-flex rounded-full border px-3 py-1 text-xs font-black ${statusStyles[item.lastNotificationStatus] || 'border-slate-200 bg-slate-50 text-slate-600'}`}>{getLastStatusLabel(item.lastNotificationStatus)}</span></td><td className="px-4 py-4"><div className="flex gap-2">{canManage ? <><button type="button" onClick={() => handleSend(item)} disabled={isBusy || !item.buyerEmail} className="inline-flex h-10 items-center gap-2 rounded-xl bg-blue-600 px-4 text-xs font-black text-white disabled:opacity-50"><FiMail /> Send</button><button type="button" onClick={() => handleContacted(item)} disabled={isBusy} className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 px-4 text-xs font-black text-slate-700 disabled:opacity-50"><FiUserCheck /> Contacted</button></> : <span className="text-xs font-semibold text-slate-400">View only</span>}</div></td></tr>)}</tbody></table></div>

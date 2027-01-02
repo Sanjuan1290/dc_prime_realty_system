@@ -95,6 +95,9 @@ const Projects = () => {
   const canEdit = hasPermission(user, PERMISSIONS.SYSTEM_PROJECTS_EDIT)
   const canDelete = hasPermission(user, PERMISSIONS.SYSTEM_PROJECTS_DELETE)
   const canMutate = canCreate || canEdit || canDelete
+  const canLoadDocuments = canCreate && hasPermission(user, PERMISSIONS.SYSTEM_DOCUMENTS_VIEW)
+  const canLoadTemplates = canCreate && hasPermission(user, PERMISSIONS.SYSTEM_DOCUMENT_TEMPLATES_VIEW)
+  const canOpenUnit = hasPermission(user, PERMISSIONS.LOT_LISTING_PROFILE_VIEW)
   const navigate = useNavigate()
   const queryClient = useQueryClient()
 
@@ -135,6 +138,7 @@ const Projects = () => {
   } = useQuery({
     queryKey: ['documents'],
     queryFn: () => useFetch('/documents/getDocuments'),
+    enabled: canLoadDocuments,
   })
 
   const {
@@ -145,6 +149,7 @@ const Projects = () => {
   } = useQuery({
     queryKey: ['templates'],
     queryFn: () => useFetch('/documents/getTemplates'),
+    enabled: canLoadTemplates,
   })
 
   const complianceByProjectId = useMemo(() => new Map(
@@ -201,9 +206,9 @@ const Projects = () => {
     [activeDocumentProjectId, paginatedDocumentUnits]
   )
 
-  const documents = documentsResponse?.documents || []
-  const templates = templatesResponse?.templates || []
-  const templateDocuments = templatesResponse?.template_documents || []
+  const documents = canLoadDocuments ? documentsResponse?.documents || [] : []
+  const templates = canLoadTemplates ? templatesResponse?.templates || [] : []
+  const templateDocuments = canLoadTemplates ? templatesResponse?.template_documents || [] : []
 
   const addProjectMutation = useMutation({
     mutationFn: ({ payload, reviewData }) => useFetchPost('/projects/lot-projects', payload, {
@@ -375,14 +380,14 @@ const Projects = () => {
         />
       ) : null}
 
-      {isDocumentsError ? (
+      {canLoadDocuments && isDocumentsError && documentsError?.status !== 403 ? (
         <StatusAlert
           type="warning"
           message={documentsError?.message || 'Failed to load document library.'}
         />
       ) : null}
 
-      {isTemplatesError ? (
+      {canLoadTemplates && isTemplatesError && templatesError?.status !== 403 ? (
         <StatusAlert
           type="warning"
           message={templatesError?.message || 'Failed to load document templates.'}
@@ -638,7 +643,7 @@ const Projects = () => {
 
         <div className="mt-5 overflow-x-auto rounded-2xl border border-slate-200">
           <table className="min-w-[1180px] w-full divide-y divide-slate-200 text-sm">
-            <thead className="bg-slate-50"><tr>{['Project', 'Unit', 'Buyer', 'Status', 'Submitted / Total', 'Approved', 'Awaiting Approval', 'Pending Required', 'Progress', 'Action'].map((head) => <th key={head} className="px-4 py-3 text-left text-xs font-black uppercase tracking-wide text-slate-500">{head}</th>)}</tr></thead>
+            <thead className="bg-slate-50"><tr>{['Project', 'Unit', 'Buyer', 'Status', 'Submitted / Total', 'Approved', 'Awaiting Approval', 'Pending Required', 'Progress', ...(canOpenUnit ? ['Action'] : [])].map((head) => <th key={head} className="px-4 py-3 text-left text-xs font-black uppercase tracking-wide text-slate-500">{head}</th>)}</tr></thead>
             <tbody className="divide-y divide-slate-100">
               {paginatedDocumentUnits.length ? paginatedDocumentUnits.map((unit) => (
                 <tr key={`${unit.projectId}-${unit.listingId}`} className="hover:bg-slate-50">
@@ -651,9 +656,9 @@ const Projects = () => {
                   <td className="px-4 py-4 font-semibold text-amber-700">{unit.awaitingApprovalDocuments}</td>
                   <td className="px-4 py-4 font-semibold text-red-700">{unit.pendingRequiredDocuments}</td>
                   <td className="px-4 py-4"><div className="flex items-center gap-2"><div className="h-2 w-24 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-blue-600" style={{ width: `${Math.min(Number(unit.completionPercentage || 0), 100)}%` }} /></div><span className="text-xs font-black text-slate-600">{Number(unit.completionPercentage || 0).toFixed(0)}%</span></div></td>
-                  <td className="px-4 py-4"><button type="button" onClick={() => navigate(`/portal/lot-projects/${unit.projectSlug}/listings/${unit.listingId}`)} className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-black text-slate-700 hover:bg-slate-50"><FiEye /> Open</button></td>
+                  {canOpenUnit ? <td className="px-4 py-4"><button type="button" onClick={() => navigate(`/portal/lot-projects/${unit.projectSlug}/listings/${unit.listingId}`)} className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-black text-slate-700 hover:bg-slate-50"><FiEye /> Open</button></td> : null}
                 </tr>
-              )) : <tr><td colSpan={10} className="px-4 py-10 text-center font-semibold text-slate-500">No incomplete unit document records for the selected project scope.</td></tr>}
+              )) : <tr><td colSpan={canOpenUnit ? 10 : 9} className="px-4 py-10 text-center font-semibold text-slate-500">No incomplete unit document records for the selected project scope.</td></tr>}
             </tbody>
           </table>
         </div>

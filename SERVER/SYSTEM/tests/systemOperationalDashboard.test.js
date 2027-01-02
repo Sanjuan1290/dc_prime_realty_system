@@ -15,7 +15,8 @@ const projectsRouter = read('SERVER/SYSTEM/routers/System/projects.routers.js')
 
 test('System Dashboard is operational instead of financial reporting', () => {
   assert.match(dashboard, /PageHeader[\s\S]*title="Dashboard"/)
-  assert.match(dashboard, /Notifications/)
+  assert.match(dashboard, /label="Notices & Reminders"/)
+  assert.match(dashboard, /title: 'Notices & Reminders'/)
   assert.match(dashboard, /Active Projects/)
   assert.match(dashboard, /Units On Hold/)
   assert.match(dashboard, /Pending Cancellations/)

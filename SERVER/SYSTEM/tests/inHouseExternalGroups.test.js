@@ -73,7 +73,7 @@ test('Accredited Sellers owns In-House and External Network navigation', async (
   // System Users must not offer direct seller creation; a role-specific
   // deactivation guard may legitimately reference seller role identifiers.
   assert.doesNotMatch(users, /<option value="(?:division_manager|sales_director|unit_manager|sales_agent|external_group)"/);
-  assert.match(users, /!\['division_manager','sales_director','unit_manager'\]\.includes\(user\.role\)/);
+  assert.match(users, /!\['division_manager',\s*'sales_director',\s*'unit_manager'\]\.includes\(user\.role\)/);
   assert.match(accredited, /to=\{`\$\{roleBasePath\}\/accredited\/groups\/in-house`\}[\s\S]*?In-House Networks[\s\S]*?<\/NavLink>/);
   assert.match(accredited, /to=\{`\$\{roleBasePath\}\/accredited\/groups\/external`\}[\s\S]*?External Networks[\s\S]*?<\/NavLink>/);
   assert.match(app, /accredited\/groups\/in-house/);

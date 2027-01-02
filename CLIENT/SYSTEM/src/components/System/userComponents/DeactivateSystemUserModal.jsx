@@ -5,8 +5,9 @@ import StatusAlert from '../../Shared/StatusAlert'
 import { useFetchPatch, useFetchPost } from '../../../utils/useFetch'
 
 const inputClass = 'h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 outline-none disabled:bg-slate-100'
-const DeactivateSystemUserModal = ({ user, onClose, onSaved }) => {
+const DeactivateSystemUserModal = ({ user, onClose, onSaved, onContinue }) => {
   const sellerConfirmation = user.role === 'sales_agent'
+  const title = onContinue ? 'Change Position' : sellerConfirmation ? 'Deactivate Sales Agent' : 'Deactivate Account'
   const [reason, setReason] = useState('')
   const [password, setPassword] = useState('')
   const [verificationId, setVerificationId] = useState(null)
@@ -24,7 +25,15 @@ const DeactivateSystemUserModal = ({ user, onClose, onSaved }) => {
       reason: reason.trim(), ...(sellerConfirmation ? { confirmDeactivation: true } : { verificationId, code }),
     }, { confirmationHandled: 'compact' }),
     onMutate: () => setAlert({ type: 'loading', message: 'Deactivating account...' }),
-    onSuccess: result => { onSaved?.(result.message || 'Account deactivated.'); onClose?.() },
+    onSuccess: result => {
+      const message = result.message || 'Account deactivated.'
+      if (onContinue) {
+        onContinue(message)
+        return
+      }
+      onSaved?.(message)
+      onClose?.()
+    },
     onError: error => setAlert({ type: 'error', message: error.message }),
   })
   const busy = sendCodeMutation.isPending || mutation.isPending
@@ -39,14 +48,14 @@ const DeactivateSystemUserModal = ({ user, onClose, onSaved }) => {
     if (!/^\d{6}$/.test(code)) return setAlert({ type: 'error', message: 'Enter the 6-digit email code.' })
     mutation.mutate()
   }
-  return <div role="dialog" aria-modal="true" aria-label="Deactivate Account" className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/55 p-4">
+  return <div role="dialog" aria-modal="true" aria-label={title} className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/55 p-4">
     <div className="w-full max-w-xl rounded-3xl bg-white shadow-2xl">
-      <div className="border-b p-5"><h2 className="text-xl font-black">Deactivate {sellerConfirmation ? 'Sales Agent' : 'Account'}</h2><p className="mt-1 text-sm text-slate-500">{user.account_code || user.email}</p></div>
+      <div className="border-b p-5"><h2 className="text-xl font-black">{title}</h2><p className="mt-1 text-sm text-slate-500">{user.account_code || user.email}</p></div>
       <form onSubmit={submit} className="grid gap-5 p-5">
         {alert ? <StatusAlert type={alert.type} message={alert.message} onClose={alert.type === 'loading' ? undefined : () => setAlert(null)} /> : null}
         <div className="flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm font-semibold leading-6 text-amber-950">
           <FiAlertTriangle className="mt-1 shrink-0" />
-          <span>{sellerConfirmation
+          <span>{onContinue ? 'First, verify deactivation of the current account. This ends its sessions and blocks sign-in. Then you can create a replacement account and select the new role.' : sellerConfirmation
             ? "This prevents future reservations and ends the seller's active login sessions. Previous sales and commissions remain unchanged."
             : "This ends the user's active sessions and blocks sign-in until an administrator reactivates the account."}</span>
         </div>

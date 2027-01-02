@@ -2,7 +2,7 @@ const labels = {
   dashboard:'Dashboard', reports:'Reports', projects:'Projects', 'lot-projects':'Lot Projects', 'house-lot-projects':'House & Lot Projects',
   listings:'Listings / Units', 'bulk-edit':'Bulk Edit Listings', 'payments-audit':'Payments Audit', commissions:'Commissions', settings:'Settings',
   'company-finances':'Company Finances', accredited:'Accredited Sellers', 'seller-groups':'Seller Networks', documents:'Documents',
-  'document-templates':'Document Templates', users:'Users', notifications:'Notifications', 'audit-logs':'Audit Logs', 'review-center':'Review Center',
+  'document-templates':'Document Templates', users:'Users', notifications:'Notices & Reminders', 'audit-logs':'Audit Logs', 'review-center':'Review Center',
   reviews:'Review Details', 'access-control':'Access Control', 'data-integrity':'Data Integrity', 'proof-of-income':'Proof of Income', accounts:'Buyer Account',
 }
 export const listingTabLabels = {unit:'Unit & Status',client:'Client Profile',payments:'Payments & SOA',documents:'Documents',printouts:'Printouts'}

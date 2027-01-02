@@ -17,6 +17,7 @@ import { hasPermission, PERMISSIONS } from "../../config/permissions";
 const Document = () => {
   const { data: currentUserData } = useCurrentUser();
   const user = currentUserData?.user;
+  const canViewTemplates = hasPermission(user, PERMISSIONS.SYSTEM_DOCUMENT_TEMPLATES_VIEW);
   const canCreateDocument = hasPermission(user, PERMISSIONS.SYSTEM_DOCUMENTS_CREATE);
   const canEditDocument = hasPermission(user, PERMISSIONS.SYSTEM_DOCUMENTS_EDIT);
   const canDeleteDocument = hasPermission(user, PERMISSIONS.SYSTEM_DOCUMENTS_DELETE);
@@ -50,15 +51,17 @@ const Document = () => {
   } = useQuery({
     queryKey: ["templates"],
     queryFn: () => useFetch("/documents/getTemplates"),
+    enabled: canViewTemplates,
   });
 
   const documents = documentsData?.documents || [];
-  const templates = templateData?.templates || [];
-  const templateDocuments = templateData?.template_documents || [];
+  const templates = canViewTemplates ? templateData?.templates || [] : [];
+  const templateDocuments = canViewTemplates ? templateData?.template_documents || [] : [];
+  const showTemplateError = canViewTemplates && isTemplatesError && templatesError?.status !== 403;
 
   const isInitialLoading = isDocumentsLoading || isTemplatesLoading;
-  const isRefreshing = !isInitialLoading && (isDocumentsFetching || isTemplatesFetching);
-  const loadError = documentsError?.message || templatesError?.message || "Failed to load document records.";
+  const isRefreshing = !isInitialLoading && (isDocumentsFetching || (canViewTemplates && isTemplatesFetching));
+  const loadError = documentsError?.message || (showTemplateError && templatesError?.message) || "Failed to load document records.";
 
   const libraryDocumentsCount = documents.length;
   const activeDocumentsCount = documents.filter((document) => document.document_status === "active").length;
@@ -86,11 +89,11 @@ const Document = () => {
         ) : null}
       </div>
 
-      {!canMutate ? <ReadOnlyNotice message="This account has view-only document and template access." /> : null}
+      {!canMutate ? <ReadOnlyNotice message="This account has view-only document access." /> : null}
       {alert ? <StatusAlert type={alert.type} message={alert.message} onClose={() => setAlert(null)} /> : null}
       {isInitialLoading ? <StatusAlert type="loading" message="Loading document records..." /> : null}
       {isRefreshing ? <StatusAlert type="info" message="Refreshing document records..." /> : null}
-      {isDocumentsError || isTemplatesError ? <StatusAlert type="error" message={loadError} /> : null}
+      {isDocumentsError || showTemplateError ? <StatusAlert type="error" message={loadError} /> : null}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div className="flex min-h-[130px] flex-col justify-between rounded-2xl border border-gray-200 bg-white p-5 shadow-sm transition hover:shadow-md">
@@ -101,17 +104,17 @@ const Document = () => {
           <h4 className="text-sm font-semibold text-gray-500">Active Documents</h4>
           <p className="text-3xl font-bold text-gray-900">{activeDocumentsCount}</p>
         </div>
-        <div className="flex min-h-[130px] flex-col justify-between rounded-2xl border border-gray-200 bg-white p-5 shadow-sm transition hover:shadow-md">
+        {canViewTemplates ? <><div className="flex min-h-[130px] flex-col justify-between rounded-2xl border border-gray-200 bg-white p-5 shadow-sm transition hover:shadow-md">
           <h4 className="text-sm font-semibold text-gray-500">Templates</h4>
           <p className="text-3xl font-bold text-gray-900">{templatesCount}</p>
         </div>
         <div className="flex min-h-[130px] flex-col justify-between rounded-2xl border border-gray-200 bg-white p-5 shadow-sm transition hover:shadow-md">
           <h4 className="text-sm font-semibold text-gray-500">Active Templates</h4>
           <p className="text-3xl font-bold text-gray-900">{activeTemplatesCount}</p>
-        </div>
+        </div></> : null}
       </div>
 
-      <DocumentTemplates templates={templates} templateDocuments={templateDocuments} onEditTemplate={setSelectedTemplate} canEdit={canEditTemplate} canDelete={canDeleteTemplate} />
+      {canViewTemplates ? <DocumentTemplates templates={templates} templateDocuments={templateDocuments} onEditTemplate={setSelectedTemplate} canEdit={canEditTemplate} canDelete={canDeleteTemplate} /> : null}
       <Document_Library documents={documents} onEditDocument={setSelectedDocument} canEdit={canEditDocument} canDelete={canDeleteDocument} />
 
       {showAddTemplateModal && canCreateTemplate ? (
@@ -119,7 +122,7 @@ const Document = () => {
       ) : null}
       {showAddDocumentModal && canCreateDocument ? <AddDocument setShowAddDocumentModal={setShowAddDocumentModal} onSaved={handleSaved} /> : null}
       {selectedDocument && canEditDocument ? <EditDocument document={selectedDocument} onClose={() => setSelectedDocument(null)} onSaved={handleSaved} /> : null}
-      {selectedTemplate && canEditTemplate ? (
+      {selectedTemplate && canViewTemplates && canEditTemplate ? (
         <EditDocumentTemplate
           template={selectedTemplate}
           documents={documents}

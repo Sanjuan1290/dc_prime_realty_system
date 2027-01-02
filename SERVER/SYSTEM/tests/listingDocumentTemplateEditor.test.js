@@ -26,11 +26,13 @@ test('new listing and existing listing document editors both receive template da
   const documents = readClient('components/Lot_Projects/ListingProfileComponents/Documents/Documents.jsx');
 
   assert.match(listings, /useFetch\('\/documents\/getTemplates'\)/);
-  assert.match(listings, /documentTemplates=\{templatesData\?\.templates \|\| \[\]\}/);
-  assert.match(listings, /templateDocuments=\{templatesData\?\.template_documents \|\| \[\]\}/);
+  assert.match(listings, /enabled: canCreate && canViewDocumentTemplates/);
+  assert.match(listings, /documentTemplates=\{canViewDocumentTemplates \? templatesData\?\.templates \|\| \[\] : \[\]\}/);
+  assert.match(listings, /templateDocuments=\{canViewDocumentTemplates \? templatesData\?\.template_documents \|\| \[\] : \[\]\}/);
   assert.match(addListing, /documentTemplates=\{documentTemplates\}/);
   assert.match(addListing, /templateDocuments=\{templateDocuments\}/);
   assert.match(profile, /documentTemplates=\{documentTemplates\}/);
+  assert.match(profile, /enabled: !readOnly && canViewDocumentTemplates/);
   assert.match(profile, /templateDocuments=\{templateDocuments\}/);
   assert.match(documents, /title="Edit Document Requirements"/);
   assert.match(documents, /documentTemplates=\{documentTemplates\}/);

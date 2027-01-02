@@ -132,6 +132,7 @@ const ListingProfile = () => {
   const canUsePrintouts = hasPermission(user, PERMISSIONS.LOT_PRINTOUTS_USE)
   const canViewCommissions = hasPermission(user, PERMISSIONS.LOT_COMMISSIONS_VIEW)
   const canViewSystemDocuments = hasPermission(user, PERMISSIONS.SYSTEM_DOCUMENTS_VIEW)
+  const canViewDocumentTemplates = hasPermission(user, PERMISSIONS.SYSTEM_DOCUMENT_TEMPLATES_VIEW)
   const canAdjustCommission = hasPermission(user, PERMISSIONS.LOT_COMMISSIONS_ADJUST)
   const canChangeAssignedSeller = hasPermission(user, PERMISSIONS.LOT_ASSIGNED_SELLER_EDIT)
   const canManageCancellation = hasPermission(user, PERMISSIONS.LOT_CANCELLATIONS_MANAGE)
@@ -291,16 +292,16 @@ const ListingProfile = () => {
   const reserveTemplatesQuery = useQuery({
     queryKey: ['document-templates'],
     queryFn: () => useFetch('/documents/getTemplates'),
-    enabled: !readOnly && canViewSystemDocuments && (showReserveModal || (activeTab === 'documents' && canViewBuyerDocuments)),
+    enabled: !readOnly && canViewDocumentTemplates && (showReserveModal || (activeTab === 'documents' && canViewBuyerDocuments)),
     staleTime: 1000 * 60 * 5,
   })
 
-  const documentTemplates = reserveTemplatesQuery.data?.templates || []
-  const templateDocuments = reserveTemplatesQuery.data?.template_documents || []
+  const documentTemplates = canViewDocumentTemplates ? reserveTemplatesQuery.data?.templates || [] : []
+  const templateDocuments = canViewDocumentTemplates ? reserveTemplatesQuery.data?.template_documents || [] : []
 
   const documentLibrary = useMemo(
     () =>
-      (reserveDocumentsQuery.data?.documents || []).map((document) => ({
+      (canViewSystemDocuments ? reserveDocumentsQuery.data?.documents || [] : []).map((document) => ({
         id: document.document_id,
         document_id: document.document_id,
         name: document.document_name,
@@ -308,7 +309,7 @@ const ListingProfile = () => {
         requirement: document.document_is_required ? 'required' : 'optional',
         status: document.document_status || 'active',
       })),
-    [reserveDocumentsQuery.data]
+    [canViewSystemDocuments, reserveDocumentsQuery.data]
   )
 
   const paymentListing = useMemo(

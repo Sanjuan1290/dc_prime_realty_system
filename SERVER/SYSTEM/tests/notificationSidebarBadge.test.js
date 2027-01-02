@@ -23,11 +23,11 @@ test('notification badge counts payment notices plus document records that need 
   assert.match(hook, /useAvailablePoll\(systemAvailability, 60_000\)/)
 })
 
-test('super admin and admin sidebars display the live Notifications badge only when there are pending items', () => {
+test('super admin and admin sidebars display the Notices & Reminders badge only when there are pending items', () => {
   for (const file of ['CLIENT/SYSTEM/src/layout/SystemLayout.jsx', 'CLIENT/SYSTEM/src/layout/adminLayout.jsx']) {
     const source = read(file)
     assert.match(source, /useNotificationBadge/)
-    assert.match(source, /label: ['\"]Notifications['\"][^\n]*badge: notificationCount/)
+    assert.match(source, /label: ['\"]Notices & Reminders['\"][^\n]*badge: notificationCount/)
     assert.match(source, /Number\(item\.badge \|\| 0\) > 0/)
     assert.match(source, /99\+/)
   }

@@ -75,8 +75,12 @@ test('new account codes are rebuilt from insertId and system-role changes do not
 });
 
 test('position changes use deactivate-old plus create-new instead of same-account role history', () => {
+  const positionModal = read('CLIENT/SYSTEM/src/components/System/userComponents/ChangePositionModal.jsx');
   assert.match(usersController, /Deactivate the old account and create a new account for the new role/);
-  assert.doesNotMatch(usersPage, /Change Position|ChangePositionModal/);
+  assert.match(usersPage, /<ChangePositionModal/);
+  assert.match(positionModal, /<DeactivateSystemUserModal[\s\S]*onContinue/);
+  assert.match(positionModal, /<CreateSystemUserModal previousAccount=\{user\}/);
+  assert.doesNotMatch(positionModal, /change-position\//);
 });
 
 test('create-user UI describes account-code format while login remains email-only', () => {

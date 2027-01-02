@@ -18,6 +18,8 @@ import StatusAlert from '../../components/Shared/StatusAlert'
 import ProjectDetailsModal from '../../components/Lot_Projects/DashboardComponents/ProjectDetailsModal/ProjectDetailsModal'
 import EditProjectModal from '../../components/Lot_Projects/DashboardComponents/EditProjectModal/EditProjectModal'
 import { useFetch, useFetchPut, getDoubleCheckNotice } from '../../utils/useFetch'
+import useCurrentUser from '../../utils/useCurrentUser'
+import { hasPermission, PERMISSIONS } from '../../config/permissions'
 
 const money = (value) => new Intl.NumberFormat('en-PH', {
   style: 'currency',
@@ -114,6 +116,11 @@ const toProjectView = (project = {}) => ({
 
 const Dashboard = () => {
   const { projectSlug } = useParams()
+  const { data: currentUserData } = useCurrentUser()
+  const user = currentUserData?.user
+  const canEditProject = hasPermission(user, PERMISSIONS.SYSTEM_PROJECTS_EDIT)
+  const canLoadDocuments = canEditProject && hasPermission(user, PERMISSIONS.SYSTEM_DOCUMENTS_VIEW)
+  const canLoadTemplates = canEditProject && hasPermission(user, PERMISSIONS.SYSTEM_DOCUMENT_TEMPLATES_VIEW)
   const navigate = useNavigate()
   const basePath = `/portal/lot-projects/${projectSlug}`
   const queryClient = useQueryClient()
@@ -138,11 +145,13 @@ const Dashboard = () => {
   const { data: documentsData, isLoading: isDocumentsLoading } = useQuery({
     queryKey: ['documents'],
     queryFn: () => useFetch('/documents/getDocuments'),
+    enabled: canLoadDocuments,
   })
 
   const { data: templatesData, isLoading: isTemplatesLoading } = useQuery({
     queryKey: ['templates'],
     queryFn: () => useFetch('/documents/getTemplates'),
+    enabled: canLoadTemplates,
   })
 
   const updateProjectMutation = useMutation({
@@ -202,7 +211,7 @@ const Dashboard = () => {
         />
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={() => setShowDetails(true)} className="inline-flex h-11 items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 text-sm font-black text-slate-700 shadow-sm transition hover:bg-slate-50"><FiEye className="h-4 w-4" />View Details</button>
-          <button type="button" onClick={() => setShowEdit(true)} disabled={isDocumentsLoading || isTemplatesLoading} className="inline-flex h-11 items-center justify-center gap-2 rounded-2xl bg-blue-600 px-4 text-sm font-black text-white shadow-sm transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-blue-300"><FiEdit3 className="h-4 w-4" />Edit Project</button>
+          {canEditProject ? <button type="button" onClick={() => setShowEdit(true)} disabled={isDocumentsLoading || isTemplatesLoading} className="inline-flex h-11 items-center justify-center gap-2 rounded-2xl bg-blue-600 px-4 text-sm font-black text-white shadow-sm transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-blue-300"><FiEdit3 className="h-4 w-4" />Edit Project</button> : null}
 
         </div>
       </section>
@@ -306,8 +315,8 @@ const Dashboard = () => {
         </div>
       </section>
 
-      {showDetails ? <ProjectDetailsModal project={project} onClose={() => setShowDetails(false)} onEdit={() => { setShowDetails(false); setShowEdit(true) }} onGoListings={() => { setShowDetails(false); navigate(`${basePath}/listings`) }} /> : null}
-      {showEdit ? <EditProjectModal project={project} documents={documentsData?.documents || []} templates={templatesData?.templates || []} templateDocuments={templatesData?.template_documents || []} onClose={() => setShowEdit(false)} onSave={handleSaveProject} isSaving={updateProjectMutation.isPending} /> : null}
+      {showDetails ? <ProjectDetailsModal project={project} onClose={() => setShowDetails(false)} onEdit={canEditProject ? () => { setShowDetails(false); setShowEdit(true) } : undefined} onGoListings={() => { setShowDetails(false); navigate(`${basePath}/listings`) }} /> : null}
+      {showEdit && canEditProject ? <EditProjectModal project={project} documents={canLoadDocuments ? documentsData?.documents || [] : []} templates={canLoadTemplates ? templatesData?.templates || [] : []} templateDocuments={canLoadTemplates ? templatesData?.template_documents || [] : []} onClose={() => setShowEdit(false)} onSave={handleSaveProject} isSaving={updateProjectMutation.isPending} /> : null}
     </main>
   )
 }

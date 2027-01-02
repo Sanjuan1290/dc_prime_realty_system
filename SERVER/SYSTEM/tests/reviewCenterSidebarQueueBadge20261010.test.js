@@ -34,7 +34,7 @@ test('sidebar shows the review count beside Review Center with a meaningful labe
   assert.match(layout, /item\.pathname === 'review-center' \? 'bg-blue-600' : 'bg-red-500'/);
   assert.match(layout, /Number\(item\.badge\) > 99 \? '99\+' : item\.badge/);
   assert.match(layout, /Number\(item\.badge \|\| 0\) > 0/);
-  assert.match(layout, /label: "Notifications"[^\n]*badge: notificationCount/);
+  assert.match(layout, /label: "Notices & Reminders"[^\n]*badge: notificationCount/);
 });
 
 test('the backend applies per-role review scopes, including the heads department and project restrictions', () => {

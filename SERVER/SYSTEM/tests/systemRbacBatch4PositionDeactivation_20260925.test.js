@@ -33,7 +33,9 @@ test('system-user positions are immutable and changing position requires a new a
   assert.doesNotMatch(usersRouter, /change-position/);
   assert.match(usersController, /SYSTEM_ROLE_IMMUTABLE/);
   assert.match(usersController, /Deactivate the old account and create a new account for the new role/);
-  assert.doesNotMatch(usersPage, /Change Position|ChangePositionModal/);
+  assert.match(usersPage, /canChangePosition = \(target\) => canCreate && canDeactivate && canManageTarget\(target\)/);
+  assert.match(usersPage, /Number\(target\.id\) !== Number\(actor\.id\)/);
+  assert.match(usersPage, /modal === 'position' && selectedUser && canChangePosition\(selectedUser\)/);
 });
 
 test('deactivation is owner-controlled, verified, and explicitly reversible by an owner administrator', () => {

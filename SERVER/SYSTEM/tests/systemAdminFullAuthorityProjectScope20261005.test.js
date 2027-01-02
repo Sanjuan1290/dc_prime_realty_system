@@ -67,7 +67,7 @@ test('Super Admin, System Admin and Auditor are always scoped to All Projects', 
   assert.doesNotMatch(usersController, /changeUserPosition|forcedAllProjects[\s\S]*newRole/);
   assert.match(clientPermissions, /\['super_admin', 'system_admin', 'auditor'\]\.includes\(user\.role\)/);
   assert.match(createSystemUser, /GLOBAL_PROJECT_ROLES = \['super_admin', 'system_admin', 'auditor'\]/);
-  assert.match(usersPage, /\['super_admin','system_admin','auditor'\]\.includes\(user\.role\)/);
+  assert.match(usersPage, /\['super_admin',\s*'system_admin',\s*'auditor'\]\.includes\(user\.role\)/);
 });
 
 

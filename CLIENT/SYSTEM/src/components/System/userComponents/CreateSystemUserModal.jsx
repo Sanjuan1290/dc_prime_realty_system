@@ -8,7 +8,7 @@ import AdminProjectAccessFields from './AdminProjectAccessFields'
 import PermissionMatrix from './PermissionMatrix'
 import { DEPARTMENT_PRIORITY_GROUPS, getRoleDepartment } from '../../../utils/permissionMeta'
 
-const initial = { first_name: '', middle_name: '', last_name: '', email: '', contact_no: '', tin_no: '', prc_no: '', address: '', role: 'marketing_staff', status: 'active' }
+const personalFields = ['first_name', 'middle_name', 'last_name', 'email', 'contact_no', 'tin_no', 'prc_no', 'address']
 const steps = ['Personal Information', 'Role & Account Code', 'Permissions', 'Project Access', 'Final Review']
 // Super Admin and System Admin are owner-level: full access, all projects.
 // Auditor is global (all projects) but uses the normal permission grid.
@@ -19,11 +19,15 @@ const sameSet = (left = [], right = []) => {
   return new Set(left).size === rightSet.size && left.every((key) => rightSet.has(key))
 }
 
-const CreateSystemUserModal = ({ onClose, onSaved }) => {
+const CreateSystemUserModal = ({ previousAccount, onClose, onSaved }) => {
   const { data: me } = useCurrentUser()
   const actorRole = me?.user?.role
   const canCreateSystemUsers = ['super_admin', 'system_admin'].includes(actorRole)
-  const [form, setForm] = useState(initial)
+  const [form, setForm] = useState(() => ({
+    ...Object.fromEntries(personalFields.map(field => [field, previousAccount?.[field] || ''])),
+    role: previousAccount ? '' : 'marketing_staff',
+    status: 'active',
+  }))
   const [allProjects, setAllProjects] = useState(false)
   const [projectIds, setProjectIds] = useState([])
   const [permissions, setPermissions] = useState([])
@@ -31,7 +35,8 @@ const CreateSystemUserModal = ({ onClose, onSaved }) => {
   const [step, setStep] = useState(0)
   const [alert, setAlert] = useState(null)
 
-  const allowedRoles = useMemo(() => actorRole === 'super_admin' ? SYSTEM_USER_ROLES : SYSTEM_ADMIN_MANAGEABLE_ROLES, [actorRole])
+  const allowedRoles = (actorRole === 'super_admin' ? SYSTEM_USER_ROLES : SYSTEM_ADMIN_MANAGEABLE_ROLES)
+    .filter(role => !previousAccount || role !== previousAccount.role)
   const { data: roleData, isLoading: roleDataLoading, error: roleDataError } = useQuery({
     queryKey: ['role-access-defaults'],
     queryFn: () => useFetch('/user/access-control/roles'),
@@ -40,7 +45,7 @@ const CreateSystemUserModal = ({ onClose, onSaved }) => {
   const { data: projectData, isLoading: projectsLoading, error: projectsError } = useQuery({
     queryKey: ['lot-project-options'],
     queryFn: () => useFetch('/projects/lot-projects/options'),
-    enabled: canCreateSystemUsers && !GLOBAL_PROJECT_ROLES.includes(form.role),
+    enabled: canCreateSystemUsers && Boolean(form.role) && !GLOBAL_PROJECT_ROLES.includes(form.role),
   })
   const { data: accountCodePreview, isFetching: previewLoading } = useQuery({
     queryKey: ['system-account-code-preview', form.role],
@@ -128,6 +133,10 @@ const CreateSystemUserModal = ({ onClose, onSaved }) => {
       setAlert({ type: 'error', message: 'First name, last name, and email are required.' })
       return false
     }
+    if (step === 1 && !allowedRoles.includes(form.role)) {
+      setAlert({ type: 'error', message: 'Select a role for the new account.' })
+      return false
+    }
     if (step === 1 && !FULL_ACCESS_ROLES.includes(form.role) && !roleData?.defaults?.[form.role]) {
       setAlert({ type: 'error', message: roleDataLoading ? 'Role default permissions are still loading. Try again in a moment.' : (roleDataError?.message || `Role default permissions for ${ROLE_LABELS[form.role] || form.role} could not be loaded.`) })
       return false
@@ -178,7 +187,10 @@ const CreateSystemUserModal = ({ onClose, onSaved }) => {
     <div className="fixed inset-0 z-[80] overflow-y-auto bg-slate-950/50 p-4">
       <div role="dialog" aria-modal="true" aria-labelledby="create-system-user-title" className="mx-auto my-6 max-w-6xl rounded-3xl bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-200 p-5">
-          <div><h2 id="create-system-user-title" className="text-xl font-black">Create System User</h2><p className="text-sm text-slate-500">Create the account from role defaults, then customize its authoritative permissions and project scope.</p></div>
+          <div>
+            <h2 id="create-system-user-title" className="text-xl font-black">{previousAccount ? 'Create Replacement Account' : 'Create System User'}</h2>
+            <p className="text-sm text-slate-500">{previousAccount ? `Use the saved details from ${previousAccount.account_code || previousAccount.email} and choose the new role.` : 'Create the account from role defaults, then customize its permissions and project scope.'}</p>
+          </div>
           <button type="button" onClick={onClose} aria-label="Close create system user" className="shrink-0 rounded-xl px-3 py-2 font-black text-slate-500">✕</button>
         </div>
 
@@ -213,14 +225,15 @@ const CreateSystemUserModal = ({ onClose, onSaved }) => {
               <label className="grid gap-1.5 text-sm font-bold text-slate-700">
                 Role *
                 <select value={form.role} onChange={(e) => changeRole(e.target.value)} className="h-11 rounded-xl border border-slate-200 px-3">
+                  {previousAccount ? <option value="" disabled>Select new role</option> : null}
                   {allowedRoles.map((role) => <option key={role} value={role}>{ROLE_LABELS[role] || role}</option>)}
                 </select>
               </label>
-              <div className="rounded-2xl border border-blue-200 bg-blue-50 p-5">
+              {form.role ? <div className="rounded-2xl border border-blue-200 bg-blue-50 p-5">
                 <p className="text-xs font-black uppercase tracking-wide text-blue-500">Account Code Preview</p>
                 <p className="mt-2 font-mono text-2xl font-black text-blue-950">{previewLoading ? 'Generating…' : accountCodePreview?.account_code || 'Generating preview…'}</p>
                 <p className="mt-2 text-xs font-semibold text-blue-700">Account codes use only the role abbreviation plus the Users table ID. Example: user ID 2 with the Sales role becomes SS-00002. The preview uses the database's current next user ID; the final code is rebuilt from the actual ID when the account is created.</p>
-              </div>
+              </div> : null}
               {FULL_ACCESS_ROLES.includes(form.role) ? <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-bold text-emerald-800">{ROLE_LABELS[form.role]} always has Full System Access, All Projects, and every permission.{form.role === 'system_admin' ? ' Only Super Admin can create or manage System Admin accounts.' : ''}</div> : null}
             </section>
           ) : null}
