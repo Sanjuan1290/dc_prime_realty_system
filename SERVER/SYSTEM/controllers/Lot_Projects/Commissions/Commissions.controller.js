@@ -151,6 +151,13 @@ const isExternalCommissionRow = (row = {}) =>
   String(row.commission_role || row.rawRole || '').trim().toLowerCase() === 'external_group'
   || String(row.seller_group_type || row.sellerGroupType || '').trim().toLowerCase() === 'external';
 
+const commissionNetworkType = (row) => {
+  const role = String(row.commission_role || '').trim().toLowerCase();
+  if (role === 'external_group') return 'external';
+  if (['sales_agent', 'unit_manager', 'sales_director', 'division_manager'].includes(role)) return 'in_house';
+  return row.seller_group_type || null;
+};
+
 const hasExternalAgentReceiptSchema = async (connection) =>
   (await columnExists(connection, 'lot_project_commission_releases', 'external_agent_receipt_status'))
   && (await columnExists(connection, 'lot_project_commission_releases', 'external_receipt_hold_source_release_id'));
@@ -391,6 +398,7 @@ const mapCommissionRow = (row = {}, releases = [], releaseDateInfo = {}, package
     sellerGroup: row.seller_group_name_snapshot || row.seller_group_name || '-',
     sellerGroupId: Number(row.current_seller_group_id || 0) || null,
     sellerGroupType: row.seller_group_type || (String(row.commission_role || '').toLowerCase() === 'external_group' ? 'external' : 'in_house'),
+    networkType: commissionNetworkType(row),
     isExternalGroup: isExternalCommissionRow(row),
     reportsUnder: row.reports_under || '-',
     accreditationDate: row.accredited_seller_accreditation_date || '',

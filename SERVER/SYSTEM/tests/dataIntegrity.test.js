@@ -8,6 +8,27 @@ const dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(dirname, '..', '..', '..');
 const read = (relativePath) => fs.readFileSync(path.join(root, relativePath), 'utf8');
 
+test('the effective Data Integrity grant and the user-bound PIN session are both required', async () => {
+  const { requirePermission } = await import('../middleware/auth.middleware.js');
+  const { PERMISSIONS } = await import('../config/permissions.js');
+  const { createDataIntegrityAccessToken, DATA_INTEGRITY_ACCESS_COOKIE, requireDataIntegrityPin } =
+    await import('../middleware/dataIntegrityAccess.middleware.js');
+  const permission = PERMISSIONS.SYSTEM_DATA_INTEGRITY_VIEW;
+  const user = { id: 81, role: 'auditor', permissions: [permission] };
+  const { token } = createDataIntegrityAccessToken({ userId: user.id });
+  const request = (actor, cookie) => {
+    let status = 200;
+    const req = { authUser: actor, cookies: { [DATA_INTEGRITY_ACCESS_COOKIE]: cookie } };
+    const res = { status(code) { status = code; return this; }, json() {}, clearCookie() {} };
+    requirePermission(permission)(req, res, () => requireDataIntegrityPin(req, res, () => {}));
+    return status;
+  };
+  assert.equal(request({ ...user, permissions: [] }, token), 403);
+  assert.equal(request(user), 401);
+  assert.equal(request({ ...user, id: 82 }, token), 401);
+  assert.equal(request(user, token), 200);
+});
+
 test('Data Integrity stays hidden from navigation and opens only through the PIN gate at /portal/data-integrity', () => {
   const router = read('SERVER/SYSTEM/routers/System/dataIntegrity.routers.js');
   const accessMiddleware = read('SERVER/SYSTEM/middleware/dataIntegrityAccess.middleware.js');
@@ -46,6 +67,8 @@ test('Data Integrity stays hidden from navigation and opens only through the PIN
   assert.equal((app.match(/path="\/portal\/data-integrity"/g) || []).length, 1);
   assert.doesNotMatch(app, /path="data-integrity"/);
   assert.match(accessPage, /Open Data Integrity/);
+  assert.match(accessPage, /hasPermission\(user, PERMISSIONS\.SYSTEM_DATA_INTEGRITY_VIEW\)/);
+  assert.doesNotMatch(accessPage, /isFullAccessAdministrator/);
   assert.match(accessPage, /Data Integrity PIN/);
   assert.match(accessPage, /\/data-integrity\/unlock/);
   assert.match(accessPage, /useAvailablePoll\(systemAvailability, 30_000\)/);

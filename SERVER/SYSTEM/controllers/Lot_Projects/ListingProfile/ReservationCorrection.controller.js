@@ -1,7 +1,7 @@
 import { beginHeadReviewTransaction, commitHeadReviewTransaction } from '../../../services/headReviewEdit.service.js';
 import { isOwnerAdministrator } from '../../../config/permissions.js';
 import bcrypt from 'bcrypt';
-import { assertIndividualListing } from '../_shared/listingCombinations.js';
+import { combinationAvailable, loadActiveCombination, loadProjectCombinations, packageListing, syncCombinationMemberStatus } from '../_shared/listingCombinations.js';
 import {
   db,
   getErrorMessage,
@@ -17,6 +17,7 @@ import {
 import { getListingPricingForMode } from '../_shared/listingPricing.js'
 import {
   insertReservationDocuments,
+  getCombinationDocumentRequirements,
   replaceReservationSchedules,
 } from './ReserveListing.controller.js'
 import { replaceReservationCommissions } from '../Commissions/commissionHierarchy.service.js'
@@ -40,6 +41,12 @@ import { getPendingAuditCorrectionCase, advanceAuditCaseToRecheck } from '../../
 
 const CORRECTION_TABLE = 'lot_project_reservation_corrections'
 const clean = (value = '') => String(value ?? '').trim()
+const readJson = value => typeof value === 'string' ? JSON.parse(value) : value;
+const packageEvidence = (listing) => listing.combination ? {
+  packageReference: listing.combination.reference,
+  packageUnitIds: listing.combination.members.map(member => member.unitId),
+  packageVersion: listing.combination.memberVersion,
+} : {};
 const number = (value, fallback = 0) => {
   const parsed = Number(value)
   return Number.isFinite(parsed) ? parsed : fallback
@@ -71,6 +78,7 @@ const buildControlledCorrectionPayload = ({ actor, source, bundle, destination, 
   sourceUnitId: clean(source?.lot_project_listing_unit_id),
   destinationListingId: Number(destination?.lot_project_listing_id || 0),
   destinationUnitId: clean(destination?.lot_project_listing_unit_id),
+  ...(source.combination ? { sourcePackage: packageEvidence(source), destinationPackage: packageEvidence(destination) } : {}),
   reason: clean(reason),
   terms: {
     modeOfPayment: clean(computation?.terms?.modeOfPayment),
@@ -210,7 +218,7 @@ const getCurrentAccountBundle = async (connection, sourceListing, { forUpdate = 
   return rows[0] || null
 }
 
-const getCorrectionSafety = async (connection, bundle) => {
+const getCorrectionSafety = async (connection, bundle, { packageCorrection = false } = {}) => {
   const hardReasons = []
   if (!bundle) {
     hardReasons.push('No current buyer account is linked to this listing.')
@@ -323,6 +331,14 @@ const getCorrectionSafety = async (connection, bundle) => {
     )
     releasedCommissionCount = Number(rows[0]?.total || 0)
     if (releasedCommissionCount > 0) hardReasons.push('Commission has already been released for this buyer account.')
+  }
+
+  if (packageCorrection && await tableExists(connection, 'lot_project_network_profit_accounts')
+    && await tableExists(connection, 'lot_project_network_profit_releases')) {
+    const [paidProfit] = await connection.query(`SELECT 1 FROM lot_project_network_profit_accounts p
+      JOIN lot_project_network_profit_releases r ON r.profit_account_id = p.id
+      WHERE p.lot_project_account_id = ? AND r.release_status = 'Released' LIMIT 1`, [accountId]);
+    if (paidProfit.length) hardReasons.push('Company Profit has already been released for this package account.');
   }
 
   if (await tableExists(connection, 'lot_project_commission_receipts')) {
@@ -438,7 +454,11 @@ const normalizeTerms = (bundle, destinationListing, overrides = {}) => {
 }
 
 const buildDestinationComputation = (bundle, destinationListing, overrides = {}) => {
-  const terms = normalizeTerms(bundle, destinationListing, overrides)
+  const forPackage = Boolean(destinationListing.combination);
+  if (forPackage && Object.keys(overrides).length) {
+    throw Object.assign(new Error('Package correction carries the saved contract terms. Change terms through the existing account correction process.'), { statusCode: 409 });
+  }
+  const terms = normalizeTerms(bundle, destinationListing, forPackage ? { reservationFee: bundle.soa_reservation_fee } : overrides)
   const pricing = getListingPricingForMode(
     destinationListing,
     terms.modeOfPayment,
@@ -447,6 +467,14 @@ const buildDestinationComputation = (bundle, destinationListing, overrides = {})
   )
   if (pricing.pricePerSqm <= 0 || pricing.baseSellingPrice <= 0) {
     throw Object.assign(new Error(`The destination listing does not have a valid ${terms.modeOfPayment} price per SQM.`), { statusCode: 409 })
+  }
+  if (forPackage && [
+    [pricing.baseSellingPrice, bundle.soa_selected_base_selling_price ?? bundle.base_selling_price_snapshot],
+    [pricing.netSellingPrice, bundle.soa_selected_net_selling_price ?? bundle.net_selling_price_snapshot],
+    [pricing.lmfAmount, bundle.soa_selected_lmf_amount ?? bundle.lmf_amount_snapshot],
+    [pricing.tcp, bundle.soa_selected_tcp ?? bundle.tcp_snapshot],
+  ].some(([destination, saved]) => saved == null || money(destination) !== money(saved))) {
+    throw Object.assign(new Error('Choose a package with the same saved selling price, legal / miscellaneous fees, and contract price.'), { statusCode: 409 });
   }
 
   const scheduleListing = {
@@ -507,7 +535,9 @@ const buildBeforeSnapshot = (sourceListing, bundle) => {
   }, [])
   return ({
   listingId: Number(sourceListing.lot_project_listing_id),
-  unitId: sourceListing.lot_project_listing_unit_id,
+  unitId: sourceListing.unitLabel || sourceListing.lot_project_listing_unit_id,
+  ...packageEvidence(sourceListing),
+  ...(sourceListing.packageAccount ? { originalPackageReservation: readJson(sourceListing.packageAccount.reservation_snapshot) } : {}),
   accountId: Number(bundle.lot_project_account_id),
   accountReference: bundle.account_reference,
   buyerProfileId: Number(bundle.lot_project_client_profile_id),
@@ -539,7 +569,8 @@ const buildBeforeSnapshot = (sourceListing, bundle) => {
 
 const buildAfterSnapshot = (destinationListing, bundle, computation) => ({
   listingId: Number(destinationListing.lot_project_listing_id),
-  unitId: destinationListing.lot_project_listing_unit_id,
+  unitId: destinationListing.unitLabel || destinationListing.lot_project_listing_unit_id,
+  ...packageEvidence(destinationListing),
   accountId: Number(bundle.lot_project_account_id),
   accountReference: bundle.account_reference,
   buyerProfileId: Number(bundle.lot_project_client_profile_id),
@@ -571,18 +602,20 @@ const buildAfterSnapshot = (destinationListing, bundle, computation) => ({
 
 const mapDestination = (row) => ({
   id: Number(row.lot_project_listing_id),
-  unitId: row.lot_project_listing_unit_id,
+  unitId: row.unitLabel || row.lot_project_listing_unit_id,
+  ...packageEvidence(row),
   status: row.lot_project_listing_status,
   soldSubstatus: row.lot_project_listing_sold_substatus,
   areaSqm: number(row.lot_project_listing_area_sqm),
-  installmentPricePerSqm: number(row.lot_project_listing_installment_price_per_sqm ?? row.lot_project_listing_price_per_sqm),
-  cashPricePerSqm: number(row.lot_project_listing_cash_price_per_sqm ?? row.lot_project_listing_price_per_sqm),
+  installmentPricePerSqm: number(row.installmentPricePerSqm ?? row.lot_project_listing_installment_price_per_sqm ?? row.lot_project_listing_price_per_sqm),
+  cashPricePerSqm: number(row.cashPricePerSqm ?? row.lot_project_listing_cash_price_per_sqm ?? row.lot_project_listing_price_per_sqm),
   legalMiscRate: number(row.lot_project_listing_lmf_rate),
   reservationFee: number(row.lot_project_listing_reservation_fee),
   annualInterestRate: number(row.annual_interest_rate),
 })
 
-const getAvailableDestinations = async (connection, projectId, sourceListingId) => {
+const getAvailableDestinations = async (connection, project, source) => {
+  const projectId = project.lot_project_id;
   const hasAnnualInterest = await columnExists(connection, 'lot_project_listings', 'annual_interest_rate')
   const [rows] = await connection.query(
     `${listingSelectSql(hasAnnualInterest)}
@@ -591,21 +624,108 @@ const getAvailableDestinations = async (connection, projectId, sourceListingId) 
        AND l.lot_project_listing_status = 'available'
        AND l.current_account_id IS NULL
      ORDER BY l.lot_project_listing_unit_id ASC`,
-    [projectId, sourceListingId]
+    [projectId, source.lot_project_listing_id]
   )
-  return rows.map(mapDestination)
+  const packages = await combinationAvailable(connection) ? await loadProjectCombinations(connection, projectId) : [];
+  const byMember = new Map(packages.flatMap(group => group.members.map(member => [Number(member.id), group])));
+  return rows.flatMap(row => {
+    const group = byMember.get(Number(row.lot_project_listing_id));
+    if (!source.combination) return group ? [] : [mapDestination(row)];
+    return group?.primaryListingId === Number(row.lot_project_listing_id) && group.members.length === source.combination.members.length
+      ? [mapDestination(packageListing(row, group, project.lot_project_location_code))] : [];
+  });
 }
 
 const loadCorrectionContext = async (connection, project, listingLookup, { forUpdate = false } = {}) => {
-  const source = await getSourceListing(connection, project.lot_project_id, listingLookup, { forUpdate })
+  const row = await getSourceListing(connection, project.lot_project_id, listingLookup, { forUpdate })
+  const group = row ? await loadActiveCombination(connection, row.lot_project_listing_id, { lock: forUpdate }) : null;
+  if (group && group.primaryListingId !== Number(row.lot_project_listing_id)) {
+    throw Object.assign(new Error('Open the combined package to correct its reservation.'), { statusCode: 409 });
+  }
+  const source = group ? packageListing(row, group, project.lot_project_location_code) : row;
   if (!source) throw Object.assign(new Error('Source listing not found.'), { statusCode: 404 })
   if (String(source.lot_project_listing_status) !== 'sold' || String(source.lot_project_listing_sold_substatus || 'active') !== 'active') {
     throw Object.assign(new Error('Only a Sold / Active reservation can use Administrative Reservation Correction.'), { statusCode: 409 })
   }
   const bundle = await getCurrentAccountBundle(connection, source, { forUpdate })
-  const safety = await getCorrectionSafety(connection, bundle)
+  if (group && (Number(bundle?.lot_project_account_id || 0) !== group.accountId || group.members.length < 2)) {
+    throw Object.assign(new Error('The shared package account could not be verified.'), { statusCode: 409 });
+  }
+  if (group) {
+    const [[link]] = await connection.query(`SELECT * FROM lot_project_combination_accounts
+      WHERE account_id = ? AND combination_id = ?${forUpdate ? ' FOR UPDATE' : ''}`, [group.accountId, group.id]);
+    if (!link) throw Object.assign(new Error('The saved package membership could not be verified.'), { statusCode: 409 });
+    source.packageAccount = link;
+    source.annual_interest_rate = bundle.soa_annual_interest_rate ?? source.annual_interest_rate;
+  }
+  const safety = await getCorrectionSafety(connection, bundle, { packageCorrection: Boolean(group) })
   return { source, bundle, safety }
 }
+
+const loadCorrectionDestination = async (connection, project, source, destinationId, { lock = false } = {}) => {
+  const row = await getListingById(connection, project.lot_project_id, destinationId, { forUpdate: lock });
+  if (!row || row.lot_project_listing_status !== 'available' || Number(row.current_account_id || 0)) {
+    throw Object.assign(new Error('The selected destination is no longer available.'), { statusCode: 409 });
+  }
+  const group = await loadActiveCombination(connection, destinationId, { lock });
+  if (Boolean(source.combination) !== Boolean(group) || (group &&
+    (group.primaryListingId !== destinationId || group.members.length !== source.combination.members.length))) {
+    throw Object.assign(new Error('Choose an available package with the same number of units, or an individual unit for an individual reservation.'), { statusCode: 409 });
+  }
+  if (!group) return row;
+  const memberIds = [...source.combination.members, ...group.members].map(member => Number(member.id)).sort((a, b) => a - b);
+  const [members] = await connection.query(`SELECT lot_project_listing_id, lot_project_listing_status, current_account_id
+    FROM lot_project_listings WHERE lot_project_id = ? AND lot_project_listing_id IN (?)
+    ORDER BY lot_project_listing_id${lock ? ' FOR UPDATE' : ''}`, [project.lot_project_id, memberIds]);
+  const sourceIds = new Set(source.combination.members.map(member => Number(member.id)));
+  if (members.length !== memberIds.length || members.some(member => sourceIds.has(Number(member.lot_project_listing_id))
+    ? member.lot_project_listing_status !== 'sold' || (member.current_account_id && Number(member.current_account_id) !== source.combination.accountId)
+    : member.lot_project_listing_status !== 'available' || Boolean(member.current_account_id))) {
+    throw Object.assign(new Error('Package members changed or a destination unit is no longer available. Reopen the correction.'), { statusCode: 409 });
+  }
+  return packageListing({ ...row, annual_interest_rate: source.annual_interest_rate }, group, project.lot_project_location_code);
+};
+
+const verifyPackagePreview = (source, destination, versions) => {
+  if (source.combination && (versions?.source !== source.combination.memberVersion || versions?.destination !== destination.combination.memberVersion)) {
+    throw Object.assign(new Error('Preview the current source and destination packages before approving or applying this correction.'), { statusCode: 409 });
+  }
+};
+
+const movePackageAccount = async (connection, { project, source, destination, accountId }) => {
+  const sourceGroup = source.combination;
+  const destinationGroup = destination.combination;
+  const formerDocuments = readJson(source.packageAccount.documents);
+  const formerSnapshot = readJson(source.packageAccount.reservation_snapshot);
+  const required = await getCombinationDocumentRequirements(connection, project.lot_project_id, destinationGroup);
+  const documents = new Map((formerDocuments || []).map(document => [Number(document.document_id || document.id), { ...document, unitIds: [] }]));
+  for (const requirement of required) {
+    const existing = documents.get(Number(requirement.document_id));
+    documents.set(Number(requirement.document_id), {
+      ...requirement, ...existing, unitIds: requirement.unitIds, is_required: Boolean(requirement.is_required || existing?.is_required),
+    });
+  }
+  const savedDocuments = [...documents.values()];
+  const snapshot = {
+    ...formerSnapshot, combinationReference: destinationGroup.reference,
+    primaryListingId: destinationGroup.primaryListingId, members: destinationGroup.members,
+  };
+  const [updated] = await connection.query(`UPDATE lot_project_combination_accounts SET combination_id = ?, documents = ?, reservation_snapshot = ?
+    WHERE account_id = ? AND combination_id = ?`, [destinationGroup.id, JSON.stringify(savedDocuments), JSON.stringify(snapshot), accountId, sourceGroup.id]);
+  if (updated.affectedRows !== 1) throw Object.assign(new Error('The original package account link changed. Reopen the correction.'), { statusCode: 409 });
+  await connection.query('UPDATE lot_project_listings SET current_account_id = NULL WHERE lot_project_listing_id IN (?) AND current_account_id = ?',
+    [sourceGroup.members.map(member => member.id), accountId]);
+  await syncCombinationMemberStatus(connection, sourceGroup);
+  await syncCombinationMemberStatus(connection, destinationGroup);
+
+  for (const table of ['lot_project_payment_schedules', 'lot_project_commissions', 'lot_project_network_profit_accounts', 'lot_project_soa_statements']) {
+    if (await tableExists(connection, table) && await columnExists(connection, table, 'lot_project_account_id')
+      && await columnExists(connection, table, 'lot_project_listing_id')) {
+      await connection.query(`UPDATE ${table} SET lot_project_listing_id = ? WHERE lot_project_account_id = ?`, [destinationGroup.primaryListingId, accountId]);
+    }
+  }
+  return savedDocuments;
+};
 
 export const getReservationCorrectionOptions = async (req, res) => {
   const connection = await db.getConnection()
@@ -615,7 +735,7 @@ export const getReservationCorrectionOptions = async (req, res) => {
     await ensureCorrectionSchema(connection)
     const { source, bundle, safety } = await loadCorrectionContext(connection, project, clean(req.params.listingId))
     const destinations = (safety.eligible || safety.controlledEligible)
-      ? await getAvailableDestinations(connection, project.lot_project_id, source.lot_project_listing_id)
+      ? await getAvailableDestinations(connection, project, source)
       : []
 
     return res.json({
@@ -633,7 +753,8 @@ export const getReservationCorrectionOptions = async (req, res) => {
         hardBlockers: safety.hardReasons,
         source: {
           id: Number(source.lot_project_listing_id),
-          unitId: source.lot_project_listing_unit_id,
+          unitId: source.unitLabel || source.lot_project_listing_unit_id,
+          ...packageEvidence(source),
           buyerName: bundle?.buyer_full_name || bundle?.buyer_name_snapshot || '-',
           accountReference: bundle?.account_reference || '-',
           reservedAt: bundle?.history_reserved_at || bundle?.reservation_date || null,
@@ -662,11 +783,7 @@ export const previewReservationCorrection = async (req, res) => {
 
     const destinationId = Number(req.body.destinationListingId || 0)
     if (!destinationId) return res.status(400).json({ message: 'Correct destination unit is required.' })
-    const destination = await getListingById(connection, project.lot_project_id, destinationId)
-    if (!destination) return res.status(404).json({ message: 'Destination listing not found.' })
-    if (String(destination.lot_project_listing_status) !== 'available' || Number(destination.current_account_id || 0)) {
-      return res.status(409).json({ message: 'The selected destination unit is no longer available.' })
-    }
+    const destination = await loadCorrectionDestination(connection, project, source, destinationId);
 
     const computation = buildDestinationComputation(bundle, destination, req.body.terms || {})
     return res.json({
@@ -704,10 +821,8 @@ export const requestControlledReservationCorrectionCode = async (req, res) => {
     if (!safety.controlledEligible) {
       throw Object.assign(new Error(safety.hardReasons.length ? safety.hardReasons.join(' ') : 'Controlled correction is only required when verified payments exist.'), { statusCode: 409 })
     }
-    const destination = await getListingById(connection, project.lot_project_id, destinationId, { forUpdate: true })
-    if (!destination || String(destination.lot_project_listing_status) !== 'available' || Number(destination.current_account_id || 0)) {
-      throw Object.assign(new Error('The selected destination unit is no longer available.'), { statusCode: 409 })
-    }
+    const destination = await loadCorrectionDestination(connection, project, source, destinationId, { lock: true });
+    verifyPackagePreview(source, destination, req.body.packageVersions);
     const computation = buildDestinationComputation(bundle, destination, req.body.terms || {})
     const payload = buildControlledCorrectionPayload({ actor, source, bundle, destination, computation, reason })
     const entityId = Number(bundle.lot_project_account_id)
@@ -833,14 +948,10 @@ export const correctReservationUnit = async (req, res) => {
       [project.lot_project_id, lockIds[0], lockIds[1]]
     )
     if (lockedRows.length !== 2) throw Object.assign(new Error('One of the selected units no longer exists in this project.'), { statusCode: 409 })
-    for (const id of lockIds) await assertIndividualListing(connection, id)
-
     const { source, bundle, safety } = await loadCorrectionContext(connection, project, listingLookup, { forUpdate: true })
     if (!safety.eligible && !safety.controlledEligible) throw Object.assign(new Error(safety.reasons.join(' ')), { statusCode: 409 })
-    const destination = await getListingById(connection, project.lot_project_id, destinationId, { forUpdate: true })
-    if (!destination || String(destination.lot_project_listing_status) !== 'available' || Number(destination.current_account_id || 0)) {
-      throw Object.assign(new Error('The selected destination unit is no longer available.'), { statusCode: 409 })
-    }
+    const destination = await loadCorrectionDestination(connection, project, source, destinationId, { lock: true });
+    verifyPackagePreview(source, destination, req.body.packageVersions);
 
     const computation = buildDestinationComputation(bundle, destination, req.body.terms || {})
     const reviewEntityId = Number(bundle.lot_project_account_id)
@@ -937,7 +1048,7 @@ export const correctReservationUnit = async (req, res) => {
 
     // Pending/eligible release rows are derived values. There are no released
     // rows here because the safety gate above forbids them.
-    if ((await tableExists(connection, 'lot_project_commission_releases')) && (await tableExists(connection, 'lot_project_commissions'))) {
+    if (!source.combination && (await tableExists(connection, 'lot_project_commission_releases')) && (await tableExists(connection, 'lot_project_commissions'))) {
       await connection.query(
         `DELETE release_row FROM lot_project_commission_releases release_row
          INNER JOIN lot_project_commissions commission
@@ -975,7 +1086,9 @@ export const correctReservationUnit = async (req, res) => {
       [destinationId, destination.lot_project_listing_unit_id, accountId]
     )
 
-    await updateOptionalColumns(connection, 'lot_project_client_profiles', 'lot_project_client_profile_id', profileId, {
+    await updateOptionalColumns(connection, 'lot_project_client_profiles', 'lot_project_client_profile_id', profileId, source.combination ? {
+      lot_project_listing_id: destinationId,
+    } : {
       lot_project_listing_id: destinationId,
       assigned_accredited_seller_id: computation.terms.sellerId,
       sale_channel: computation.terms.saleChannel,
@@ -1010,7 +1123,9 @@ export const correctReservationUnit = async (req, res) => {
     })
 
     if (historyId && await tableExists(connection, 'lot_project_reservation_history')) {
-      await updateOptionalColumns(connection, 'lot_project_reservation_history', 'lot_project_reservation_history_id', historyId, {
+      await updateOptionalColumns(connection, 'lot_project_reservation_history', 'lot_project_reservation_history_id', historyId, source.combination ? {
+        lot_project_listing_id: destinationId, unit_id_snapshot: destination.lot_project_listing_unit_id,
+      } : {
         lot_project_listing_id: destinationId,
         unit_id_snapshot: destination.lot_project_listing_unit_id,
         reservation_status: 'active',
@@ -1081,7 +1196,7 @@ export const correctReservationUnit = async (req, res) => {
 
     // Unsent SOA statements are disposable previews tied to the old unit/schedule.
     // Sent statements are a hard blocker above and are never rewritten.
-    if (await tableExists(connection, 'lot_project_soa_statements')) {
+    if (!source.combination && await tableExists(connection, 'lot_project_soa_statements')) {
       const hasStatementAccountId = await columnExists(connection, 'lot_project_soa_statements', 'lot_project_account_id')
       await connection.query(
         `DELETE FROM lot_project_soa_statements
@@ -1107,9 +1222,10 @@ export const correctReservationUnit = async (req, res) => {
       destinationListingId: destinationId,
     })
 
-    // Rebuild all unit-dependent derived state from destination pricing while
-    // carrying the admin-selected terms and original buyer identity.
-    await insertReservationDocuments(connection, project.lot_project_id, destinationId, profileId, null)
+    // Package corrections carry their existing financial records to the new primary.
+    const packageDocuments = source.combination
+      ? await movePackageAccount(connection, { project, source, destination, accountId }) : null;
+    await insertReservationDocuments(connection, project.lot_project_id, destinationId, profileId, packageDocuments, { persistListing: !source.combination });
     if ((await tableExists(connection, 'lot_project_client_documents')) && (await columnExists(connection, 'lot_project_client_documents', 'lot_project_account_id'))) {
       await connection.query(
         `UPDATE lot_project_client_documents SET lot_project_account_id = ? WHERE lot_project_client_profile_id = ?`,
@@ -1117,51 +1233,50 @@ export const correctReservationUnit = async (req, res) => {
       )
     }
 
-    await replaceReservationSchedules(
-      connection,
-      project.lot_project_id,
-      computation.scheduleListing,
-      profileId,
-      accountId,
-      computation.terms
-    )
+    if (!source.combination) {
+      await replaceReservationSchedules(
+        connection,
+        project.lot_project_id,
+        computation.scheduleListing,
+        profileId,
+        accountId,
+        computation.terms
+      )
+      if (safety.paymentCount > 0) {
+        await rebuildListingPaymentAllocationsChronologically(connection, {
+          ...computation.scheduleListing,
+          lot_project_id: project.lot_project_id,
+          lot_project_listing_id: destinationId,
+          lot_project_client_profile_id: profileId,
+          lot_project_account_id: accountId,
+        }, {
+          finalAsOfDate: todayDateOnly(),
+          allowCrossTypeOverflow: true,
+          relinkPrimarySchedule: true,
+        })
+      }
 
-    if (safety.paymentCount > 0) {
-      await rebuildListingPaymentAllocationsChronologically(connection, {
-        ...computation.scheduleListing,
-        lot_project_id: project.lot_project_id,
+      await replaceReservationCommissions(
+        connection,
+        project.lot_project_id,
+        computation.scheduleListing,
+        profileId,
+        computation.terms.sellerId,
+        computation.terms.saleChannel
+      )
+      if ((await tableExists(connection, 'lot_project_commissions')) && (await columnExists(connection, 'lot_project_commissions', 'lot_project_account_id'))) {
+        await connection.query(
+          `UPDATE lot_project_commissions SET lot_project_account_id = ? WHERE lot_project_client_profile_id = ?`,
+          [accountId, profileId]
+        )
+      }
+
+      // Reconcile progress after verified payments have been replayed on the individual SOA.
+      await syncCommissionProgressForListing(connection, {
         lot_project_listing_id: destinationId,
-        lot_project_client_profile_id: profileId,
         lot_project_account_id: accountId,
-      }, {
-        finalAsOfDate: todayDateOnly(),
-        allowCrossTypeOverflow: true,
-        relinkPrimarySchedule: true,
       })
     }
-
-    await replaceReservationCommissions(
-      connection,
-      project.lot_project_id,
-      computation.scheduleListing,
-      profileId,
-      computation.terms.sellerId,
-      computation.terms.saleChannel
-    )
-    if ((await tableExists(connection, 'lot_project_commissions')) && (await columnExists(connection, 'lot_project_commissions', 'lot_project_account_id'))) {
-      await connection.query(
-        `UPDATE lot_project_commissions SET lot_project_account_id = ? WHERE lot_project_client_profile_id = ?`,
-        [accountId, profileId]
-      )
-    }
-
-    // Recompute commission payment progress after verified payments have been
-    // replayed onto the corrected destination SOA. This prevents a controlled
-    // correction from resetting commission eligibility to 0%.
-    await syncCommissionProgressForListing(connection, {
-      lot_project_listing_id: destinationId,
-      lot_project_account_id: accountId,
-    })
 
     const [correctionResult] = await connection.query(
       `INSERT INTO ${CORRECTION_TABLE} (

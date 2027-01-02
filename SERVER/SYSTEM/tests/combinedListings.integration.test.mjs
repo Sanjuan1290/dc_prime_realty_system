@@ -860,6 +860,10 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
     cancellationAccountHistoryTreatment: 'keep', cancellationRefundType: 'full_refund',
     refundDate: reportDate, cancellationReason: 'Synthetic QA cancellation',
   });
+  const [[settlementAudit]] = await admin.query("SELECT metadata_json FROM audit_logs WHERE title='Settled listing cancellation' ORDER BY audit_log_id DESC LIMIT 1");
+  assert.equal(settlementAudit.metadata_json.packageReference, combination.reference);
+  assert.deepEqual(settlementAudit.metadata_json.packageUnitIds, ['QA-1', 'QA-2', 'QA-3']);
+  assert.equal(Number(settlementAudit.metadata_json.accountId), reserve.account_id);
   assert.deepEqual(await getStatuses(), ['cancelled', 'cancelled', 'cancelled']);
   const oldBuyerCommissions = async () => ok(await call(getLotProjectCommissions, {
     query: { accountStatus: 'cancelled' },
@@ -2070,5 +2074,107 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
       assert.equal(historicalStatement.soaRows.filter(row => row.scheduleType === 'extra_principal').length, 2);
       assert.equal(historicalStatement.financialSnapshot.receivable.remainingLotPrincipal, secondExtra.principalPayment.principalAfter);
     }
+  });
+
+  await t.test('package correction preserves posted allocations and rolls back the whole transfer on failure', async () => {
+    const { previewReservationCorrection, correctReservationUnit, getReservationCorrectionOptions } =
+      await import('../controllers/Lot_Projects/ListingProfile/ReservationCorrection.controller.js');
+    const { getLotProjectDashboard } = await import('../controllers/Lot_Projects/Dashboard/Dashboard.controller.js');
+    const { getSalesAnalytics } = await import('../controllers/Lot_Projects/Dashboard/SalesAnalytics.controller.js');
+    const projectSlug = 'qa-package-correction';
+    const [correctionProject] = await admin.query(`INSERT INTO lot_projects
+      (lot_project_name,lot_project_slug,lot_project_location,lot_project_location_code) VALUES ('QA Package Correction',?,'Test','QPC')`, [projectSlug]);
+    const projectId = correctionProject.insertId;
+    await admin.query(`INSERT INTO seller_group_lot_project_rates
+      (seller_group_id,lot_project_id,commission_structure_type,seller_group_pool_rate) VALUES (?,?,'external',8)`, [group.insertId, projectId]);
+    const createUnit = async (ordinal) => (await admin.query(`INSERT INTO lot_project_listings
+      (lot_project_id,lot_project_listing_unit_id,lot_project_listing_unit_type,lot_project_listing_classification,lot_project_listing_area_sqm,
+       lot_project_listing_price_per_sqm,lot_project_listing_installment_price_per_sqm,lot_project_listing_cash_price_per_sqm,lot_project_listing_reservation_fee)
+      VALUES (?,?,'Inner','Residential',100,2000,2000,1800,50000)`, [projectId, `QPC-${ordinal}`]))[0].insertId;
+    const createPackage = async (ordinals) => {
+      const listingIds = await Promise.all(ordinals.map(createUnit));
+      const selection = ok(await call(listingHandlers.previewListingCombination, { params: { projectSlug }, body: { listingIds } }));
+      return ok(await call(listingHandlers.createListingCombination, { params: { projectSlug }, body: { listingIds, previewVersion: selection.previewVersion } }), 201);
+    };
+    const source = await createPackage([1, 2]);
+    const destination = await createPackage([3, 4]);
+    const standAlone = await createUnit(5);
+    const [salesHead] = await admin.query(`INSERT INTO users(first_name,last_name,email,password_hash,role)
+      VALUES ('QA','Package Head','package-head@qa.invalid','synthetic','sales_head')`);
+    const actor = { id: salesHead.insertId, role: 'sales_head' };
+    const params = { projectSlug, listingId: source.primaryListingId };
+    const reserveResult = await call(reserveLotProjectListing, { params, body: {
+      ...body, combinationId: source.id, combinationMemberVersion: source.memberVersion,
+      clientProfile: { ...body.clientProfile, buyerLastName: 'Package Correction' },
+    } });
+    ok(reserveResult, 201);
+    const accountId = reserveResult.account_id;
+    const [[fee]] = await admin.query(`SELECT lot_project_payment_schedule_id, due_amount FROM lot_project_payment_schedules
+      WHERE lot_project_account_id = ? ORDER BY lot_project_payment_schedule_id LIMIT 1`, [accountId]);
+    ok(await call(createLotProjectListingPayment, { params, body: {
+      amount: Number(fee.due_amount), paymentType: 'reservation', method: 'Cash',
+      soaRowId: fee.lot_project_payment_schedule_id, requestKey: 'qa-package-correction-reservation-payment',
+    } }), 201);
+    const fetchRecords = async () => ({
+      schedules: (await admin.query(`SELECT lot_project_payment_schedule_id, due_amount, amount_paid, schedule_status
+        FROM lot_project_payment_schedules WHERE lot_project_account_id=? ORDER BY lot_project_payment_schedule_id`, [accountId]))[0],
+      payments: (await admin.query(`SELECT lot_project_payment_id, lot_project_payment_reference_id, lot_project_payment_amount
+        FROM lot_project_payments WHERE lot_project_account_id=? ORDER BY lot_project_payment_id`, [accountId]))[0],
+      allocations: (await admin.query(`SELECT allocation.lot_project_payment_schedule_id, allocation.applied_amount
+        FROM lot_project_payment_allocations allocation JOIN lot_project_payments payment USING (lot_project_payment_id)
+        WHERE payment.lot_project_account_id=? ORDER BY allocation.lot_project_payment_allocation_id`, [accountId]))[0],
+    });
+    const before = await fetchRecords();
+    assert.equal(before.payments.length, 1);
+    assert.ok(before.allocations.length > 0);
+    const { provisionNetworkCompanyProfit } = await import('../services/networkCompanyProfit.service.js');
+    const [profitNetwork] = await admin.query("INSERT INTO seller_groups(seller_group_name,seller_group_type) VALUES ('QA Package Profit','in_house')");
+    const profitId = await provisionNetworkCompanyProfit(admin, {
+      projectId, listingId: source.primaryListingId, clientProfileId: reserveResult.client_profile_id,
+      networkId: profitNetwork.insertId, commissionBase: 400000, companyProfitRate: 1,
+    });
+    assert.ok(profitId);
+    await admin.query("UPDATE lot_project_network_profit_releases SET release_status='Released' WHERE profit_account_id=? AND release_stage='1st Release'", [profitId]);
+    const blocked = ok(await call(getReservationCorrectionOptions, { actor, params }));
+    assert.match(blocked.hardBlockers.join(' '), /Company Profit has already been released/);
+    await admin.query("UPDATE lot_project_network_profit_releases SET release_status='Pending' WHERE profit_account_id=?", [profitId]);
+    const options = ok(await call(getReservationCorrectionOptions, { actor, params }));
+    assert.deepEqual(options.destinations.map(row => row.id), [destination.primaryListingId]);
+    assert.equal((await call(previewReservationCorrection, { actor, params, body: { destinationListingId: standAlone } })).status, 409);
+    const preview = ok(await call(previewReservationCorrection, { actor, params, body: { destinationListingId: destination.primaryListingId } }));
+    assert.equal(preview.correctionMode, 'controlled');
+    assert.deepEqual(preview.before.packageUnitIds, ['QPC-1', 'QPC-2']);
+    assert.deepEqual(preview.after.packageUnitIds, ['QPC-3', 'QPC-4']);
+    const payload = {
+      destinationListingId: destination.primaryListingId, reason: 'The team selected the wrong package.',
+      packageVersions: { source: preview.before.packageVersion, destination: preview.after.packageVersion },
+    };
+    assert.equal((await call(correctReservationUnit, { actor, params, body: { ...payload, packageVersions: null } })).status, 409);
+    const apply = () => call(correctReservationUnit, { actor, params, body: payload });
+    await admin.query(`CREATE TRIGGER qa_reject_package_transfer BEFORE UPDATE ON lot_project_combination_accounts
+      FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Synthetic package correction failure'`);
+    try {
+      assert.equal((await apply()).status, 500);
+      const [[origin]] = await admin.query('SELECT lot_project_listing_id FROM lot_project_accounts WHERE lot_project_account_id=?', [accountId]);
+      assert.equal(origin.lot_project_listing_id, source.primaryListingId);
+      assert.deepEqual(await fetchRecords(), before);
+    } finally {
+      await admin.query('DROP TRIGGER qa_reject_package_transfer');
+    }
+    const corrected = ok(await apply());
+    assert.equal(corrected.accountId, accountId);
+    assert.equal(corrected.workflow.status, 'pending_auditor_review');
+    assert.deepEqual(await fetchRecords(), before);
+    const [[mapping]] = await admin.query('SELECT combination_id, reservation_snapshot FROM lot_project_combination_accounts WHERE account_id=?', [accountId]);
+    assert.equal(mapping.combination_id, destination.id);
+    assert.deepEqual(mapping.reservation_snapshot.members.map(member => member.unitId), ['QPC-3', 'QPC-4']);
+    const [inventory] = await admin.query('SELECT lot_project_listing_status FROM lot_project_listings WHERE lot_project_id=? ORDER BY lot_project_listing_unit_id', [projectId]);
+    assert.deepEqual(inventory.map(row => row.lot_project_listing_status), ['available', 'available', 'sold', 'sold', 'available']);
+    const dashboard = ok(await call(getLotProjectDashboard, { params: { projectSlug }, query: { range: 'this_month' } }));
+    assert.deepEqual(dashboard.stats.inventoryCashValue, { available: 540000, hold: 0, sold: 360000, pendingCancellation: 0, listed: 900000 });
+    const report = ok(await call(getSalesAnalytics, { params: { projectSlug }, query: { range: 'this_month' } }));
+    assert.equal(report.modes.installment.net, 400000);
+    assert.equal(report.modes.installment.transactions, 1);
+    assert.equal(report.modes.installment.units, 2);
   });
 });

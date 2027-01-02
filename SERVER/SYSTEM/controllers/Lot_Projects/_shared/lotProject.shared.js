@@ -2601,6 +2601,33 @@ export const getComputedSoaTerms = (listingRow = {}, existingScheduleRows = []) 
   };
 };
 
+export const getSoaContractBreakdown = (row, scheduleRows = []) => {
+  if (!row?.soa_mode_of_payment || row.soa_selected_tcp == null) return null;
+  const original = getComputedSoaTerms(row, scheduleRows.map(item => ({
+    description: item.description, due_amount: item.dueAmount, due_date: item.dueDate,
+  })));
+  return {
+    modeOfPayment: original.modeOfPayment,
+    baseSellingPrice: row.soa_selected_base_selling_price,
+    saleDiscount: row.soa_sale_discount_amount,
+    netSellingPrice: row.soa_selected_net_selling_price,
+    tcp: original.tcp,
+    legalMiscFee: original.legalMiscFeeAmount,
+    legalMiscFeeMode: original.legalMiscFeeMode,
+    reservationFee: original.reservationFee,
+    reservationFeeAppliedToDownpayment: original.reservationFeeAppliedToDownpayment,
+    downpaymentRequired: original.downpaymentTargetTotal,
+    downpaymentDiscount: original.downpaymentDiscountTotal,
+    reservationCredit: original.reservationFeeDownpaymentCredit,
+    additionalDownpayment: original.downpaymentTotal,
+    originalFinancedBalance: original.financedBalance,
+    annualInterestRate: original.annualInterestRate,
+    monthlyInterestRate: original.annualInterestRate / 12,
+    monthlyTerms: original.monthlyTerms,
+    monthlyAmortization: original.monthlyAmortization,
+  };
+};
+
 export const createComputedSoaRows = (terms = {}) => {
   const rows = [];
   let sequence = 1;

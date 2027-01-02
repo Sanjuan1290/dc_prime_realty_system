@@ -8,7 +8,7 @@ import DataIntegrity from './DataIntegrity'
 import StatusAlert from '../../components/Shared/StatusAlert'
 import useCurrentUser from '../../utils/useCurrentUser'
 import { useFetch, useFetchPost } from '../../utils/useFetch'
-import { isFullAccessAdministrator } from '../../config/permissions'
+import { hasPermission, PERMISSIONS } from '../../config/permissions'
 
 const DataIntegrityAccess = () => {
   const navigate = useNavigate()
@@ -17,12 +17,12 @@ const DataIntegrityAccess = () => {
   const [pin, setPin] = useState('')
   const [notice, setNotice] = useState(null)
   const user = currentUserData?.user
-  const canAttemptAccess = isFullAccessAdministrator(user)
+  const canAttemptAccess = hasPermission(user, PERMISSIONS.SYSTEM_DATA_INTEGRITY_VIEW)
   const portalHome = `/portal/${user?.role || 'super_admin'}`
 
   const interval = useAvailablePoll(systemAvailability, 30_000)
   const accessQuery = useQuery({
-    queryKey: ['data-integrity-access-session'],
+    queryKey: ['data-integrity-access-session', user?.id],
     queryFn: () => useFetch('/data-integrity/access-session', { redirectOnUnavailable: true }),
     enabled: Boolean(user && canAttemptAccess),
     retry: false,

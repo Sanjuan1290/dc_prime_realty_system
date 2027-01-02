@@ -22,7 +22,7 @@ test('Reports now uses the former System Dashboard analytics experience', () => 
   assert.match(reportPage, /Sales Summary per Project/)
   assert.match(reportPage, /Cancellation Trend/)
   assert.match(reportPage, /Commission Comparison/)
-  assert.match(reportPage, /Inventory by Project/)
+  assert.match(reportPage, /Inventory Cash Value by Project/)
 })
 
 test('Reports keeps exact date-range behavior from the former System Dashboard', () => {

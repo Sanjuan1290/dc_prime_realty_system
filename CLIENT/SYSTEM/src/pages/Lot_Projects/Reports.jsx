@@ -260,9 +260,11 @@ const Reports = () => {
   ]
 
   const inventoryChartData = [
-    { label: 'Listed', value: Number(stats.listedLotValue || 0), color: chartColors.slate },
-    { label: 'Available', value: Number(stats.availableLotValue || 0), color: chartColors.green },
-    { label: 'Sold', value: Number(stats.soldLotValue || 0), color: chartColors.indigo },
+    { label: 'Total Listed', value: Number(stats.inventoryCashValue?.listed || 0), color: chartColors.slate },
+    { label: 'Available', value: Number(stats.inventoryCashValue?.available || 0), color: chartColors.green },
+    { label: 'On Hold', value: Number(stats.inventoryCashValue?.hold || 0), color: chartColors.amber },
+    { label: 'Sold', value: Number(stats.inventoryCashValue?.sold || 0), color: chartColors.indigo },
+    { label: 'Pending Cancellation', value: Number(stats.inventoryCashValue?.pendingCancellation || 0), color: chartColors.red },
   ]
 
   return (
@@ -294,7 +296,7 @@ const Reports = () => {
         {primarySnapshotStats.slice(2).map((item) => <MetricCard key={item.label} {...item} />)}
       </BusinessSnapshot>
 
-      {canLoadDateRange ? <SalesAnalytics data={analytics.data?.data} isLoading={analytics.isLoading} error={analytics.error} /> : null}
+      {canLoadDateRange ? <SalesAnalytics data={reportSales} interestCollected={stats.interestCollected} isLoading={analytics.isLoading} error={analytics.error} /> : null}
 
       <section className="grid gap-6 grid-cols-1">
         <PerformanceLeaderboard
@@ -348,7 +350,7 @@ const Reports = () => {
       </section>
 
       <section>
-        <ChartCard title="Inventory Value Comparison" description="Column chart for listed, available, and sold lot value.">
+        <ChartCard title="Inventory Cash Value" description="Current physical lots valued at area × cash price per square metre, excluding fees and interest. Cancelled lots enter Available when returned to inventory.">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={inventoryChartData} margin={{ top: 5, right: 20, left: 0, bottom: 5 }}>
               <CartesianGrid strokeDasharray="3 3" vertical={false} />

@@ -684,6 +684,20 @@ export const getLotProjectDashboard = async (req, res) => {
       : listingTcpExpr;
 
     operation = 'projectDashboard.inventory';
+    const hasCashPrice = await columnExists(connection, 'lot_project_listings', 'lot_project_listing_cash_price_per_sqm');
+    const [cashInventoryRows] = hasCashPrice ? await connection.query(`
+      SELECT lot_project_listing_status AS status,
+             SUM(ROUND(lot_project_listing_area_sqm * COALESCE(lot_project_listing_cash_price_per_sqm, 0), 2)) AS cash_value
+      FROM lot_project_listings WHERE lot_project_id = ?
+      GROUP BY lot_project_listing_status`, [project.lot_project_id]) : [[]];
+    const cashInventoryByStatus = new Map(cashInventoryRows.map(row => [row.status, toNumber(row.cash_value)]));
+    const inventoryCashValue = {
+      available: cashInventoryByStatus.get('available') || 0,
+      hold: cashInventoryByStatus.get('hold') || 0,
+      sold: cashInventoryByStatus.get('sold') || 0,
+      pendingCancellation: cashInventoryByStatus.get('pending_for_cancellation') || 0,
+    };
+    inventoryCashValue.listed = roundMoney(Object.values(inventoryCashValue).reduce((sum, value) => sum + value, 0));
     const [summaryRows] = await connection.query(
       `
         SELECT
@@ -1453,6 +1467,7 @@ export const getLotProjectDashboard = async (req, res) => {
           listedLotValue: toNumber(summary.listedLotValue),
           availableLotValue: toNumber(summary.availableLotValue),
           soldLotValue: toNumber(summary.soldLotValue),
+          inventoryCashValue,
           totalCommission: toNumber(commissionSummary.totalCommission),
           grossCommission: toNumber(commissionSummary.totalCommission),
           eligibleCommission: toNumber(commissionSummary.eligibleCommission),

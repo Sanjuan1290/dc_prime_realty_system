@@ -19,6 +19,14 @@ const sellerSortValue = (seller = {}) => {
 
 const uniqueLabels = (values = []) => [...new Set(values.filter(Boolean).map((value) => String(value).trim()).filter(Boolean))]
 
+export const filterCommissionNetwork = (records, profits, network) => {
+  if (network === 'all') return includeCompanyProfitInCommissionGroups(groupCommissionRecords(records), profits)
+  return includeCompanyProfitInCommissionGroups(
+    groupCommissionRecords(records.filter(record => (record.networkType ?? record.sellerGroupType) === network)),
+    network === 'in_house' ? profits : [],
+  )
+}
+
 /**
  * Groups database commission lines into one record per buyer account.
  * A unit can be sold to several buyers over time, so client profile/account IDs

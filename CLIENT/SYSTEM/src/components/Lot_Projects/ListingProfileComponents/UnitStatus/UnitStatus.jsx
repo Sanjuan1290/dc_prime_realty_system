@@ -325,6 +325,8 @@ const UnitStatus = ({
     setPendingCancellationAuthorization({
       ...unitData,
       ...settlement,
+      packageReference: combination?.reservation?.combinationReference || combination?.reference,
+      packageUnitIds: combination?.reservation?.members?.map(member => member.unitId),
       unitCode: unitData.unit_id || unitData.unitCode,
       lotType: unitData.lot_type,
       pricePerSqm: unitData.installmentPricePerSqm ?? unitData.pricePerSqm,
@@ -779,6 +781,9 @@ const UnitStatus = ({
       {!readOnly && canSettleCancellation && showSettlementModal ? (
         <CancellationSettlementModal
           unitId={unitData.unit_id || unitData.unitCode}
+          packageReference={combination?.reservation?.combinationReference || combination?.reference}
+          packageUnitIds={combination?.reservation?.members?.map(member => member.unitId)}
+          accountReference={unitData.accountReference || unitData.account_reference}
           buyerName={unitData.buyer_name}
           cashCollected={unitData.totalPaid}
           onClose={() => setShowSettlementModal(false)}

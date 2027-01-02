@@ -110,7 +110,7 @@ test('Seller Performance Details and the remaining Lot charts and financial card
   assert.match(system,/NetworkSalesChart networks=\{reportSales\?\.networks\}/)
   assert.match(lot,/<BusinessSnapshot/)
   assert.match(system,/<BusinessSnapshot/)
-  for (const label of ['Sales and Settlement Trend','Commission Comparison','Inventory Value Comparison']) assert.ok(lot.includes(label), label)
+  for (const label of ['Sales and Settlement Trend','Commission Comparison','Inventory Cash Value']) assert.ok(lot.includes(label), label)
   assert.match(lot, /<RecentUnitRecords/)
   assert.match(system, /<RecentUnitRecords/)
   assert.match(read('CLIENT/SYSTEM/src/components/Reports/RecentUnitRecords.jsx'), /Recent Unit Records/)

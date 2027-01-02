@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { useFetch } from '../../../../utils/useFetch'
 import PrintPageShell from './PrintPageShell'
+import SOAContractBreakdown from '../PaymentsSOA/SOAContractBreakdown'
 import {
   cleanMoney,
   formatDate,
@@ -39,7 +40,7 @@ const SOAPrintPage = () => {
     refetchOnMount: 'always',
     retry: false,
   })
-  const { listing = {}, client = {}, soaRows = [], financialSnapshot } = data?.data || {}
+  const { listing = {}, client = {}, soaRows = [], financialSnapshot, contractBreakdown, combination } = data?.data || {}
   const message = isFetching ? 'Loading the statement of account…'
     : !isSuccess || !financialSnapshot ? 'The statement could not be loaded. Reopen it from the buyer account’s Printouts tab.' : ''
   if (message) {
@@ -107,12 +108,15 @@ const SOAPrintPage = () => {
               </h3>
 
               <AmountRow label="Total Contract Price:" value={money(tcp)} />
-              <AmountRow label="Legal Miscellaneous (included):" value={money(legalMisc)} />
+              <AmountRow label={contractBreakdown?.legalMiscFeeMode === 'separate_soa_row' ? 'Legal Miscellaneous (separate SOA charge)' : 'Legal Miscellaneous (included)'} value={money(legalMisc)} />
               <AmountRow label="Total Amount:" value={money(totalAmount)} />
             </div>
           </div>
 
-          <div className="mt-28">
+          <div className="mt-4">
+            <SOAContractBreakdown contract={contractBreakdown} combination={combination} print />
+          </div>
+          <div className="mt-4">
             <table className="w-full border-collapse text-[9px]">
               <thead>
                 <tr>

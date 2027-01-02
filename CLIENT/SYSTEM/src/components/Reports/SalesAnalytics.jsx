@@ -13,7 +13,6 @@ const modes = [
   ['unclassified', 'Unclassified', 'Sales with no cash or installment choice on file.'],
 ]
 const levels = { country: 'Country', region: 'Region', province: 'Province / State', city: 'City / Municipality' }
-const salesWithFees = ({ net, lmf }) => Number(net ?? 0) + Number(lmf ?? 0)
 const receiptPeriods = { month: 'By month', day: 'By exact date', dayOfMonth: 'By day of month' }
 const receiptMonthFormat = new Intl.DateTimeFormat('en-PH', { month: 'short', year: 'numeric', timeZone: 'UTC' })
 const compactMoney = new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP', notation: 'compact' })
@@ -117,10 +116,9 @@ function PaymentReceipts({ receipts }) {
   )
 }
 
-export default function SalesAnalytics({ data, isLoading, error, company = false }) {
+export default function SalesAnalytics({ data, isLoading, error, interestCollected, company = false }) {
   const [period, setPeriod] = useState('month')
   const [location, setLocation] = useState('city')
-  const [includeFees, setIncludeFees] = useState(false)
   if (isLoading) return <p role="status" className={card}>Loading sales analytics…</p>
   if (error) return <p role="status" className={card}>{error.message || 'Sales analytics could not load.'}</p>
   if (!data) return null
@@ -129,7 +127,7 @@ export default function SalesAnalytics({ data, isLoading, error, company = false
   const topProject = company && data.projects.find(row => row.transactions)
   const largestAge = data.ages.filter(row => row.label !== 'Unknown' && row.count).sort((a, b) => b.count - a.count)[0]
   const visibleModes = modes.filter(([key]) => key !== 'unclassified' || data.modes[key].transactions || data.modes[key].cancelledTransactions)
-  const totalWithFees = salesWithFees(data.total)
+  const totalContractSales = Number(data.modes.cash.net || 0) + Number(data.modes.installment.net || 0)
   const origins = data.locations[location]
 
   return (
@@ -137,22 +135,20 @@ export default function SalesAnalytics({ data, isLoading, error, company = false
       <div className={card}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className={heading}>Cash and Installment Sales</h2>
+            <h2 className={heading}>Actual Contract Sales</h2>
             <p className="mt-1 text-sm text-slate-600">
-              {includeFees ? 'Net selling prices plus legal / misc. fees.' : 'Net selling prices.'}
-              {' Cancelled sales are shown under the date they were reserved.'}
+              Saved net selling prices after selling-price discounts. A combined contract counts once. Cancelled sales are reported under their original reservation date.
             </p>
           </div>
-          <label className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-3 text-xs font-bold text-slate-700">
-            <input type="checkbox" checked={includeFees} onChange={event => setIncludeFees(event.target.checked)} className="h-4 w-4 accent-blue-600" />
-            Include legal / misc. fees
-          </label>
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-[1fr_auto]">
+            <dt>Total Sales</dt><dd className="font-black">{money(totalContractSales)}</dd>
+            <dt>Legal / Misc. Fees</dt><dd className="font-bold">{money(data.total.lmf)}</dd>
+            {interestCollected != null ? <><dt>Financing Interest Collected</dt><dd className="font-bold">{money(interestCollected)}</dd></> : null}
+          </dl>
         </div>
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           {visibleModes.map(([key, label, description]) => {
             const mode = data.modes[key]
-            const value = includeFees ? salesWithFees(mode) : mode.net
-            const share = includeFees ? (totalWithFees ? Math.round(value / totalWithFees * 1000) / 10 : 0) : mode.share
             const counts = [
               ['Units sold', mode.units, 'Counts each lot sold, including lots paid in full. Cancelled sales are left out.'],
               ['Sales transactions', mode.transactions, 'Counts each sale once, even when it includes several lots. Cancelled sales are left out.'],
@@ -169,8 +165,8 @@ export default function SalesAnalytics({ data, isLoading, error, company = false
                 <div className="group/sales-help relative text-sm font-semibold text-slate-700">
                   <SalesHelp label={label} description={description} />
                 </div>
-                <p className="text-xl font-black text-blue-950">{money(value)}</p>
-                <p className="text-xs text-slate-600">{share}% of {includeFees ? 'sales with fees' : 'net sales'}</p>
+                <p className="text-xl font-black text-blue-950">{money(mode.net)}</p>
+                {key === 'unclassified' ? <p className="text-xs text-slate-600">Payment mode unavailable. Excluded from Total Sales.</p> : null}
                 <dl className="mt-3 grid gap-x-5 gap-y-2 border-t border-blue-100 pt-3 text-xs text-slate-700 sm:grid-cols-2">
                   {counts.map(([metric, count, help]) => (
                     <div key={metric} className="group/sales-help relative flex items-baseline justify-between gap-2">

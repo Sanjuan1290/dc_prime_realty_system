@@ -15,6 +15,9 @@ const manilaToday = () => new Intl.DateTimeFormat('en-CA', {
 
 const CancellationSettlementModal = ({
   unitId,
+  packageReference,
+  packageUnitIds = [],
+  accountReference,
   buyerName,
   cashCollected = 0,
   onClose,
@@ -102,7 +105,9 @@ const CancellationSettlementModal = ({
         <header className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-5">
           <div>
             <p className="text-xs font-black uppercase tracking-wide text-orange-700">Cancellation Settlement</p>
-            <h2 className="mt-1 text-xl font-black text-slate-950">{unitId || '-'} · {buyerName || '-'}</h2>
+            <h2 className="mt-1 text-xl font-black text-slate-950">{packageReference || unitId || '-'} · {buyerName || '-'}</h2>
+            {packageReference ? <p className="mt-1 text-sm font-bold text-slate-700">{packageUnitIds.join(', ') || 'Original package snapshot unavailable'}</p> : null}
+            {accountReference ? <p className="mt-1 text-sm font-semibold text-slate-600">Buyer Account {accountReference}</p> : null}
             <p className="mt-1 text-sm font-semibold text-slate-500">Choose whether to retain this cancelled buyer account or void an unpaid reservation.</p>
           </div>
           <button type="button" onClick={onClose} disabled={isSaving} className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-50" aria-label="Close settlement modal">

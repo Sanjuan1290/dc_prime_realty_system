@@ -1023,7 +1023,7 @@ const ListingProfile = () => {
           onRequestCancellationCode={(payload) => requestCancellationCodeMutation.mutateAsync(payload)}
           onRequestCommissionAdjustmentCode={(payload) => requestCommissionAdjustmentCodeMutation.mutateAsync(payload)}
           onAdjustCommission={(payload) => adjustCommissionMutation.mutateAsync(payload)}
-          canCorrectReservation={canCorrectReservation && !combination}
+          canCorrectReservation={canCorrectReservation}
           onCorrectReservation={() => setShowReservationCorrectionModal(true)}
           isSaving={updateListingMutation.isPending}
           isRequestingCancellationCode={requestCancellationCodeMutation.isPending}
@@ -1055,6 +1055,8 @@ const ListingProfile = () => {
           client={client}
           soaRows={soaRows}
           payments={payments}
+          contractBreakdown={profile.contractBreakdown}
+          combination={combination}
           readOnly={readOnly}
           canCreate={canCreatePayment}
           canEdit={canEditPayment}
@@ -1123,20 +1125,23 @@ const ListingProfile = () => {
 
       <ConfirmActionModal open={showUncombine} title="Uncombine listings?" message="Any temporary package hold will end and the lots will become individually available." confirmLabel="Uncombine" tone="primary" isPending={uncombineMutation.isPending} notice={uncombineMutation.isError ? { type: 'error', message: uncombineMutation.error.message } : null} onConfirm={() => uncombineMutation.mutate()} onClose={() => setShowUncombine(false)} />
 
-      {!combination && !readOnly && showReservationCorrectionModal ? (
+      {!readOnly && showReservationCorrectionModal ? (
         <ReservationCorrectionModal
           open
           projectSlug={projectSlug}
-          listingId={listingId}
+          listingId={combination?.primaryListingId || listingId}
           actorRole={user?.role || ''}
           auditCaseId={workflowAuditCaseId || null}
           onClose={() => setShowReservationCorrectionModal(false)}
           onCorrected={(result) => {
             const destinationId = result?.data?.destinationListingId
             setShowReservationCorrectionModal(false)
-            queryClient.invalidateQueries({ queryKey: ['lot-listings', projectSlug] })
-            queryClient.invalidateQueries({ queryKey: ['lot-dashboard', projectSlug] })
-            queryClient.invalidateQueries({ queryKey: ['system-reports'] })
+            for (const queryKey of [
+              ['lot-listings', projectSlug], ['lot-listing-profile', projectSlug], ['lot-dashboard', projectSlug],
+              ['lot-sales-analytics', projectSlug], ['lot-commissions', projectSlug], ['network-company-profit', projectSlug],
+              ['system-sales-analytics'], ['system-dashboard-project-stats', 'lot', projectSlug], ['system-management-summary-print'],
+              ['workflow-reviews'], ['workflow-summary'],
+            ]) queryClient.invalidateQueries({ queryKey })
             if (destinationId) navigate(`/portal/lot-projects/${projectSlug}/listings/${destinationId}`)
           }}
         />

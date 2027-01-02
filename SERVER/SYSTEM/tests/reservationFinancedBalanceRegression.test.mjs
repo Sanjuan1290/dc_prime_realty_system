@@ -25,7 +25,7 @@ const section = (from, to) => {
 
 const actualSoaTerms = new Function(
   'roundMoneyValue', 'normalizeDateInput', 'getEffectiveSoaInterestRate', 'getMonthlyAmortizationAmount',
-  `${section('export const getDownpaymentDiscountTotal =', 'export const normalizeDateInput =')}\n${section('export const getComputedSoaTerms =', 'export const createComputedSoaRows =')}\nreturn getComputedSoaTerms;`,
+  `${section('export const getDownpaymentDiscountTotal =', 'export const normalizeDateInput =')}\n${section('export const getComputedSoaTerms =', 'export const getSoaContractBreakdown =')}\nreturn getComputedSoaTerms;`,
 )(
   roundMoney,
   (value) => String(value).slice(0, 10),
@@ -60,6 +60,24 @@ const savedTerms = {
   soa_legal_misc_fee_mode: 'include_in_monthly',
   annual_interest_rate: 11.5,
 };
+
+test('contract breakdown matches saved DP treatment and keeps separate LMF outside financing', () => {
+  const breakdown = new Function('getComputedSoaTerms',
+    `${section('export const getSoaContractBreakdown =', 'export const createComputedSoaRows =')}\nreturn getSoaContractBreakdown;`,
+  )(actualSoaTerms);
+  const example = { ...savedTerms, soa_selected_tcp: 462000, soa_selected_lmf_amount: 42000,
+    soa_downpayment_percentage: 20, soa_downpayment_terms: 0, annual_interest_rate: 12 };
+  const credited = breakdown(example);
+  assert.deepEqual([credited.downpaymentRequired, credited.reservationCredit, credited.additionalDownpayment, credited.originalFinancedBalance],
+    [92400, 50000, 42400, 369600]);
+  assert.equal(credited.monthlyInterestRate, 1);
+  const separate = breakdown({ ...example, soa_reservation_fee_applied_to_downpayment: 0 });
+  assert.deepEqual([separate.reservationCredit, separate.additionalDownpayment, separate.originalFinancedBalance], [0, 92400, 319600]);
+  const separatedFees = breakdown({ ...example, soa_legal_misc_fee_mode: 'separate_soa_row', soa_dp_discount_amount: 1000 });
+  assert.deepEqual([separatedFees.legalMiscFee, separatedFees.downpaymentDiscount, separatedFees.additionalDownpayment, separatedFees.originalFinancedBalance],
+    [42000, 1000, 33000, 336000]);
+  assert.deepEqual(actualSoaRows(actualSoaTerms(example, [])), actualSoaRows(actualSoaTerms({ ...example, soa_downpayment_terms: 1 }, [])));
+});
 
 test('LA-1805 example: reserve applied to 15% DP cannot increase financed balance by ₱50,000', () => {
   const preview = getPaymentCalculations(2240000, baseForm).preview;

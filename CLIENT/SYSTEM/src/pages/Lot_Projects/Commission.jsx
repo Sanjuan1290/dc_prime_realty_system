@@ -7,7 +7,7 @@ import StatusAlert from '../../components/Shared/StatusAlert'
 import ReviewReturnLink from '../../components/Shared/ReviewReturnLink'
 import { dismissReviewRecordQuery } from '../../utils/reviewRecordNavigation'
 import ReleaseDetailsModal from '../../components/Lot_Projects/CommissionComponents/ReleaseDetailsModal/ReleaseDetailsModal'
-import { groupCommissionRecords, includeCompanyProfitInCommissionGroups } from '../../utils/commissionRecords'
+import { filterCommissionNetwork, groupCommissionRecords, includeCompanyProfitInCommissionGroups } from '../../utils/commissionRecords'
 import { useFetch as fetchJson, useFetchPatch as patchJson } from '../../utils/useFetch'
 import useCurrentUser from '../../utils/useCurrentUser'
 import { hasPermission, PERMISSIONS } from '../../config/permissions'
@@ -99,15 +99,11 @@ const getEligibilityKey = (record = {}) => {
   return 'not_eligible'
 }
 
-const matchesGroupFilters = (group, commissionTypeFilter, eligibilityFilter) => {
+const matchesEligibility = (group, eligibilityFilter) => {
   const sellers = Array.isArray(group.sellers) ? group.sellers : []
-  const matchesType = commissionTypeFilter === 'all'
-    || sellers.some((seller) => String(seller.commissionType || '').toLowerCase() === commissionTypeFilter)
-  const matchesEligibility = eligibilityFilter === 'all'
+  return eligibilityFilter === 'all'
     || sellers.some((seller) => getEligibilityKey(seller) === eligibilityFilter)
     || (eligibilityFilter === 'eligible' && Number(group.companyProfitEligibleToRelease || 0) > 0)
-
-  return matchesType && matchesEligibility
 }
 
 const Commission = () => {
@@ -129,7 +125,7 @@ const Commission = () => {
   const queryClient = useQueryClient()
   const [selected, setSelected] = useState(null)
   const [search, setSearch] = useState('')
-  const [commissionTypeFilter, setCommissionTypeFilter] = useState('all')
+  const [networkFilter, setNetworkFilter] = useState('all')
   const [eligibilityFilter, setEligibilityFilter] = useState('all')
   const [accountStatusFilter, setAccountStatusFilter] = useState('all')
   const [page, setPage] = useState(1)
@@ -305,11 +301,22 @@ const Commission = () => {
   const returnToReview = () => navigate(`/portal/${user?.role || 'super_admin'}/review-center/reviews/${reviewId}`)
 
   const filteredRecords = useMemo(
-    () => (totalsError ? [] : groupedRecords.filter((group) =>
-      (accountStatusFilter === 'all' || group.accountStatus === accountStatusFilter) &&
-      matchesGroupFilters(group, commissionTypeFilter, eligibilityFilter))),
-    [groupedRecords, commissionTypeFilter, eligibilityFilter, accountStatusFilter, totalsError]
+    () => {
+      if (totalsError) return []
+      const scoped = networkFilter === 'all' ? groupedRecords : filterCommissionNetwork(records, profitData?.data, networkFilter)
+      const term = search.trim().toLowerCase()
+      return scoped.filter(group => (accountStatusFilter === 'all' || group.accountStatus === accountStatusFilter) &&
+        matchesEligibility(group, eligibilityFilter) && (networkFilter === 'all' || !term || [
+          group.unit, group.accountReference, group.combinationReference, group.client, ...group.unitMembers.map(member => member.unitId),
+          ...group.sellers.flatMap(seller => [seller.seller, seller.sellerGroup, seller.mainSeller]),
+        ].some(value => String(value || '').toLowerCase().includes(term))))
+    },
+    [groupedRecords, records, profitData?.data, networkFilter, eligibilityFilter, accountStatusFilter, search, totalsError]
   )
+  const openGroup = (record) => {
+    setSelected(groupedRecords.find(group => group.id === record.id) || record)
+    setModalNotice(null)
+  }
 
   const displayStats = useMemo(
     () => filteredRecords.reduce(
@@ -335,7 +342,7 @@ const Commission = () => {
   const resetFilters = () => {
     setAccountStatusFilter('all')
     setSearch('')
-    setCommissionTypeFilter('all')
+    setNetworkFilter('all')
     setEligibilityFilter('all')
     setPage(1)
     setAlert({ type: 'info', message: 'Commission filters reset.' })
@@ -407,17 +414,17 @@ const Commission = () => {
           </label>
 
           <select
-            value={commissionTypeFilter}
+            value={networkFilter}
             onChange={(event) => {
-              setCommissionTypeFilter(event.target.value)
+              setNetworkFilter(event.target.value)
               setPage(1)
             }}
             className="h-11 rounded-xl border border-slate-300 bg-white px-4 text-sm font-black text-slate-700 outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-50"
-            aria-label="Filter accounts by commission type"
+            aria-label="Filter by seller network"
           >
-            <option value="all">All Commission Types</option>
-            <option value="direct">Contains Direct</option>
-            <option value="override">Contains Override</option>
+            <option value="all">All Networks</option>
+            <option value="in_house">In-house</option>
+            <option value="external">External</option>
           </select>
 
           <select
@@ -490,7 +497,7 @@ const Commission = () => {
                   <td className="px-4 py-4 font-black text-blue-700">{money(record.netRemaining)}</td>
                   <td className="px-4 py-4 font-semibold text-slate-600">{Number(record.paymentPercent || 0).toFixed(2)}%</td>
                   <td className="px-4 py-4">
-                    <button type="button" onClick={() => { setSelected(record); setModalNotice(null) }} className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-black text-slate-700 transition hover:bg-slate-50 active:scale-[0.98]">
+                    <button type="button" onClick={() => openGroup(record)} className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-black text-slate-700 transition hover:bg-slate-50 active:scale-[0.98]">
                       <FiEye className="h-3.5 w-3.5" />
                       Details
                     </button>
@@ -532,7 +539,7 @@ const Commission = () => {
                 <div className="rounded-xl bg-blue-50 p-3"><p className="text-[10px] font-black uppercase text-blue-600">Net Remaining</p><p className="mt-1 text-sm font-black text-blue-700">{money(record.netRemaining)}</p></div>
               </div>
 
-              <button type="button" onClick={() => { setSelected(record); setModalNotice(null) }} className="mt-4 inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white text-sm font-black text-slate-700 transition hover:bg-slate-50">
+              <button type="button" onClick={() => openGroup(record)} className="mt-4 inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white text-sm font-black text-slate-700 transition hover:bg-slate-50">
                 <FiEye className="h-4 w-4" />
                 View Company & Seller Commissions
               </button>

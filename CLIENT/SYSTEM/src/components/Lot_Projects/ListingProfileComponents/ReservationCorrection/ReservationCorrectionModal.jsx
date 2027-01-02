@@ -69,7 +69,9 @@ const ReservationCorrectionModal = ({ open, projectSlug, listingId, onClose, onC
   })
 
   const data = optionsQuery.data?.data || {}
-  const normalizedTerms = terms || data.terms || {}
+  const packageMode = Boolean(data.source?.packageReference)
+  const normalizedTerms = packageMode ? null : terms || data.terms || {}
+  const packageVersions = packageMode ? { source: preview?.before?.packageVersion, destination: preview?.after?.packageVersion } : undefined
   const fingerprint = useMemo(
     () => JSON.stringify({ destinationListingId: Number(destinationListingId || 0), terms: normalizedTerms }),
     [destinationListingId, normalizedTerms]
@@ -106,6 +108,7 @@ const ReservationCorrectionModal = ({ open, projectSlug, listingId, onClose, onC
         password: emergencyMode ? superAdminPassword : undefined,
         destinationListingId: Number(destinationListingId),
         terms: normalizedTerms,
+        packageVersions,
         reason: reason.trim(),
         auditCaseId: caseMode ? Number(auditCaseId || 0) || undefined : undefined,
       },
@@ -137,6 +140,7 @@ const ReservationCorrectionModal = ({ open, projectSlug, listingId, onClose, onC
       {
         destinationListingId: Number(destinationListingId),
         terms: normalizedTerms,
+        packageVersions,
         reason: reason.trim(),
         verificationId: controlledMode && emergencyMode ? verificationId : undefined,
         code: controlledMode && emergencyMode ? verificationCode.trim() : undefined,
@@ -150,8 +154,8 @@ const ReservationCorrectionModal = ({ open, projectSlug, listingId, onClose, onC
           data: {
             buyer: preview?.before?.buyerName,
             accountReference: preview?.before?.accountReference,
-            sourceUnit: preview?.before?.unitId,
-            destinationUnit: preview?.after?.unitId,
+            sourceUnit: packageMode ? `${preview?.before?.packageReference} · ${preview?.before?.packageUnitIds?.join(', ')}` : preview?.before?.unitId,
+            destinationUnit: packageMode ? `${preview?.after?.packageReference} · ${preview?.after?.packageUnitIds?.join(', ')}` : preview?.after?.unitId,
             oldTcp: preview?.before?.tcp,
             newTcp: preview?.after?.tcp,
             oldMonthly: preview?.before?.estimatedMonthlyAmortization,
@@ -174,7 +178,7 @@ const ReservationCorrectionModal = ({ open, projectSlug, listingId, onClose, onC
 
   if (!open) return null
 
-  const termsValue = normalizedTerms
+  const termsValue = normalizedTerms || data.terms || {}
   const source = data.source || {}
   const hardBlockers = data.hardBlockers || []
   const controlledMode = data.correctionMode === 'controlled'
@@ -187,10 +191,12 @@ const ReservationCorrectionModal = ({ open, projectSlug, listingId, onClose, onC
       row.areaSqm,
       row.installmentPricePerSqm,
       row.cashPricePerSqm,
+      row.packageReference,
+      ...(row.packageUnitIds || []),
     ].some((value) => String(value ?? '').toLowerCase().includes(keyword)))
   }, [destinationSearch, destinations])
   const selectedDestination = destinations.find((row) => Number(row.id) === Number(destinationListingId))
-  const destinationInterestRate = Number(selectedDestination?.annualInterestRate ?? termsValue.annualInterestRate ?? 0)
+  const destinationInterestRate = Number((packageMode ? termsValue.annualInterestRate : selectedDestination?.annualInterestRate) ?? termsValue.annualInterestRate ?? 0)
   const effectiveInterestRate = termsValue.interestRateOverridden
     ? termsValue.annualInterestRate ?? destinationInterestRate
     : destinationInterestRate
@@ -250,7 +256,7 @@ const ReservationCorrectionModal = ({ open, projectSlug, listingId, onClose, onC
                 <FiAlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
                 <div>
                   <h3 className="font-black text-amber-950">Controlled Unit Correction required</h3>
-                  <p className="mt-1 text-sm font-semibold text-amber-800">This buyer account has {Number(data.paymentCount || 0)} verified payment record{Number(data.paymentCount || 0) === 1 ? '' : 's'}. The payment amounts, dates, methods, references, and audit history will be preserved while the account is moved and the destination SOA is rebuilt.</p>
+                  <p className="mt-1 text-sm font-semibold text-amber-800">This buyer account has {Number(data.paymentCount || 0)} verified payment record{Number(data.paymentCount || 0) === 1 ? '' : 's'}. {packageMode ? 'Existing payment allocations and SOA versions move with the package account.' : 'The payment amounts, dates, methods, references, and audit history will be preserved while the account is moved and the destination SOA is rebuilt.'}</p>
                   {Number(data.protectedFileCount || 0) > 0 ? (
                     <p className="mt-2 text-sm font-semibold text-amber-800">{Number(data.protectedFileCount || 0)} account-owned protected file{Number(data.protectedFileCount || 0) === 1 ? '' : 's'} (buyer documents / payment proofs) will stay with this buyer account. Legacy listing-scoped Cloudinary folders are automatically reconciled to the account-owned folder before the correction is saved.</p>
                   ) : null}
@@ -266,14 +272,14 @@ const ReservationCorrectionModal = ({ open, projectSlug, listingId, onClose, onC
                 <div className="grid gap-3 sm:grid-cols-4">
                   <div><p className="text-[10px] font-black uppercase tracking-wide text-slate-500">Buyer</p><p className="mt-1 font-black text-slate-950">{source.buyerName || '-'}</p></div>
                   <div><p className="text-[10px] font-black uppercase tracking-wide text-slate-500">Account</p><p className="mt-1 font-black text-slate-950">{source.accountReference || '-'}</p></div>
-                  <div><p className="text-[10px] font-black uppercase tracking-wide text-slate-500">Wrong Unit</p><p className="mt-1 font-black text-red-700">{source.unitId || '-'}</p></div>
+                  <div><p className="text-[10px] font-black uppercase tracking-wide text-slate-500">{packageMode ? 'Original Package' : 'Wrong Unit'}</p><p className="mt-1 font-black text-red-700">{packageMode ? `${source.packageReference} · ${source.packageUnitIds.join(', ')}` : source.unitId || '-'}</p></div>
                   <div><p className="text-[10px] font-black uppercase tracking-wide text-slate-500">Current TCP</p><p className="mt-1 font-black text-slate-950">{money(source.tcp)}</p></div>
                 </div>
               </section>
 
               <section className="rounded-2xl border border-blue-200 bg-blue-50/40 p-4 sm:p-5">
-                <h3 className="font-black text-slate-950">1. Choose the correct unit</h3>
-                <p className="mt-1 text-sm font-semibold text-slate-500">Only currently Available units from this project are shown. The backend checks availability again when you confirm.</p>
+                <h3 className="font-black text-slate-950">1. Choose the correct {packageMode ? 'package' : 'unit'}</h3>
+                <p className="mt-1 text-sm font-semibold text-slate-500">{packageMode ? 'Choose an available package with the same number of units and the same contract value. The saved contract terms carry over.' : 'Only currently Available units from this project are shown. The backend checks availability again when you confirm.'}</p>
                 <label className="relative mt-3 block">
                   <FiSearch className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                   <input
@@ -292,7 +298,7 @@ const ReservationCorrectionModal = ({ open, projectSlug, listingId, onClose, onC
                 >
                   <option value="">Select correct available unit...</option>
                   {filteredDestinations.map((row) => (
-                    <option key={row.id} value={row.id}>{row.unitId} · {row.areaSqm} sqm</option>
+                    <option key={row.id} value={row.id}>{row.packageReference ? `${row.packageReference} · ${row.packageUnitIds.join(', ')}` : row.unitId} · {row.areaSqm} sqm</option>
                   ))}
                 </select>
                 {destinationSearch.trim() && !filteredDestinations.length ? (
@@ -305,8 +311,8 @@ const ReservationCorrectionModal = ({ open, projectSlug, listingId, onClose, onC
 
               <section className="rounded-2xl border border-slate-200 p-4 sm:p-5">
                 <h3 className="font-black text-slate-950">2. Review carried payment terms</h3>
-                <p className="mt-1 text-sm font-semibold text-slate-500">The buyer profile and selected terms are carried forward. Unit-dependent amounts are recalculated from the correct unit.</p>
-                <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <p className="mt-1 text-sm font-semibold text-slate-500">{packageMode ? 'The existing buyer account, payment allocations, SOA versions, documents, and commission records move together.' : 'The buyer profile and selected terms are carried forward. Unit-dependent amounts are recalculated from the correct unit.'}</p>
+                <fieldset disabled={packageMode} className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                   <label className="block">
                     <span className="mb-1.5 block text-xs font-black uppercase tracking-wide text-slate-600">Mode of Payment</span>
                     <select value={termsValue.modeOfPayment || 'installment'} onChange={(event) => updateTerm('modeOfPayment', event.target.value)} className={fieldClass}>
@@ -348,7 +354,7 @@ const ReservationCorrectionModal = ({ open, projectSlug, listingId, onClose, onC
                       ? `Destination listing default: ${destinationInterestRate.toFixed(2)}%. Enter a different rate only when this buyer should keep a unit-specific interest-rate override.`
                       : 'Select the correct unit first. The destination listing interest rate will be used by default.'}
                   />
-                </div>
+                </fieldset>
                 <button
                   type="button"
                   onClick={() => previewMutation.mutate()}
@@ -366,9 +372,10 @@ const ReservationCorrectionModal = ({ open, projectSlug, listingId, onClose, onC
                     <FiCheckCircle className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
                     <div className="w-full">
                       <h3 className="font-black text-slate-950">3. Verify the corrected computation</h3>
-                      <p className="mt-1 text-sm font-semibold text-slate-500">SOA schedules, pricing snapshots, and commission will be rebuilt from these destination values.</p>
+                      <p className="mt-1 text-sm font-semibold text-slate-500">{packageMode ? 'Confirm both package references and all physical units. The saved amounts remain the same.' : 'SOA schedules, pricing snapshots, and commission will be rebuilt from these destination values.'}</p>
                       <div className="mt-4 rounded-xl border border-slate-200 bg-white px-4">
                         <ComparisonRow label="Unit" before={preview.before?.unitId} after={preview.after?.unitId} />
+                        {packageMode ? <ComparisonRow label="Package and units" before={`${preview.before.packageReference} · ${preview.before.packageUnitIds.join(', ')}`} after={`${preview.after.packageReference} · ${preview.after.packageUnitIds.join(', ')}`} /> : null}
                         <ComparisonRow label="Price / SQM" before={preview.before?.pricePerSqm} after={preview.after?.pricePerSqm} currency />
                         <ComparisonRow label="Base Selling Price" before={preview.before?.baseSellingPrice} after={preview.after?.baseSellingPrice} currency />
                         <ComparisonRow label="LMF" before={preview.before?.lmfAmount} after={preview.after?.lmfAmount} currency />

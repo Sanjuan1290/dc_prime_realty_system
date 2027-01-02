@@ -1,5 +1,6 @@
 import { formatPhilippineCalendarDate, formatPhilippineDateTime } from '../../../../utils/formatDateTime'
 import { locksSoaFirstDueDate } from '../../../../utils/soaFirstDueDate'
+import SOAContractBreakdown from './SOAContractBreakdown'
 import { getListingPricingForMode } from '../../../../utils/listingPricing.js'
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -874,6 +875,8 @@ const PaymentsSOA = ({
   client,
   soaRows = [],
   payments = [],
+  contractBreakdown,
+  combination,
   readOnly = false,
   canCreate = false,
   canEdit = false,
@@ -1938,6 +1941,7 @@ const PaymentsSOA = ({
           </div>
         </div>
 
+        <SOAContractBreakdown contract={contractBreakdown} combination={combination} />
         <div className="overflow-x-auto">
           <table className="min-w-[1250px] w-full divide-y divide-slate-200 text-sm">
             <thead className="bg-white">

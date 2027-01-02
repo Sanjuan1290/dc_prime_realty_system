@@ -150,7 +150,7 @@ const shortLabel = (value = '', max = 18) => {
 const isMoneyChartKey = (dataKey = '') => {
   const key = String(dataKey || '')
   if (/count|entries|units|clients|projects|listings|collections|reservations/i.test(key)) return false
-  return /sales|collected|collectibles|discount|inventory|commission|released|eligible|remaining|value|amount|gross|net/i.test(key)
+  return /sales|collected|collectibles|discount|inventory|commission|released|eligible|remaining|value|amount|gross|net|onHold/i.test(key)
 }
 
 const ChartTooltip = ({ active, payload, label }) => {
@@ -459,9 +459,10 @@ const Reports = () => {
     total.cancelledValue += Number(stats.cancelledValue || 0)
     total.totalRefundedAmount += Number(stats.totalRefundedAmount || 0)
     total.totalDiscontinuedAmount += Number(stats.totalDiscontinuedAmount || 0)
-    total.listedInventory += Number(stats.listedLotValue || 0)
-    total.availableInventory += Number(stats.availableLotValue || 0)
-    total.soldInventory += Number(stats.soldLotValue || 0)
+    total.listedInventory += Number(stats.inventoryCashValue?.listed || 0)
+    total.availableInventory += Number(stats.inventoryCashValue?.available || 0)
+    total.soldInventory += Number(stats.inventoryCashValue?.sold || 0)
+    total.interestCollected += Number(stats.interestCollected || 0)
     total.pendingCancellationValue += Number(stats.pendingCancellationValue || 0)
     total.pendingCancellationCount += Number(stats.pendingCancellation || 0)
     return total
@@ -484,6 +485,7 @@ const Reports = () => {
     listedInventory: 0,
     availableInventory: 0,
     soldInventory: 0,
+    interestCollected: 0,
     pendingCancellationValue: 0,
     pendingCancellationCount: 0,
   }), [projectReports])
@@ -521,13 +523,13 @@ const Reports = () => {
     cancellations: Number(report.stats?.cancelledCount || 0),
     paymentEntries: report.salesTrend.reduce((sum, item) => sum + Number(item.collectionCount || 0), 0),
   }))
-  const projectInventoryChart = projectReports.map((report) => ({
+  const projectInventoryChart = projectReports.filter(report => report.stats.inventoryCashValue).map((report) => ({
     project: shortLabel(report.name),
-    listedInventory: Number(report.stats?.listedLotValue || 0),
-    availableInventory: Number(report.stats?.availableLotValue || 0),
-    soldInventory: Number(report.stats?.soldLotValue || 0),
-    pendingCancellationValue: Number(report.stats?.pendingCancellationValue || 0),
-    cancelledInventoryValue: Number(report.stats?.cancelledInventoryValue || 0),
+    listedInventory: Number(report.stats.inventoryCashValue.listed || 0),
+    availableInventory: Number(report.stats.inventoryCashValue.available || 0),
+    onHold: Number(report.stats.inventoryCashValue.hold || 0),
+    soldInventory: Number(report.stats.inventoryCashValue.sold || 0),
+    pendingCancellationValue: Number(report.stats.inventoryCashValue.pendingCancellation || 0),
   }))
   const projectDueChart = projectReports.map((report) => ({
     project: shortLabel(report.name),
@@ -701,7 +703,7 @@ const Reports = () => {
         <MetricCard label="Total Net Sales" value={shouldLoadLotProjects ? salesValue(reportSales?.total?.net) : dashboardMoney(summary.totalNetSales)} formula="Saved Net Selling Price" helper="After sale discounts and before legal / misc. fees." icon={FiLayers} tone="slate" />
       </BusinessSnapshot>
 
-      {shouldLoadLotProjects && canLoadRange ? <SalesAnalytics company data={analytics.data?.data} isLoading={analytics.isLoading} error={analytics.error} /> : null}
+      {shouldLoadLotProjects && canLoadRange ? <SalesAnalytics company data={reportSales} interestCollected={summary.interestCollected} isLoading={analytics.isLoading} error={analytics.error} /> : null}
       <PerformanceLeaderboard sellers={crossProjectSellers} networks={crossProjectNetworks} salesAnalytics={shouldLoadLotProjects ? analytics.data?.data : null} scope="system" rosterLoading={shouldLoadLotProjects && sellerRosterQuery.isLoading} rosterError={shouldLoadLotProjects && sellerRosterQuery.isError} />
       {shouldLoadLotProjects && (
         <RecentUnitRecords
@@ -760,8 +762,8 @@ const Reports = () => {
           <CommissionComparisonChart projectStats={projectReports.map(({ stats }) => stats)} />
         </ChartCard>
 
-        <ChartCard title="Inventory by Project" description="Current listed, available, sold, pending-cancellation, and cancelled values by project.">
-          {projectInventoryChart.length ? <ResponsiveContainer width="100%" height="100%"><BarChart data={projectInventoryChart} margin={{ top: 5, right: 20, left: 0, bottom: 5 }}><CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="project" tick={{ fontSize: 11 }} /><YAxis tickFormatter={compactMoney} tick={{ fontSize: 11 }} /><Tooltip content={<ChartTooltip />} /><Legend /><Bar dataKey="listedInventory" name="Listed" fill={chartColors.slate} radius={[8, 8, 0, 0]} /><Bar dataKey="availableInventory" name="Available" fill={chartColors.amber} radius={[8, 8, 0, 0]} /><Bar dataKey="soldInventory" name="Sold / Active" fill={chartColors.indigo} radius={[8, 8, 0, 0]} /><Bar dataKey="pendingCancellationValue" name="Pending Cancellation" fill={chartColors.violet} radius={[8, 8, 0, 0]} /><Bar dataKey="cancelledInventoryValue" name="Cancelled" fill={chartColors.red} radius={[8, 8, 0, 0]} /></BarChart></ResponsiveContainer> : <EmptyChart />}
+        <ChartCard title="Inventory Cash Value by Project" description="Current physical lots valued at area × cash price per square metre, excluding fees and interest. Cancelled lots enter Available when returned to inventory.">
+          {projectInventoryChart.length ? <ResponsiveContainer width="100%" height="100%"><BarChart data={projectInventoryChart} margin={{ top: 5, right: 20, left: 0, bottom: 5 }}><CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="project" tick={{ fontSize: 11 }} /><YAxis tickFormatter={compactMoney} tick={{ fontSize: 11 }} /><Tooltip content={<ChartTooltip />} /><Legend /><Bar dataKey="listedInventory" name="Total Listed" fill={chartColors.slate} radius={[8, 8, 0, 0]} /><Bar dataKey="availableInventory" name="Available" fill={chartColors.green} radius={[8, 8, 0, 0]} /><Bar dataKey="onHold" name="On Hold" fill={chartColors.amber} radius={[8, 8, 0, 0]} /><Bar dataKey="soldInventory" name="Sold" fill={chartColors.indigo} radius={[8, 8, 0, 0]} /><Bar dataKey="pendingCancellationValue" name="Pending Cancellation" fill={chartColors.violet} radius={[8, 8, 0, 0]} /></BarChart></ResponsiveContainer> : <EmptyChart />}
         </ChartCard>
       </section>
 

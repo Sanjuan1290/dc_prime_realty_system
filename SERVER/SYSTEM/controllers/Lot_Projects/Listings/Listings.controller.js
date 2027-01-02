@@ -1,7 +1,7 @@
 import { beginHeadReviewTransaction, commitHeadReviewTransaction } from '../../../services/headReviewEdit.service.js';
 import {captureListingReviewSnapshot} from '../../../services/listingReviewSnapshot.service.js';
 import { isOwnerAdministrator } from '../../../config/permissions.js';
-import { assertIndividualListing, canEditCombinationMembers, combinationAvailable, combinationConflict, groupSaleableListings, loadActiveCombination, loadProjectCombinations, refreshCombinationMember, syncCombinationMemberStatus } from '../_shared/listingCombinations.js';
+import { assertIndividualListing, canEditCombinationMembers, combinationAvailable, combinationConflict, groupSaleableListings, loadAccountCombination, loadActiveCombination, loadProjectCombinations, refreshCombinationMember, syncCombinationMemberStatus } from '../_shared/listingCombinations.js';
 import {
   db,
   getErrorMessage,
@@ -1537,6 +1537,8 @@ export const updateLotProjectListing = async (req, res) => {
     const statusTransitionAction = String(req.body.statusTransitionAction || '').trim().toLowerCase() || null;
     const cancellationPermission = cancellationPermissionForAction(statusTransitionAction);
     const isCancellationAction = Boolean(cancellationPermission);
+    const cancelledPackageAccount = isCancellationAction && listingCombination && currentAccount?.lot_project_account_id
+      ? await loadAccountCombination(connection, project.lot_project_id, currentAccount.lot_project_account_id) : null;
     if (editsPackageMember) {
       if (!roleHasPermission(req.authUser, PERMISSIONS.LOT_LISTINGS_EDIT)) {
         throw Object.assign(new Error('You do not have permission to edit this listing.'), { statusCode: 403 });
@@ -2466,6 +2468,13 @@ export const updateLotProjectListing = async (req, res) => {
       reservationFee,
       annualInterestRate: annualInterestChanged ? annualInterestRate : savedListingFinancials.annualInterestRate,
     }) : { ...savedListingFinancials, ...(annualInterestChanged ? { annualInterestRate } : {}) };
+    const cancellationPackage = isCancellationAction && listingCombination ? {
+      packageReference: cancelledPackageAccount?.reservation?.combinationReference || listingCombination.reference,
+      packageUnitIds: (cancelledPackageAccount?.reservation?.members || []).map(member => member.unitId),
+      accountId: currentAccount?.lot_project_account_id,
+      accountReference: currentAccount?.account_reference,
+      buyerName: currentAccount?.buyer_name_snapshot,
+    } : {};
     const auditTitle = statusTransitionAction === LISTING_STATUS_ACTIONS.VOID_UNPAID_CANCELLATION
       ? 'Voided unpaid reservation'
       : statusTransitionAction === LISTING_STATUS_ACTIONS.CANCEL_CANCELLATION
@@ -2518,6 +2527,7 @@ export const updateLotProjectListing = async (req, res) => {
         },
         statusTransitionAction,
         ...(isCancellationAction ? {
+          ...cancellationPackage,
           reason: toNullable(req.body.cancellationReason || req.body.cancellation_reason),
           originalCancellationReason: currentAccount?.cancellation_reason || null,
         } : {}),
@@ -2559,6 +2569,7 @@ export const updateLotProjectListing = async (req, res) => {
         lotAreaSqm: Number(existingListing.lot_project_listing_area_sqm || 0),
         ...storedListingReviewFinancials(existingListing),
         ...originalListingReviewSnapshot,
+        ...cancellationPackage,
       };
       const governedAfterSnapshot = {
         projectSlug: slug,
@@ -2583,6 +2594,7 @@ export const updateLotProjectListing = async (req, res) => {
         authorizationType: governance.authorizationType,
         approvalRequestId: governance.approvalRequestId || null,
         ...savedListingReviewSnapshot,
+        ...cancellationPackage,
       };
       governedReview = protectedAuditCase
         ? await advanceAuditCaseToRecheck(connection, {

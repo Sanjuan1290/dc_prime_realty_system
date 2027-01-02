@@ -202,9 +202,9 @@ const aggregateProjects = (projects = []) => projects.reduce((total, project) =>
   total.cancelledValue += Number(stats.cancelledValue || 0)
   total.totalRefundedAmount += Number(stats.totalRefundedAmount || 0)
   total.totalDiscontinuedAmount += Number(stats.totalDiscontinuedAmount || 0)
-  total.listedInventory += Number(stats.listedLotValue || 0)
-  total.availableInventory += Number(stats.availableLotValue || 0)
-  total.soldInventory += Number(stats.soldLotValue || 0)
+  total.listedInventory += Number(stats.inventoryCashValue?.listed || 0)
+  total.availableInventory += Number(stats.inventoryCashValue?.available || 0)
+  total.soldInventory += Number(stats.inventoryCashValue?.sold || 0)
   total.pendingCancellationValue += Number(stats.pendingCancellationValue || 0)
   total.dueSoonCount += Number(stats.dueSoonCount || 0)
   total.overdueCount += Number(stats.overdueCount || 0)
@@ -351,11 +351,11 @@ const ReportsPrintPage = () => {
             </div>
             <div className="mt-3 grid grid-cols-2 gap-x-5">
               <div>
-                <SummaryRow label="Listed Inventory Value" value={money(summary.listedInventory)} />
-                <SummaryRow label="Available Inventory Value" value={money(summary.availableInventory)} />
+                <SummaryRow label="Listed Inventory Cash Value" value={money(summary.listedInventory)} />
+                <SummaryRow label="Available Inventory Cash Value" value={money(summary.availableInventory)} />
               </div>
               <div>
-                <SummaryRow label="Sold / Active Inventory Value" value={money(summary.soldInventory)} />
+                <SummaryRow label="Sold Inventory Cash Value" value={money(summary.soldInventory)} />
                 <SummaryRow label="Pending Cancellation Value" value={money(summary.pendingCancellationValue)} />
               </div>
             </div>

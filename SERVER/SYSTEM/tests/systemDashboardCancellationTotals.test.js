@@ -4,10 +4,21 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { commissionComparisonRows } from '../../../CLIENT/SYSTEM/src/utils/reportPerformance.js'
+import { filterCommissionNetwork } from '../../../CLIENT/SYSTEM/src/utils/commissionRecords.js'
 
 const dirname = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(dirname, '..', '..', '..')
 const dashboard = fs.readFileSync(path.join(root, 'CLIENT/SYSTEM/src/pages/System/Reports.jsx'), 'utf8')
+
+test('mixed buyer accounts are counted once and commission amounts follow saved network type', () => {
+  const records = [
+    { accountId: 1, seller: 'Agent', networkType: 'in_house', sellerGroupType: 'external', commissionType: 'Direct', grossCommission: 1000 },
+    { accountId: 1, seller: 'Network', networkType: 'external', commissionType: 'Direct', grossCommission: 400 },
+  ]
+  const profits = [{ id: 7, accountId: 1, totalProfit: 100, released: 20 }]
+  assert.deepEqual(['all', 'in_house', 'external'].map(type => filterCommissionNetwork(records, profits, type).map(row => [row.id, row.grossCommission])),
+    [[['account-1', 1500]], [['account-1', 1100]], [['account-1', 400]]])
+})
 
 test('System Reports combines refunded and discontinued amounts from every loaded project', () => {
   assert.match(dashboard, /total\.totalRefundedAmount \+= Number\(stats\.totalRefundedAmount \|\| 0\)/)
