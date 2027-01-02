@@ -4,6 +4,20 @@ import { tableExists } from '../controllers/Lot_Projects/_shared/lotProject.shar
 
 import { splitNetworkProfit, roundProfitMoney } from './networkCompanyProfitTerms.js';
 
+// The saved source recipient takes precedence over other sellers in the Network.
+// Queries using this expression provide the profit release as pr.
+export const networkProfitSourceStageStatusSql = `(
+  SELECT cr.release_status
+  FROM lot_project_commission_releases cr
+  JOIN lot_project_commissions c ON c.lot_project_commission_id = cr.lot_project_commission_id
+  JOIN lot_project_network_profit_accounts p ON p.lot_project_account_id = c.lot_project_account_id
+  JOIN accredited_sellers seller ON seller.accredited_seller_id = c.accredited_seller_id
+  WHERE p.id = pr.profit_account_id
+    AND (c.lot_project_commission_id = p.source_commission_id OR seller.seller_group_id = p.seller_group_id)
+    AND cr.release_stage = pr.release_stage
+  ORDER BY (c.lot_project_commission_id = p.source_commission_id) DESC, c.lot_project_commission_id ASC LIMIT 1
+)`;
+
 export const loadNetworkCompanyProfitSummary = async (connection, { projectId, accountId }) => {
   if (!accountId) return [];
   if (!(await tableExists(connection, 'lot_project_network_profit_accounts'))) return null;

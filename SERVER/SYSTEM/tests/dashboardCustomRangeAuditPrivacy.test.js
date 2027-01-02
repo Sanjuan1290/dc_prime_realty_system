@@ -56,7 +56,6 @@ test('Lot Project Business Snapshot matches the System Reports metric definition
   for (const label of [
     'Total Gross Sales',
     'Cash Collected',
-    'Penalty Summary',
     'Net Cash Collectibles',
     'Total Number of Reservations',
     'Total Net Sales',
@@ -67,7 +66,10 @@ test('Lot Project Business Snapshot matches the System Reports metric definition
   ]) {
     assert.equal(lotDashboard.includes(label), true);
   }
-  assert.match(lotDashboard, /Formula: \{formula\}/);
+  const snapshot = read('CLIENT/SYSTEM/src/components/Reports/BusinessSnapshot.jsx');
+  assert.match(lotDashboard, /<BusinessSnapshot/);
+  assert.match(snapshot, /Penalty Summary/);
+  assert.match(snapshot, /Formula: \{formula\}/);
   assert.doesNotMatch(lotDashboard, /label: 'Settled Value'/);
   assert.doesNotMatch(lotDashboard, /label: 'Payable Commission'/);
 });

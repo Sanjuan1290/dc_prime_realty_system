@@ -738,8 +738,10 @@ export const getLotProjectDashboard = async (req, res) => {
     );
 
     operation = 'projectDashboard.commissions';
+    const hasProfit = await tableExists(connection, 'lot_project_network_profit_accounts')
+      && await tableExists(connection, 'lot_project_network_profit_releases');
     const commissionSummary = hasCommissions ? await loadProjectCommissionBalances(
-      connection, project.lot_project_id, { hasReleases: hasCommissionReleases },
+      connection, project.lot_project_id, { hasReleases: hasCommissionReleases, hasProfit },
     ) : {};
 
     const downpaymentRowSql = `(LOWER(s.description) LIKE '%downpayment%' OR LOWER(s.description) LIKE '%down payment%')`;
@@ -1394,8 +1396,7 @@ export const getLotProjectDashboard = async (req, res) => {
     const performanceRankings = hasCommissions && hasCommissionReleases && hasPayments && hasClientProfiles
       ? await loadProjectPerformance(connection, project.lot_project_id, dateRange.from, dateRange.to, {
           hasCombinationAccounts: await tableExists(connection, 'lot_project_combination_accounts'),
-          hasProfit: await tableExists(connection, 'lot_project_network_profit_accounts')
-            && await tableExists(connection, 'lot_project_network_profit_releases'),
+          hasProfit,
           hasProfitAdjustments: await tableExists(connection, 'lot_project_unit_company_profit_adjustments'),
         })
       : { sellerPerformance: [], groupPerformance: [] };
@@ -1459,6 +1460,7 @@ export const getLotProjectDashboard = async (req, res) => {
           cashAdvanceDeductions: toNumber(commissionSummary.cashAdvanceDeductions),
           netRemainingCommission: toNumber(commissionSummary.netRemainingCommission),
           forfeitedCommission: toNumber(commissionSummary.forfeitedCommission),
+          companyProfit: commissionSummary.companyProfit,
           earnedOnCancellation: toNumber(commissionSummary.earnedOnCancellation),
           totalPenaltyAccumulated: toNumber(scheduleSummary.totalPenaltyAccumulated),
           totalPenaltyPaid: toNumber(scheduleSummary.totalPenaltyPaid),

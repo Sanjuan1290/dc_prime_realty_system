@@ -1748,6 +1748,12 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
       const report = await loadProjectPerformance(admin,correctionProject.insertId,reportDate,reportDate);
       assert.equal(report.sellerPerformance.find(row=>row.id===secondPartner).grossCommission,Number(commission.gross));
 
+      const { getLotProjectDashboard } = await import('../controllers/Lot_Projects/Dashboard/Dashboard.controller.js');
+      const historicalDate = '2026-01-15';
+      const readDashboard = async () => ok(await call(getLotProjectDashboard, {
+        params: financial.params, query: { range: 'custom', from: historicalDate, to: reportDate },
+      }));
+      const beforeProfit = (await readDashboard()).stats.companyProfit;
       const profitId = await provisionNetworkCompanyProfit(admin,{
         projectId:correctionProject.insertId,listingId:financial.params.listingId,clientProfileId:financial.profileId,
         networkId:profitNetwork.insertId,commissionBase:1000000,companyProfitRate:1,sourceCommissionId:commission.id,
@@ -1772,7 +1778,6 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
       assert.equal(currentProfitStages.reduce((sum,stage)=>sum+Number(stage.release_amount),0),20000);
       const receipts = await loadNetworkCompanyProfitReleaseTerms(admin,[profitId]);
       assert.deepEqual(receipts.get(Number(priorProfitStages[0].id)),{companyProfitRate:1,totalProfit:10000});
-      const historicalDate = '2026-01-15';
       await admin.query("UPDATE lot_project_accounts SET reservation_date=? WHERE lot_project_account_id=?", [historicalDate,financial.accountId]);
       const historical = await loadProjectPerformance(admin,correctionProject.insertId,historicalDate,historicalDate,{hasProfitAdjustments:true});
       assert.equal(historical.groupPerformance.find(row=>row.id===profitNetwork.insertId).companyProfit,10000);
@@ -1785,16 +1790,33 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
       ok(await approve(revisedApproval.approvalRequestId));
       ok(await profitAction('apply', { ...revision, approvalRequestId: revisedApproval.approvalRequestId }));
 
-      const { getLotProjectDashboard } = await import('../controllers/Lot_Projects/Dashboard/Dashboard.controller.js');
-      const dashboard = ok(await call(getLotProjectDashboard, {
-        params: financial.params, query: { range: 'custom', from: historicalDate, to: reportDate },
-      }));
+      const dashboard = await readDashboard();
       assert.ok(dashboard.stats.totalUnits > 0);
       assert.equal(dashboard.performanceRankings.groupPerformance.find(row => row.id === profitNetwork.insertId).companyProfit, 25000);
+      assert.equal(dashboard.stats.companyProfit.gross, beforeProfit.gross + 25000);
+      assert.equal(dashboard.stats.companyProfit.released, beforeProfit.released + 2000);
+      assert.equal(dashboard.stats.companyProfit.remaining, beforeProfit.remaining + 23000);
       const profitBeforeBothRevisions = await loadProjectPerformance(admin, correctionProject.insertId, historicalDate, historicalDate, { hasProfitAdjustments: true });
       assert.equal(profitBeforeBothRevisions.groupPerformance.find(row => row.id === profitNetwork.insertId).companyProfit, 10000);
       const other = ok(await call(profileHandlers.getLotProjectListingProfile,{params:beforePayment.params}));
       assert.deepEqual(other.listing.commissionAdjustment.companyProfit,[]);
+
+      await sellerQa.test('Commission Comparison reconciles saved Company Profit stages for the original buyer', async () => {
+        await admin.query("UPDATE lot_project_accounts SET account_status='cancelled' WHERE lot_project_account_id=?", [financial.accountId]);
+        await admin.query(`UPDATE lot_project_commission_releases SET release_status=CASE release_stage
+          WHEN '1st Release' THEN 'Released' WHEN '2nd Release' THEN 'Earned on Cancellation'
+          WHEN '4th Release' THEN 'On Hold' ELSE 'Forfeited on Cancellation' END WHERE lot_project_commission_id=?`, [commission.id]);
+        const data = await readDashboard();
+        const stages = new Map((await profitStages()).map(row => [row.release_stage, Number(row.release_amount)]));
+        const forfeited = stages.get('3rd Release') + stages.get('Retention');
+        assert.deepEqual(data.stats.companyProfit, {
+          gross: beforeProfit.gross + 25000,
+          released: beforeProfit.released + 2000,
+          eligible: beforeProfit.eligible + stages.get('2nd Release'),
+          remaining: beforeProfit.remaining + 23000 - forfeited,
+          forfeited: beforeProfit.forfeited + forfeited,
+        });
+      });
     });
   });
 

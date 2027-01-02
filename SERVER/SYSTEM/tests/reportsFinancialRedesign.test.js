@@ -73,7 +73,7 @@ test('management summary PDF uses the same project dashboard sources as the Repo
   assert.match(printPage, /pendingCancellation/)
   assert.match(printPage, /dueSoonCount/)
   assert.match(printPage, /overdueCount/)
-  assert.match(printPage, /totalCommission/)
+  assert.match(printPage, /commissionComparisonRows\(projects\.map/)
 })
 
 test('report backend keeps historical detailed reconciliation endpoints intact', () => {

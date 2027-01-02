@@ -7,7 +7,7 @@ import { writeAuditLog } from '../../System/auditLogs.controller.js';
 import { createOperationalReview } from '../../../services/operationalReview.service.js';
 import { validateReleaseReceiptDetails } from '../../../services/releaseReceiptDetails.js';
 import { roundProfitMoney } from '../../../services/networkCompanyProfitTerms.js';
-import { loadNetworkCompanyProfitReleaseTerms } from '../../../services/networkCompanyProfit.service.js';
+import { loadNetworkCompanyProfitReleaseTerms, networkProfitSourceStageStatusSql } from '../../../services/networkCompanyProfit.service.js';
 import { getNetworkProfitReleaseCalendar } from '../../../services/networkProfitReleaseCalendar.js';
 import { getUserProjectAccess } from '../../../services/projectAccess.service.js';
 import { companyProfitStageStatus, isForfeitedRelease, isCompanyProfitSourcePayable } from '../../../services/inHouseBulkReleasePolicy.js';
@@ -36,16 +36,7 @@ const selectProfitContext = async (connection, profitId, projectId, lock = false
 
 const getStages = async (connection, profitId) => {
   const [rows] = await connection.query(`
-    SELECT pr.*,
-      (SELECT cr.release_status
-       FROM lot_project_commission_releases cr
-       JOIN lot_project_commissions c ON c.lot_project_commission_id = cr.lot_project_commission_id
-       JOIN lot_project_network_profit_accounts profit ON profit.lot_project_account_id = c.lot_project_account_id
-       JOIN accredited_sellers seller ON seller.accredited_seller_id = c.accredited_seller_id
-       WHERE profit.id = pr.profit_account_id
-         AND (c.lot_project_commission_id = profit.source_commission_id OR seller.seller_group_id = profit.seller_group_id)
-         AND cr.release_stage = pr.release_stage
-       ORDER BY (c.lot_project_commission_id = profit.source_commission_id) DESC, c.lot_project_commission_id ASC LIMIT 1) AS source_stage_status
+    SELECT pr.*, ${networkProfitSourceStageStatusSql} AS source_stage_status
     FROM lot_project_network_profit_releases pr
     WHERE pr.profit_account_id = ?
     ORDER BY FIELD(pr.release_stage, '1st Release', '2nd Release', '3rd Release', '4th Release', 'Retention')`, [profitId]

@@ -33,7 +33,7 @@ test('Lot Project workspace separates operational Dashboard from Reports', () =>
   assert.match(reports, /const Reports = \(\) =>/)
   assert.match(reports, /Reports`}/)
   assert.match(reports, /Graph Date Filter/)
-  assert.match(reports, /Business Snapshot/)
+  assert.match(reports, /<BusinessSnapshot/)
   assert.match(reports, /PerformanceLeaderboard/)
   assert.match(read('CLIENT/SYSTEM/src/components/Reports/PerformanceLeaderboard.jsx'), /Seller Performance Details/)
   assert.doesNotMatch(reports, />View Details<\/button>/)

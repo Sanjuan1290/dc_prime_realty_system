@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { commissionComparisonRows } from '../../../CLIENT/SYSTEM/src/utils/reportPerformance.js'
 
 const dirname = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(dirname, '..', '..', '..')
@@ -19,17 +20,22 @@ test('System Reports combines refunded and discontinued amounts from every loade
 
 
 test('System Reports aggregates and charts commission comparison totals from every loaded project', () => {
-  assert.match(dashboard, /total\.totalCommission \+= Number\(stats\.totalCommission \|\| 0\)/)
-  assert.match(dashboard, /total\.eligibleCommission \+= Number\(stats\.eligibleCommission \|\| 0\)/)
-  assert.match(dashboard, /total\.releasedCommission \+= Number\(stats\.releasedCommission \|\| 0\)/)
-  assert.match(dashboard, /total\.netRemainingCommission \+= Number\(stats\.netRemainingCommission \|\| 0\)/)
-  assert.match(dashboard, /const commissionChartData = \[/)
   assert.match(dashboard, /title="Commission Comparison"/)
-  assert.match(dashboard, /label: 'Gross Commission', value: Number\(summary\.totalCommission/)
-  assert.match(dashboard, /label: 'Eligible to Release', value: Number\(summary\.eligibleCommission/)
-  assert.match(dashboard, /label: 'Released', value: Number\(summary\.releasedCommission/)
-  assert.match(dashboard, /label: 'Net Remaining', value: Number\(summary\.netRemainingCommission/)
-  assert.match(dashboard, /label: 'Forfeited on Cancellation', value: Number\(summary\.forfeitedCommission/)
+  assert.match(dashboard, /CommissionComparisonChart projectStats=\{projectReports\.map/)
+  const rows = commissionComparisonRows([
+    { totalCommission: 33600, eligibleCommission: 0, releasedCommission: 6720, netRemainingCommission: 26880,
+      companyProfit: { gross: 4200, eligible: 0, released: 840, remaining: 3360, forfeited: 0 } },
+    { totalCommission: 7000, eligibleCommission: 700, releasedCommission: 1400, netRemainingCommission: 2100, forfeitedCommission: 3500,
+      companyProfit: { gross: 1000, eligible: 100, released: 200, remaining: 300, forfeited: 500 } },
+    { totalCommission: 100 },
+  ])
+  assert.deepEqual(rows, [
+    { label: 'Gross Commission', sellers: 40700, profit: 5200, total: 45900 },
+    { label: 'Eligible to Release', sellers: 700, profit: 100, total: 800 },
+    { label: 'Released', sellers: 8120, profit: 1040, total: 9160 },
+    { label: 'Net Remaining', sellers: 28980, profit: 3660, total: 32640 },
+    { label: 'Forfeited on Cancellation', sellers: 3500, profit: 500, total: 4000 },
+  ])
 })
 
 

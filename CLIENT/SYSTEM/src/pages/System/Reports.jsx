@@ -1,6 +1,8 @@
 import PerformanceLeaderboard from '../../components/Reports/PerformanceLeaderboard'
 import SalesAnalytics from '../../components/Reports/SalesAnalytics'
 import RecentUnitRecords from '../../components/Reports/RecentUnitRecords'
+import { BusinessSnapshot, MetricCard, PenaltySummaryCard } from '../../components/Reports/BusinessSnapshot'
+import { CommissionComparisonChart, NetworkSalesChart } from '../../components/Reports/ReportComparisonCharts'
 import { applyContractSalesToTrend, grossSalesWithFees } from '../../utils/reportPerformance'
 import { includeUnrankedSellers, mergePerformance } from '../../utils/reportPerformance'
 import { useMemo, useState } from 'react'
@@ -10,7 +12,6 @@ import {
   Area,
   Bar,
   BarChart,
-  Cell,
   CartesianGrid,
   ComposedChart,
   Legend,
@@ -191,55 +192,6 @@ const ChartCard = ({ title, description, children }) => (
 const EmptyChart = ({ message = 'No chart data for this date range.' }) => (
   <div className="flex h-full items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-4 text-center text-sm font-semibold text-slate-500">
     {message}
-  </div>
-)
-
-const MetricCard = ({ label, value, formula, helper, icon: Icon, tone = 'blue' }) => {
-  const tones = {
-    blue: 'bg-blue-50 text-blue-700 border-blue-100',
-    green: 'bg-emerald-50 text-emerald-700 border-emerald-100',
-    amber: 'bg-amber-50 text-amber-700 border-amber-100',
-    slate: 'bg-white text-slate-950 border-slate-200',
-    indigo: 'bg-indigo-50 text-indigo-700 border-indigo-100',
-    red: 'bg-red-50 text-red-700 border-red-100',
-  }
-
-  return (
-    <div className={`rounded-3xl border p-5 shadow-sm ${tones[tone] || tones.blue}`}>
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <p className="text-xs font-black uppercase tracking-[0.16em] text-slate-500">{label}</p>
-          <p className="mt-3 break-words text-2xl font-black">{value}</p>
-          {formula ? <p className="mt-2 text-xs font-black text-slate-700">Formula: {formula}</p> : null}
-          {helper ? <p className="mt-1 text-xs font-semibold text-slate-500">{helper}</p> : null}
-        </div>
-        {Icon ? <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white/80 shadow-sm"><Icon className="h-5 w-5" /></div> : null}
-      </div>
-    </div>
-  )
-}
-
-const PenaltySummaryCard = ({ paid, outstanding, format }) => (
-  <div className="rounded-3xl border border-red-100 bg-red-50 p-5 shadow-sm">
-    <div className="flex items-start justify-between gap-4">
-      <div className="min-w-0 flex-1">
-        <p className="text-xs font-black uppercase tracking-[0.16em] text-slate-500">Penalty Summary</p>
-        <div className="mt-4 grid grid-cols-2 overflow-hidden rounded-2xl border border-red-100 bg-white/80">
-          <div className="min-w-0 p-3">
-            <p className="text-[8px] font-black uppercase tracking-wide text-emerald-700">Paid Penalties</p>
-            <p className="mt-1 break-words text-[8px] font-black text-emerald-700">{format(paid)}</p>
-          </div>
-          <div className="min-w-0 border-l border-red-100 p-3">
-            <p className="text-[8px] font-black uppercase tracking-wide text-red-700">Outstanding Penalties</p>
-            <p className="mt-1 break-words text-[8px] font-black text-red-700">{format(outstanding)}</p>
-          </div>
-        </div>
-        <p className="mt-2 text-xs font-semibold text-slate-500">For the selected reservation accounts.</p>
-      </div>
-      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white/80 text-red-700 shadow-sm">
-        <FiAlertTriangle className="h-5 w-5" />
-      </div>
-    </div>
   </div>
 )
 
@@ -507,11 +459,6 @@ const Reports = () => {
     total.cancelledValue += Number(stats.cancelledValue || 0)
     total.totalRefundedAmount += Number(stats.totalRefundedAmount || 0)
     total.totalDiscontinuedAmount += Number(stats.totalDiscontinuedAmount || 0)
-    total.totalCommission += Number(stats.totalCommission || 0)
-    total.eligibleCommission += Number(stats.eligibleCommission || 0)
-    total.releasedCommission += Number(stats.releasedCommission || 0)
-    total.netRemainingCommission += Number(stats.netRemainingCommission || 0)
-    total.forfeitedCommission += Number(stats.forfeitedCommission || 0)
     total.listedInventory += Number(stats.listedLotValue || 0)
     total.availableInventory += Number(stats.availableLotValue || 0)
     total.soldInventory += Number(stats.soldLotValue || 0)
@@ -534,11 +481,6 @@ const Reports = () => {
     cancelledValue: 0,
     totalRefundedAmount: 0,
     totalDiscontinuedAmount: 0,
-    totalCommission: 0,
-    eligibleCommission: 0,
-    releasedCommission: 0,
-    netRemainingCommission: 0,
-    forfeitedCommission: 0,
     listedInventory: 0,
     availableInventory: 0,
     soldInventory: 0,
@@ -592,13 +534,6 @@ const Reports = () => {
     dueSoon: Number(report.stats?.dueSoonCount || 0),
     overdue: Number(report.stats?.overdueCount || 0),
   }))
-  const commissionChartData = [
-    { label: 'Gross Commission', value: Number(summary.totalCommission || 0), color: chartColors.blue },
-    { label: 'Eligible to Release', value: Number(summary.eligibleCommission || 0), color: chartColors.violet },
-    { label: 'Released', value: Number(summary.releasedCommission || 0), color: chartColors.green },
-    { label: 'Net Remaining', value: Number(summary.netRemainingCommission || 0), color: chartColors.red },
-    { label: 'Forfeited on Cancellation', value: Number(summary.forfeitedCommission || 0), color: chartColors.amber },
-  ]
   const isProjectsLoading = (shouldLoadLotProjects && lotProjectsQuery.isLoading)
     || (shouldLoadHouseLotProjects && houseLotProjectsQuery.isLoading)
   const isProjectsError = (shouldLoadLotProjects && lotProjectsQuery.isError)
@@ -752,24 +687,19 @@ const Reports = () => {
         </section>
       ) : null}
 
-      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
-        <MetricCard label="Total Gross Sales" value={dashboardMoney(summary.totalGrossSales)} formula={shouldLoadLotProjects ? 'Saved Base Selling Price + Legal / Misc. Fees' : 'Saved Base Selling Price'} helper="Contracted sales in the selected period, before discounts and cancellations." icon={FiTrendingUp} tone="blue" />
-        <MetricCard label="Cash Collected" value={dashboardMoney(summary.cashCollected)} formula="Verified payments dated within the selected range" helper="Includes payments received from buyers who later cancelled." icon={FiActivity} tone="green" />
-        <PenaltySummaryCard paid={summary.penaltyPaid} outstanding={summary.penaltyOutstanding} format={dashboardMoney} />
-        <MetricCard label="Net Cash Collectibles" value={dashboardMoney(summary.netCashCollectibles)} formula="Current gross collectibles less earned downpayment discounts" helper={dashboardsUnavailable ? null : `${money(summary.grossCashCollectibles)} gross collectibles less ${money(summary.currentCollectiblesDiscount)} earned discount.`} icon={FiGrid} tone="amber" />
-        <MetricCard label="Total Number of Reservations" value={dashboardValue(number(summary.reservationCount))} formula="Reservations by original date" helper={<>
-          {shouldLoadLotProjects && <span className="block font-black text-slate-700">Units sold {analytics.isLoading ? '…' : reportSales ? number(reportSales.total.units) : 'unavailable'}</span>}
-          <span>Reservation count includes finalized cancellations.</span>
-        </>} icon={FiUsers} tone="indigo" />
-        <MetricCard label="Total Net Sales" value={shouldLoadLotProjects ? salesValue(reportSales?.total?.net) : dashboardMoney(summary.totalNetSales)} formula="Saved Net Selling Price" helper="After sale discounts and before legal / misc. fees." icon={FiLayers} tone="slate" />
-      </section>
-
-      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <BusinessSnapshot cancellations={<>
         <MetricCard label="Pending Cancellations" value={dashboardValue(`${number(summary.pendingCancellationCount)} · ${money(summary.pendingCancellationValue)}`)} formula="Current pending-cancellation units and TCP" helper="Operational cases still awaiting a final cancellation decision." icon={FiAlertTriangle} tone="amber" />
         <MetricCard label="Finalized Cancellations" value={dashboardValue(`${number(summary.cancelledCount)} · ${money(summary.cancelledValue)}`)} formula="Cancellation events and value in the selected range" helper="Historical cancellation activity, separate from current inventory status." icon={FiTrendingDown} tone="slate" />
         <MetricCard label="Refunded Amount" value={dashboardMoney(summary.totalRefundedAmount)} formula="Sum of refunds paid in the selected range, by actual refund payment date" icon={FiTrendingDown} tone="blue" />
         <MetricCard label="Discontinued Amount" value={dashboardMoney(summary.totalDiscontinuedAmount)} formula="Cancellation cash collected − refunded amount" helper="Cancelled-buyer cash retained by the company across the included projects in the selected range." icon={FiActivity} tone="amber" />
-      </section>
+      </>}>
+        <MetricCard label="Total Gross Sales" value={dashboardMoney(summary.totalGrossSales)} formula={shouldLoadLotProjects ? 'Saved Base Selling Price + Legal / Misc. Fees' : 'Saved Base Selling Price'} helper="Contracted sales in the selected period, before discounts and cancellations." icon={FiTrendingUp} tone="blue" />
+        <MetricCard label="Cash Collected" value={dashboardMoney(summary.cashCollected)} formula="Verified payments dated within the selected range" helper="Includes payments received from buyers who later cancelled." icon={FiActivity} tone="green" />
+        <PenaltySummaryCard paid={summary.penaltyPaid} outstanding={summary.penaltyOutstanding} format={dashboardMoney} />
+        <MetricCard label="Net Cash Collectibles" value={dashboardMoney(summary.netCashCollectibles)} formula="Current gross collectibles less earned downpayment discounts" helper={dashboardsUnavailable ? null : `${money(summary.grossCashCollectibles)} gross collectibles less ${money(summary.currentCollectiblesDiscount)} earned discount.`} icon={FiGrid} tone="amber" />
+        <MetricCard label="Total Number of Reservations" value={dashboardValue(number(summary.reservationCount))} formula="Reservations by original date" helper="Reservation count includes finalized cancellations." secondary={shouldLoadLotProjects ? `Units sold ${analytics.isLoading ? '…' : reportSales ? number(reportSales.total.units) : 'unavailable'}` : null} icon={FiUsers} tone="indigo" />
+        <MetricCard label="Total Net Sales" value={shouldLoadLotProjects ? salesValue(reportSales?.total?.net) : dashboardMoney(summary.totalNetSales)} formula="Saved Net Selling Price" helper="After sale discounts and before legal / misc. fees." icon={FiLayers} tone="slate" />
+      </BusinessSnapshot>
 
       {shouldLoadLotProjects && canLoadRange ? <SalesAnalytics company data={analytics.data?.data} isLoading={analytics.isLoading} error={analytics.error} /> : null}
       <PerformanceLeaderboard sellers={crossProjectSellers} networks={crossProjectNetworks} salesAnalytics={shouldLoadLotProjects ? analytics.data?.data : null} scope="system" rosterLoading={shouldLoadLotProjects && sellerRosterQuery.isLoading} rosterError={shouldLoadLotProjects && sellerRosterQuery.isError} />
@@ -782,6 +712,12 @@ const Reports = () => {
           isLoading={!lotReports.length && isLoading}
           unavailable={recentUnitsUnavailable}
         />
+      )}
+
+      {shouldLoadLotProjects && canLoadRange && (
+        <ChartCard title="Network Sales Comparison" description="Net sales after sale discounts and before legal / misc. fees, with sales counts by network.">
+          <NetworkSalesChart networks={reportSales?.networks} isLoading={analytics.isLoading} isError={analytics.isError} />
+        </ChartCard>
       )}
 
       <section className="grid gap-4 lg:grid-cols-2">
@@ -820,18 +756,8 @@ const Reports = () => {
       </section>
 
       <section className="grid gap-6 xl:grid-cols-2">
-        <ChartCard title="Commission Comparison" description="Net remaining includes eligible amounts awaiting release.">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart layout="vertical" data={commissionChartData} margin={{ top: 5, right: 20, left: 0, bottom: 5 }}>
-              <CartesianGrid strokeDasharray="3 3" horizontal={false} />
-              <XAxis type="number" tickFormatter={compactMoney} tick={{ fontSize: 11 }} />
-              <YAxis type="category" dataKey="label" width={140} tick={{ fontSize: 11 }} />
-              <Tooltip content={<ChartTooltip />} />
-              <Bar dataKey="value" name="Amount" radius={[0, 8, 8, 0]}>
-                {commissionChartData.map((item) => <Cell key={item.label} fill={item.color} />)}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
+        <ChartCard title="Commission Comparison" description="Current seller commissions and Company Profit. Net remaining includes eligible amounts awaiting release.">
+          <CommissionComparisonChart projectStats={projectReports.map(({ stats }) => stats)} />
         </ChartCard>
 
         <ChartCard title="Inventory by Project" description="Current listed, available, sold, pending-cancellation, and cancelled values by project.">

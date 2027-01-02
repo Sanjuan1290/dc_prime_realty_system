@@ -1,8 +1,10 @@
 import RecentUnitRecords from '../../components/Reports/RecentUnitRecords'
 import PerformanceLeaderboard from '../../components/Reports/PerformanceLeaderboard'
 import SalesAnalytics from '../../components/Reports/SalesAnalytics'
+import { BusinessSnapshot, MetricCard, PenaltySummaryCard } from '../../components/Reports/BusinessSnapshot'
+import { CommissionComparisonChart, NetworkSalesChart } from '../../components/Reports/ReportComparisonCharts'
 import { applyContractSalesToTrend, grossSalesWithFees } from '../../utils/reportPerformance'
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import useCurrentUser from '../../utils/useCurrentUser'
 import { hasPermission, PERMISSIONS } from '../../config/permissions'
@@ -25,7 +27,6 @@ import {
   FiActivity,
   FiAlertTriangle,
   FiGrid,
-  FiInfo,
   FiLayers,
   FiMapPin,
   FiTrendingDown,
@@ -97,11 +98,6 @@ const resolvePresetDateRange = (range, today = new Date()) => {
 }
 
 const defaultDateRange = () => resolvePresetDateRange('this_month')
-
-const shortLabel = (value = '', max = 18) => {
-  const text = String(value || '-')
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text
-}
 
 const isMoneyChartKey = (dataKey = '') => {
   const key = String(dataKey || '')
@@ -194,98 +190,6 @@ const DateRangeFilter = ({ range, onRangeChange, dateFrom, setDateFrom, dateTo, 
   )
 }
 
-const SnapshotCard = ({ label, formula, helper, className, icon: Icon, children }) => {
-  const helpId = useId()
-  const [openFrom, setOpenFrom] = useState(null)
-
-  useEffect(() => {
-    if (!openFrom) return
-    const dismiss = event => {
-      if (event.key === 'Escape') setOpenFrom(null)
-    }
-    document.addEventListener('keydown', dismiss)
-    return () => document.removeEventListener('keydown', dismiss)
-  }, [openFrom])
-
-  return (
-    <div
-      className={`relative rounded-3xl border p-5 shadow-sm ${className}`}
-      onPointerEnter={event => {
-        if (event.pointerType !== 'touch') setOpenFrom(current => current || 'hover')
-      }}
-      onPointerLeave={() => setOpenFrom(current => current === 'hover' ? null : current)}
-    >
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0 flex-1">
-          <p className="text-xs font-black uppercase tracking-[0.16em] text-slate-500">{label}</p>
-          {children}
-        </div>
-        <button
-          type="button"
-          aria-label={`About ${label}`}
-          aria-describedby={helpId}
-          aria-expanded={Boolean(openFrom)}
-          onFocus={event => {
-            if (event.currentTarget.matches(':focus-visible')) setOpenFrom('focus')
-          }}
-          onBlur={() => setOpenFrom(null)}
-          onClick={() => setOpenFrom(current => current === 'tap' ? null : 'tap')}
-          className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white/80 text-current shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600"
-        >
-          <Icon aria-hidden="true" className="h-5 w-5" />
-          <FiInfo aria-hidden="true" className="absolute bottom-1 right-1 h-3 w-3" />
-        </button>
-      </div>
-      <div id={helpId} role="tooltip" hidden={!openFrom} className="absolute inset-x-0 top-full z-20 pt-1">
-        <div className="rounded-xl bg-slate-900 px-4 py-3 text-xs leading-relaxed text-white shadow-lg">
-          {formula ? <p className="font-black">Formula: {formula}</p> : null}
-          {helper ? <p className={formula ? 'mt-1' : undefined}>{helper}</p> : null}
-        </div>
-      </div>
-    </div>
-  )
-}
-
-const MetricCard = ({ label, value, formula, helper, secondary, tone = 'slate', icon }) => {
-  const tones = {
-    slate: 'bg-white text-slate-950 border-slate-200',
-    blue: 'bg-blue-50 text-blue-700 border-blue-100',
-    green: 'bg-emerald-50 text-emerald-700 border-emerald-100',
-    amber: 'bg-amber-50 text-amber-700 border-amber-100',
-    red: 'bg-red-50 text-red-700 border-red-100',
-    indigo: 'bg-indigo-50 text-indigo-700 border-indigo-100',
-  }
-
-  return (
-    <SnapshotCard label={label} formula={formula} helper={helper} className={tones[tone] || tones.slate} icon={icon}>
-      <p className="mt-3 break-words text-2xl font-black">{value}</p>
-      {secondary ? <p className="mt-1 text-xs font-bold text-slate-600">{secondary}</p> : null}
-    </SnapshotCard>
-  )
-}
-
-const PenaltySummaryCard = ({ paid, outstanding, isLoading = false }) => (
-  <SnapshotCard label="Penalty Summary" helper="Penalties on current buyer accounts reserved in the selected period." className="border-red-100 bg-red-50 text-red-700" icon={FiAlertTriangle}>
-    <div className="mt-4 grid grid-cols-2 overflow-hidden rounded-2xl border border-red-100 bg-white/80">
-      <div className="min-w-0 p-3">
-        <p className="text-[8px] font-black uppercase tracking-wide text-emerald-700">Paid Penalties</p>
-        <p className="mt-1 break-words text-[8px] font-black text-emerald-700">{isLoading ? '...' : money(paid)}</p>
-      </div>
-      <div className="min-w-0 border-l border-red-100 p-3">
-        <p className="text-[8px] font-black uppercase tracking-wide text-red-700">Outstanding Penalties</p>
-        <p className="mt-1 break-words text-[8px] font-black text-red-700">{isLoading ? '...' : money(outstanding)}</p>
-      </div>
-    </div>
-  </SnapshotCard>
-)
-
-const SectionHeader = ({ title, description }) => (
-  <div>
-    <h2 className="text-lg font-black text-slate-950">{title}</h2>
-    {description ? <p className="mt-1 text-sm font-semibold text-slate-500">{description}</p> : null}
-  </div>
-)
-
 const InfoMetric = ({ label, value, helper }) => (
   <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
     <p className="text-xs font-black uppercase tracking-wide text-slate-500">{label}</p>
@@ -342,7 +246,7 @@ const Reports = () => {
 
   const primarySnapshotStats = [
     { label: 'Total Gross Sales', value: isLoading ? '...' : money(stats.totalGrossSales ?? grossSalesWithFees(reportSales?.total)), formula: 'Base Selling Price + Legal / Misc. Fees', helper: 'Contracted sales in the selected period, before discounts and cancellations.', tone: 'blue', icon: FiTrendingUp },
-    { label: 'Cash Collected', value: isLoading ? '...' : money(stats.totalCashCollected ?? stats.totalCollected), formula: 'Verified payments', helper: 'Includes payments received from buyers who later cancelled.', tone: 'green', icon: FiActivity },
+    { label: 'Cash Collected', value: isLoading ? '...' : money(stats.totalCashCollected ?? stats.totalCollected), formula: 'Verified payments dated within the selected range', helper: 'Includes payments received from buyers who later cancelled.', tone: 'green', icon: FiActivity },
     { label: 'Net Cash Collectibles', value: isLoading ? '...' : money(stats.netCashCollectibles), formula: 'Current gross collectibles less earned downpayment discounts', helper: `${money(stats.grossCashCollectibles ?? stats.cashCollectibles)} gross collectibles less ${money(stats.currentCollectiblesDiscount)} earned discount.`, tone: 'amber', icon: FiGrid },
     { label: 'Total Number of Reservations', value: isLoading ? '...' : number(stats.reservationCount), formula: 'Reservations by original date', helper: 'Reservation count includes finalized cancellations.', secondary: `Units sold ${analytics.isLoading ? '…' : reportSales ? number(reportSales.total.units) : 'unavailable'}`, tone: 'indigo', icon: FiUsers },
     { label: 'Total Net Sales', value: salesValue(reportSales?.total?.net), formula: 'Saved Net Selling Price', helper: 'After sale discounts and before legal / misc. fees.', tone: 'slate', icon: FiLayers },
@@ -351,16 +255,8 @@ const Reports = () => {
   const cancellationSnapshotStats = [
     { label: 'Pending Cancellations', value: isLoading ? '...' : `${number(stats.pendingCancellation)} · ${money(stats.pendingCancellationValue)}`, formula: 'Current pending-cancellation units and TCP', helper: 'Operational cases still awaiting a final cancellation decision.', tone: 'amber', icon: FiAlertTriangle },
     { label: 'Finalized Cancellations', value: isLoading ? '...' : `${number(stats.cancelledCount)} · ${money(stats.cancelledValue)}`, formula: 'Cancellation events and value in the selected range', helper: 'Historical cancellation activity, separate from current inventory status.', tone: 'slate', icon: FiTrendingDown },
-    { label: 'Refunded Amount', value: isLoading ? '...' : money(stats.totalRefundedAmount), formula: 'Sum of refunded cancellation settlements', helper: 'Cash returned to cancelled buyers in the selected range.', tone: 'blue', icon: FiTrendingDown },
+    { label: 'Refunded Amount', value: isLoading ? '...' : money(stats.totalRefundedAmount), formula: 'Sum of refunds paid in the selected range, by actual refund payment date', tone: 'blue', icon: FiTrendingDown },
     { label: 'Discontinued Amount', value: isLoading ? '...' : money(stats.totalDiscontinuedAmount), formula: 'Cancellation cash collected − refunded amount', helper: 'Cancelled-buyer cash retained by the company in the selected range.', tone: 'amber', icon: FiActivity },
-  ]
-
-  const commissionChartData = [
-    { label: 'Gross Commission', value: Number(stats.totalCommission || 0), color: chartColors.blue },
-    { label: 'Eligible to Release', value: Number(stats.eligibleCommission || 0), color: chartColors.violet },
-    { label: 'Released', value: Number(stats.releasedCommission || 0), color: chartColors.green },
-    { label: 'Net Remaining', value: Number(stats.netRemainingCommission || 0), color: chartColors.red },
-    { label: 'Forfeited on Cancellation', value: Number(stats.forfeitedCommission || 0), color: chartColors.amber },
   ]
 
   const inventoryChartData = [
@@ -368,12 +264,6 @@ const Reports = () => {
     { label: 'Available', value: Number(stats.availableLotValue || 0), color: chartColors.green },
     { label: 'Sold', value: Number(stats.soldLotValue || 0), color: chartColors.indigo },
   ]
-
-  const groupChartData = (reportSales?.networks || []).slice(0, 8).map(row => ({
-    name: row.label,
-    netSales: row.net,
-    salesCount: row.transactions,
-  }))
 
   return (
     <main className="flex flex-col gap-6">
@@ -398,22 +288,11 @@ const Reports = () => {
 
       {hasInvalidDateRange ? <StatusAlert type="error" message="The From date must be earlier than or equal to the To date." /> : null}
 
-      <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <SectionHeader title="Business Snapshot" description="Main numbers to check first." />
-
-        </div>
-
-        <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
-          {primarySnapshotStats.slice(0, 2).map((item) => <MetricCard key={item.label} {...item} />)}
-          <PenaltySummaryCard paid={stats.totalPenaltyPaid} outstanding={stats.totalPenaltyOutstanding} isLoading={isLoading} />
-          {primarySnapshotStats.slice(2).map((item) => <MetricCard key={item.label} {...item} />)}
-        </div>
-
-        <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {cancellationSnapshotStats.map((item) => <MetricCard key={item.label} {...item} />)}
-        </div>
-      </section>
+      <BusinessSnapshot cancellations={cancellationSnapshotStats.map((item) => <MetricCard key={item.label} {...item} />)}>
+        {primarySnapshotStats.slice(0, 2).map((item) => <MetricCard key={item.label} {...item} />)}
+        <PenaltySummaryCard paid={stats.totalPenaltyPaid} outstanding={stats.totalPenaltyOutstanding} format={value => isLoading ? '...' : money(value)} />
+        {primarySnapshotStats.slice(2).map((item) => <MetricCard key={item.label} {...item} />)}
+      </BusinessSnapshot>
 
       {canLoadDateRange ? <SalesAnalytics data={analytics.data?.data} isLoading={analytics.isLoading} error={analytics.error} /> : null}
 
@@ -437,20 +316,7 @@ const Reports = () => {
 
       <section className="grid gap-6 grid-cols-1">
         <ChartCard title="Network Sales Comparison" description="Net sales after sale discounts and before legal / misc. fees, with sales counts by network.">
-          {groupChartData.length ? (
-            <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart data={groupChartData} margin={{ top: 5, right: 20, left: 0, bottom: 5 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                <XAxis dataKey="name" tickFormatter={value => shortLabel(value, 18)} tick={{ fontSize: 11 }} />
-                <YAxis yAxisId="money" tickFormatter={compactMoney} tick={{ fontSize: 11 }} />
-                <YAxis yAxisId="count" orientation="right" allowDecimals={false} tick={{ fontSize: 11 }} />
-                <Tooltip content={<ChartTooltip />} />
-                <Legend />
-                <Bar yAxisId="money" dataKey="netSales" name="Net Sales" fill={chartColors.indigo} radius={[8, 8, 0, 0]} />
-                <Line yAxisId="count" type="monotone" dataKey="salesCount" name="Sales Count" stroke={chartColors.amber} strokeWidth={3} dot />
-              </ComposedChart>
-            </ResponsiveContainer>
-          ) : <EmptyChart message={analytics.isLoading ? 'Loading network sales…' : analytics.isError ? 'Network sales could not be loaded.' : 'No network sales in the selected period.'} />}
+          <NetworkSalesChart networks={reportSales?.networks} isLoading={analytics.isLoading} isError={analytics.isError} />
         </ChartCard>
       </section>
 
@@ -476,18 +342,8 @@ const Reports = () => {
           ) : <EmptyChart />}
         </ChartCard>
 
-        <ChartCard title="Commission Comparison" description="Net remaining includes eligible amounts awaiting release.">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart layout="vertical" data={commissionChartData} margin={{ top: 5, right: 20, left: 0, bottom: 5 }}>
-              <CartesianGrid strokeDasharray="3 3" horizontal={false} />
-              <XAxis type="number" tickFormatter={compactMoney} tick={{ fontSize: 11 }} />
-              <YAxis type="category" dataKey="label" width={140} tick={{ fontSize: 11 }} />
-              <Tooltip content={<ChartTooltip />} />
-              <Bar dataKey="value" name="Amount" radius={[0, 8, 8, 0]}>
-                {commissionChartData.map((item) => <Cell key={item.label} fill={item.color} />)}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
+        <ChartCard title="Commission Comparison" description="Current seller commissions and Company Profit. Net remaining includes eligible amounts awaiting release.">
+          <CommissionComparisonChart projectStats={[stats]} />
         </ChartCard>
       </section>
 

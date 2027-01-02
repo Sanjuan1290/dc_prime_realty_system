@@ -60,6 +60,20 @@ export const includeUnrankedSellers = (ranked = [], roster = []) => {
 
 export const grossSalesWithFees = (sales) => roundPricingMoney(Number(sales?.gross ?? 0) + Number(sales?.lmf ?? 0))
 
+const commissionMetrics = [
+  ['Gross Commission', 'totalCommission', 'gross'],
+  ['Eligible to Release', 'eligibleCommission', 'eligible'],
+  ['Released', 'releasedCommission', 'released'],
+  ['Net Remaining', 'netRemainingCommission', 'remaining'],
+  ['Forfeited on Cancellation', 'forfeitedCommission', 'forfeited'],
+]
+
+export const commissionComparisonRows = (projectStats) => commissionMetrics.map(([label, sellerKey, profitKey]) => {
+  const sellers = roundPricingMoney(projectStats.reduce((sum, stats) => sum + Number(stats?.[sellerKey] || 0), 0))
+  const profit = roundPricingMoney(projectStats.reduce((sum, stats) => sum + Number(stats?.companyProfit?.[profitKey] || 0), 0))
+  return { label, sellers, profit, total: roundPricingMoney(sellers + profit) }
+})
+
 export const applyContractSalesToTrend = (trend = [], analytics) => {
   if (!analytics) return trend.map(row => ({ ...row, totalGrossSales: row.totalGrossSales ?? null, totalNetSales: null }))
   const salesByPeriod = new Map([...analytics.periods.day, ...analytics.periods.month].map(row => [row.key, row]))

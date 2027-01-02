@@ -105,8 +105,11 @@ test('Seller Performance Details and the remaining Lot charts and financial card
   assert.match(lot,/PerformanceLeaderboard/)
   assert.match(system,/PerformanceLeaderboard sellers=\{crossProjectSellers\}/)
   assert.match(lot,/Network Sales Comparison/)
-  assert.match(lot,/groupChartData = \(reportSales\?\.networks \|\| \[\]\)/)
-  assert.match(lot,/dataKey="netSales" name="Net Sales"/)
+  assert.match(system,/Network Sales Comparison/)
+  assert.match(lot,/NetworkSalesChart networks=\{reportSales\?\.networks\}/)
+  assert.match(system,/NetworkSalesChart networks=\{reportSales\?\.networks\}/)
+  assert.match(lot,/<BusinessSnapshot/)
+  assert.match(system,/<BusinessSnapshot/)
   for (const label of ['Sales and Settlement Trend','Commission Comparison','Inventory Value Comparison']) assert.ok(lot.includes(label), label)
   assert.match(lot, /<RecentUnitRecords/)
   assert.match(system, /<RecentUnitRecords/)
@@ -122,7 +125,8 @@ test('Seller Performance Details and the remaining Lot charts and financial card
   assert.match(dashboard,/performanceRankings,/)
   assert.match(lot,/performanceRankings\?\.sellerPerformance/)
   assert.match(system,/dashboard\.performanceRankings\?\.groupPerformance/)
-  for (const metric of ['Total Gross Sales','Cash Collected','Penalty Summary','Net Cash Collectibles','Total Number of Reservations','Total Net Sales','Pending Cancellations','Finalized Cancellations','Refunded Amount','Discontinued Amount']) {
+  assert.match(read('CLIENT/SYSTEM/src/components/Reports/BusinessSnapshot.jsx'), /Penalty Summary/)
+  for (const metric of ['Total Gross Sales','Cash Collected','Net Cash Collectibles','Total Number of Reservations','Total Net Sales','Pending Cancellations','Finalized Cancellations','Refunded Amount','Discontinued Amount']) {
     assert.ok(lot.includes(metric),metric)
     assert.ok(system.includes(metric),metric)
   }
@@ -172,7 +176,9 @@ test('performance rankings stay separate from the contract-based network sales c
   assert.match(dashboard,/const performanceRankings = hasCommissions/)
   assert.match(dashboard,/sellerPerformance: sellerRows\.map/)
   assert.match(dashboard,/groupPerformance: groupRows\.map/)
-  assert.match(lot,/netSales: row\.net/)
+  const comparisonCharts=read('CLIENT/SYSTEM/src/components/Reports/ReportComparisonCharts.jsx')
+  assert.match(comparisonCharts,/netSales: row\.net/)
+  assert.match(comparisonCharts,/dataKey="netSales" name="Net Sales"/)
   assert.match(lot,/networks=\{data\?\.data\?\.performanceRankings\?\.groupPerformance/)
 })
 

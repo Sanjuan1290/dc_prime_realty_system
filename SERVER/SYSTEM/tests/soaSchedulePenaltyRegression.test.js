@@ -43,6 +43,7 @@ test('paid and outstanding penalties remain available separately in SOA and dash
   const soa = read('CLIENT/SYSTEM/src/components/Lot_Projects/ListingProfileComponents/PaymentsSOA/Payments_SOA.jsx');
   const systemReports = read('CLIENT/SYSTEM/src/pages/System/Reports.jsx');
   const lotDashboard = read('CLIENT/SYSTEM/src/pages/Lot_Projects/Reports.jsx');
+  const snapshot = read('CLIENT/SYSTEM/src/components/Reports/BusinessSnapshot.jsx');
 
   assert.match(shared, /event\.kind === 'payment'[\s\S]*addCalendarDays\(event\.date, 1\)/);
   assert.match(dashboard, /GREATEST\(s\.paid_penalty_amount, 0\) \+ GREATEST\(s\.penalty_amount - s\.paid_penalty_amount, 0\)/);
@@ -50,15 +51,14 @@ test('paid and outstanding penalties remain available separately in SOA and dash
   assert.match(soa, /Outstanding \{money\(row\.outstandingPenaltyAmount\)\}/);
 
   // Dashboard UI intentionally separates the two figures instead of showing a combined formula.
-  assert.match(systemReports, /Penalty Summary/);
-  assert.match(systemReports, /Paid Penalties/);
-  assert.match(systemReports, /Outstanding Penalties/);
+  assert.match(snapshot, /Penalty Summary/);
+  assert.match(snapshot, /Paid Penalties/);
+  assert.match(snapshot, /Outstanding Penalties/);
+  assert.match(systemReports, /<PenaltySummaryCard/);
   assert.match(systemReports, /summary\.penaltyPaid/);
   assert.match(systemReports, /summary\.penaltyOutstanding/);
 
-  assert.match(lotDashboard, /Penalty Summary/);
-  assert.match(lotDashboard, /Paid Penalties/);
-  assert.match(lotDashboard, /Outstanding Penalties/);
+  assert.match(lotDashboard, /<PenaltySummaryCard/);
   assert.match(lotDashboard, /stats\.totalPenaltyPaid/);
   assert.match(lotDashboard, /stats\.totalPenaltyOutstanding/);
 });

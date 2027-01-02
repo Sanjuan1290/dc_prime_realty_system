@@ -3,7 +3,7 @@ import { useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import PrintPageShell from '../../components/Lot_Projects/ListingProfileComponents/Printouts/PrintPageShell'
 import { useFetch } from '../../utils/useFetch'
-import { grossSalesWithFees } from '../../utils/reportPerformance'
+import { commissionComparisonRows, grossSalesWithFees } from '../../utils/reportPerformance'
 
 const money = (value) => new Intl.NumberFormat('en-PH', {
   style: 'currency',
@@ -170,11 +170,6 @@ const emptySummary = {
   cancelledValue: 0,
   totalRefundedAmount: 0,
   totalDiscontinuedAmount: 0,
-  totalCommission: 0,
-  eligibleCommission: 0,
-  releasedCommission: 0,
-  netRemainingCommission: 0,
-  forfeitedCommission: 0,
   listedInventory: 0,
   availableInventory: 0,
   soldInventory: 0,
@@ -207,11 +202,6 @@ const aggregateProjects = (projects = []) => projects.reduce((total, project) =>
   total.cancelledValue += Number(stats.cancelledValue || 0)
   total.totalRefundedAmount += Number(stats.totalRefundedAmount || 0)
   total.totalDiscontinuedAmount += Number(stats.totalDiscontinuedAmount || 0)
-  total.totalCommission += Number(stats.totalCommission || 0)
-  total.eligibleCommission += Number(stats.eligibleCommission || 0)
-  total.releasedCommission += Number(stats.releasedCommission || 0)
-  total.netRemainingCommission += Number(stats.netRemainingCommission || 0)
-  total.forfeitedCommission += Number(stats.forfeitedCommission || 0)
   total.listedInventory += Number(stats.listedLotValue || 0)
   total.availableInventory += Number(stats.availableLotValue || 0)
   total.soldInventory += Number(stats.soldLotValue || 0)
@@ -292,6 +282,7 @@ const ReportsPrintPage = () => {
 
   const projects = summaryQuery.data?.projects || []
   const summary = summaryQuery.data?.summary || { ...emptySummary }
+  const commissionRows = commissionComparisonRows(projects.map(({ stats }) => stats))
   const collectionContractValue = summaryQuery.data?.collectionContractValue || 0
   const collectionProgress = collectionContractValue > 0 ? (summary.cashCollected / collectionContractValue) * 100 : 0
   const subtitle = `${dateOnly(from)} – ${dateOnly(to)} · Lot Projects · ${number(projects.length)} project${projects.length === 1 ? '' : 's'} · Generated ${generatedAt}`
@@ -378,12 +369,8 @@ const ReportsPrintPage = () => {
               <SummaryRow label="Outstanding Penalties" value={money(summary.penaltyOutstanding)} />
             </SectionCard>
 
-            <SectionCard title="Commission Summary" description="Company-wide commission position across the included projects.">
-              <SummaryRow label="Gross Commission" value={money(summary.totalCommission)} />
-              <SummaryRow label="Eligible to Release" value={money(summary.eligibleCommission)} />
-              <SummaryRow label="Released" value={money(summary.releasedCommission)} />
-              <SummaryRow label="Net Remaining" value={money(summary.netRemainingCommission)} strong />
-              <SummaryRow label="Forfeited on Cancellation" value={money(summary.forfeitedCommission)} />
+            <SectionCard title="Commission Summary" description="Seller commissions and Company Profit across the included projects.">
+              {commissionRows.map(({ label, total }) => <SummaryRow key={label} label={label} value={money(total)} strong={label === 'Net Remaining'} />)}
             </SectionCard>
           </div>
 

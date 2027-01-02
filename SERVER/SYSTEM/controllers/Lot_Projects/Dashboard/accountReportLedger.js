@@ -1,5 +1,7 @@
 import { calculateScheduleDailyPenalty, columnExists, getComputedSoaTerms, getLatestActiveScheduleGenerationPredicate, getListingPenaltySnapshots, plainDate, tableExists } from '../_shared/lotProject.shared.js';
 import { reconcileCommission } from '../../../services/commissionReconciliation.service.js';
+import { companyProfitStageStatus, isCompanyProfitSourcePayable, isForfeitedRelease } from '../../../services/inHouseBulkReleasePolicy.js';
+import { networkProfitSourceStageStatusSql } from '../../../services/networkCompanyProfit.service.js';
 import { calculateProgressFromPrincipal } from '../../../utils/commissionProgress.js';
 import { readPrincipalPayment } from '../../../utils/principalPayment.js';
 
@@ -313,7 +315,40 @@ export function buildAccountReportLedger(accounts, payments, { from, to, groupBy
   };
 }
 
-export async function loadProjectCommissionBalances(connection, projectId, { hasReleases }) {
+export function summarizeCompanyProfitBalances(rows, stagesByCommission = new Map()) {
+  const byAccount = new Map();
+  for (const row of rows) {
+    if (!byAccount.has(row.profit_id)) {
+      byAccount.set(row.profit_id, { gross: cents(row.gross_profit_snapshot), eligible: 0, released: 0, forfeited: 0 });
+    }
+    if (!row.release_stage) continue;
+
+    const totals = byAccount.get(row.profit_id);
+    const source = row.source_stage_status ?? stagesByCommission.get(String(row.source_commission_id))
+      ?.find((stage) => stage.release_stage === row.release_stage)?.release_status;
+    const status = companyProfitStageStatus(row.release_status, row.account_status, source);
+    const value = cents(row.release_amount);
+    if (status === 'Released') totals.released += value;
+    if (isForfeitedRelease(status)) totals.forfeited += value;
+    if (row.release_status === 'Pending' && row.seller_group_type === 'in_house' && row.seller_group_status === 'active'
+      && !['pending_cancellation', 'deletion_pending'].includes(row.account_status)
+      && isCompanyProfitSourcePayable(row.account_status, source)) {
+      totals.eligible += value;
+    }
+  }
+
+  const totals = { gross: 0, eligible: 0, released: 0, remaining: 0, forfeited: 0 };
+  for (const account of byAccount.values()) {
+    totals.gross += account.gross;
+    totals.eligible += account.eligible;
+    totals.released += account.released;
+    totals.forfeited += account.forfeited;
+    totals.remaining += Math.max(account.gross - account.released - account.forfeited, 0);
+  }
+  return Object.fromEntries(Object.entries(totals).map(([key, value]) => [key, amount(value)]));
+}
+
+export async function loadProjectCommissionBalances(connection, projectId, { hasReleases, hasProfit = false }) {
   const [commissions] = await connection.query(
     'SELECT lot_project_commission_id,gross_commission_amount,released_commission_amount FROM lot_project_commissions WHERE lot_project_id=?',
     [projectId],
@@ -369,5 +404,17 @@ export async function loadProjectCommissionBalances(connection, projectId, { has
     totals.forfeitedCommission += cents(summary.forfeitedOnCancellation);
     totals.earnedOnCancellation += cents(summary.earnedOnCancellation);
   }
-  return Object.fromEntries(Object.entries(totals).map(([key, value]) => [key, amount(value)]));
+  const [profitRows] = hasProfit ? await connection.query(`
+    SELECT p.id AS profit_id, p.source_commission_id, p.gross_profit_snapshot, a.account_status,
+      sg.seller_group_type, sg.seller_group_status, pr.release_stage, pr.release_status, pr.release_amount,
+      ${hasReleases ? networkProfitSourceStageStatusSql : 'NULL'} AS source_stage_status
+    FROM lot_project_network_profit_accounts p
+    JOIN lot_project_accounts a ON a.lot_project_account_id = p.lot_project_account_id
+    JOIN seller_groups sg ON sg.seller_group_id = p.seller_group_id
+    LEFT JOIN lot_project_network_profit_releases pr ON pr.profit_account_id = p.id
+    WHERE p.lot_project_id = ?`, [projectId]) : [[]];
+  return {
+    ...Object.fromEntries(Object.entries(totals).map(([key, value]) => [key, amount(value)])),
+    companyProfit: summarizeCompanyProfitBalances(profitRows, stagesByCommission),
+  };
 }
