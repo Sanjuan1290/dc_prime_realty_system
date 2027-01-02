@@ -2,7 +2,7 @@ import RecentUnitRecords from '../../components/Reports/RecentUnitRecords'
 import PerformanceLeaderboard from '../../components/Reports/PerformanceLeaderboard'
 import SalesAnalytics from '../../components/Reports/SalesAnalytics'
 import { applyContractSalesToTrend, grossSalesWithFees } from '../../utils/reportPerformance'
-import { useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import useCurrentUser from '../../utils/useCurrentUser'
 import { hasPermission, PERMISSIONS } from '../../config/permissions'
@@ -25,6 +25,7 @@ import {
   FiActivity,
   FiAlertTriangle,
   FiGrid,
+  FiInfo,
   FiLayers,
   FiMapPin,
   FiTrendingDown,
@@ -193,7 +194,59 @@ const DateRangeFilter = ({ range, onRangeChange, dateFrom, setDateFrom, dateTo, 
   )
 }
 
-const MetricCard = ({ label, value, formula, helper, tone = 'slate', icon: Icon }) => {
+const SnapshotCard = ({ label, formula, helper, className, icon: Icon, children }) => {
+  const helpId = useId()
+  const [openFrom, setOpenFrom] = useState(null)
+
+  useEffect(() => {
+    if (!openFrom) return
+    const dismiss = event => {
+      if (event.key === 'Escape') setOpenFrom(null)
+    }
+    document.addEventListener('keydown', dismiss)
+    return () => document.removeEventListener('keydown', dismiss)
+  }, [openFrom])
+
+  return (
+    <div
+      className={`relative rounded-3xl border p-5 shadow-sm ${className}`}
+      onPointerEnter={event => {
+        if (event.pointerType !== 'touch') setOpenFrom(current => current || 'hover')
+      }}
+      onPointerLeave={() => setOpenFrom(current => current === 'hover' ? null : current)}
+    >
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0 flex-1">
+          <p className="text-xs font-black uppercase tracking-[0.16em] text-slate-500">{label}</p>
+          {children}
+        </div>
+        <button
+          type="button"
+          aria-label={`About ${label}`}
+          aria-describedby={helpId}
+          aria-expanded={Boolean(openFrom)}
+          onFocus={event => {
+            if (event.currentTarget.matches(':focus-visible')) setOpenFrom('focus')
+          }}
+          onBlur={() => setOpenFrom(null)}
+          onClick={() => setOpenFrom(current => current === 'tap' ? null : 'tap')}
+          className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white/80 text-current shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600"
+        >
+          <Icon aria-hidden="true" className="h-5 w-5" />
+          <FiInfo aria-hidden="true" className="absolute bottom-1 right-1 h-3 w-3" />
+        </button>
+      </div>
+      <div id={helpId} role="tooltip" hidden={!openFrom} className="absolute inset-x-0 top-full z-20 pt-1">
+        <div className="rounded-xl bg-slate-900 px-4 py-3 text-xs leading-relaxed text-white shadow-lg">
+          {formula ? <p className="font-black">Formula: {formula}</p> : null}
+          {helper ? <p className={formula ? 'mt-1' : undefined}>{helper}</p> : null}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+const MetricCard = ({ label, value, formula, helper, secondary, tone = 'slate', icon }) => {
   const tones = {
     slate: 'bg-white text-slate-950 border-slate-200',
     blue: 'bg-blue-50 text-blue-700 border-blue-100',
@@ -204,42 +257,26 @@ const MetricCard = ({ label, value, formula, helper, tone = 'slate', icon: Icon 
   }
 
   return (
-    <div className={`rounded-3xl border p-5 shadow-sm ${tones[tone] || tones.slate}`}>
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <p className="text-xs font-black uppercase tracking-[0.16em] text-slate-500">{label}</p>
-          <p className="mt-3 break-words text-2xl font-black">{value}</p>
-          {formula ? <p className="mt-2 text-xs font-black text-slate-700">Formula: {formula}</p> : null}
-          {helper ? <p className="mt-1 text-xs font-semibold text-slate-500">{helper}</p> : null}
-        </div>
-        {Icon ? <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white/80 text-current shadow-sm"><Icon className="h-5 w-5" /></div> : null}
-      </div>
-    </div>
+    <SnapshotCard label={label} formula={formula} helper={helper} className={tones[tone] || tones.slate} icon={icon}>
+      <p className="mt-3 break-words text-2xl font-black">{value}</p>
+      {secondary ? <p className="mt-1 text-xs font-bold text-slate-600">{secondary}</p> : null}
+    </SnapshotCard>
   )
 }
 
 const PenaltySummaryCard = ({ paid, outstanding, isLoading = false }) => (
-  <div className="rounded-3xl border border-red-100 bg-red-50 p-5 shadow-sm">
-    <div className="flex items-start justify-between gap-4">
-      <div className="min-w-0 flex-1">
-        <p className="text-xs font-black uppercase tracking-[0.16em] text-slate-500">Penalty Summary</p>
-        <div className="mt-4 grid grid-cols-2 overflow-hidden rounded-2xl border border-red-100 bg-white/80">
-          <div className="min-w-0 p-3">
-            <p className="text-[8px] font-black uppercase tracking-wide text-emerald-700">Paid Penalties</p>
-            <p className="mt-1 break-words text-[8px] font-black text-emerald-700">{isLoading ? '...' : money(paid)}</p>
-          </div>
-          <div className="min-w-0 border-l border-red-100 p-3">
-            <p className="text-[8px] font-black uppercase tracking-wide text-red-700">Outstanding Penalties</p>
-            <p className="mt-1 break-words text-[8px] font-black text-red-700">{isLoading ? '...' : money(outstanding)}</p>
-          </div>
-        </div>
-        <p className="mt-2 text-xs font-semibold text-slate-500">For the selected reservation accounts.</p>
+  <SnapshotCard label="Penalty Summary" helper="Penalties on current buyer accounts reserved in the selected period." className="border-red-100 bg-red-50 text-red-700" icon={FiAlertTriangle}>
+    <div className="mt-4 grid grid-cols-2 overflow-hidden rounded-2xl border border-red-100 bg-white/80">
+      <div className="min-w-0 p-3">
+        <p className="text-[8px] font-black uppercase tracking-wide text-emerald-700">Paid Penalties</p>
+        <p className="mt-1 break-words text-[8px] font-black text-emerald-700">{isLoading ? '...' : money(paid)}</p>
       </div>
-      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white/80 text-red-700 shadow-sm">
-        <FiAlertTriangle className="h-5 w-5" />
+      <div className="min-w-0 border-l border-red-100 p-3">
+        <p className="text-[8px] font-black uppercase tracking-wide text-red-700">Outstanding Penalties</p>
+        <p className="mt-1 break-words text-[8px] font-black text-red-700">{isLoading ? '...' : money(outstanding)}</p>
       </div>
     </div>
-  </div>
+  </SnapshotCard>
 )
 
 const SectionHeader = ({ title, description }) => (
@@ -256,15 +293,6 @@ const InfoMetric = ({ label, value, helper }) => (
     {helper ? <p className="mt-1 text-xs font-semibold text-slate-500">{helper}</p> : null}
   </div>
 )
-
-const buildBreakdownChartData = (rows = [], labelKey) => rows.slice(0, 8).map((row) => ({
-  name: shortLabel(row[labelKey], 18),
-  salesCount: Number(row.units || 0),
-  salesAmount: Number(row.salesAmount || 0),
-  grossCommission: Number(row.grossCommission || 0),
-  eligibleCommission: Number(row.eligibleCommission || 0),
-  releasedCommission: Number(row.releasedCommission || 0),
-}))
 
 const Reports = () => {
   const { projectSlug } = useParams()
@@ -305,7 +333,6 @@ const Reports = () => {
     queryFn: () => useFetch(`/projects/lot-projects/${projectSlug}/sales-analytics?${dashboardQuery}`),
     enabled: Boolean(projectSlug) && canLoadDateRange,
   })
-  const groupPerformance = data?.data?.groupPerformance || []
   const reportSales = analytics.data?.data
   const salesTrend = applyContractSalesToTrend(data?.data?.salesTrend, reportSales)
   const stats = data?.data?.stats || {}
@@ -314,13 +341,10 @@ const Reports = () => {
 
 
   const primarySnapshotStats = [
-    { label: 'Total Gross Sales', value: isLoading ? '...' : money(stats.totalGrossSales ?? grossSalesWithFees(reportSales?.total)), formula: 'Saved Base Selling Price + Legal / Misc. Fees', helper: 'Contracted sales in the selected period, before discounts and cancellations.', tone: 'blue', icon: FiTrendingUp },
-    { label: 'Cash Collected', value: isLoading ? '...' : money(stats.totalCashCollected ?? stats.totalCollected), formula: 'Verified payments dated within the selected range', helper: 'Includes payments received from buyers who later cancelled.', tone: 'green', icon: FiActivity },
+    { label: 'Total Gross Sales', value: isLoading ? '...' : money(stats.totalGrossSales ?? grossSalesWithFees(reportSales?.total)), formula: 'Base Selling Price + Legal / Misc. Fees', helper: 'Contracted sales in the selected period, before discounts and cancellations.', tone: 'blue', icon: FiTrendingUp },
+    { label: 'Cash Collected', value: isLoading ? '...' : money(stats.totalCashCollected ?? stats.totalCollected), formula: 'Verified payments', helper: 'Includes payments received from buyers who later cancelled.', tone: 'green', icon: FiActivity },
     { label: 'Net Cash Collectibles', value: isLoading ? '...' : money(stats.netCashCollectibles), formula: 'Current gross collectibles less earned downpayment discounts', helper: `${money(stats.grossCashCollectibles ?? stats.cashCollectibles)} gross collectibles less ${money(stats.currentCollectiblesDiscount)} earned discount.`, tone: 'amber', icon: FiGrid },
-    { label: 'Total Number of Reservations', value: isLoading ? '...' : number(stats.reservationCount), formula: 'Reservations by original date', helper: <>
-      <span className="block font-black text-slate-700">Units sold {analytics.isLoading ? '…' : reportSales ? number(reportSales.total.units) : 'unavailable'}</span>
-      <span>Reservation count includes finalized cancellations.</span>
-    </>, tone: 'indigo', icon: FiUsers },
+    { label: 'Total Number of Reservations', value: isLoading ? '...' : number(stats.reservationCount), formula: 'Reservations by original date', helper: 'Reservation count includes finalized cancellations.', secondary: `Units sold ${analytics.isLoading ? '…' : reportSales ? number(reportSales.total.units) : 'unavailable'}`, tone: 'indigo', icon: FiUsers },
     { label: 'Total Net Sales', value: salesValue(reportSales?.total?.net), formula: 'Saved Net Selling Price', helper: 'After sale discounts and before legal / misc. fees.', tone: 'slate', icon: FiLayers },
   ]
 
@@ -345,7 +369,11 @@ const Reports = () => {
     { label: 'Sold', value: Number(stats.soldLotValue || 0), color: chartColors.indigo },
   ]
 
-  const groupChartData = buildBreakdownChartData(groupPerformance, 'group')
+  const groupChartData = (reportSales?.networks || []).slice(0, 8).map(row => ({
+    name: row.label,
+    netSales: row.net,
+    salesCount: row.transactions,
+  }))
 
   return (
     <main className="flex flex-col gap-6">
@@ -408,21 +436,21 @@ const Reports = () => {
       </section>
 
       <section className="grid gap-6 grid-cols-1">
-        <ChartCard title="Network Sales Comparison" description="Contract value and sales count by Network.">
+        <ChartCard title="Network Sales Comparison" description="Net sales after sale discounts and before legal / misc. fees, with sales counts by network.">
           {groupChartData.length ? (
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart data={groupChartData} margin={{ top: 5, right: 20, left: 0, bottom: 5 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+                <XAxis dataKey="name" tickFormatter={value => shortLabel(value, 18)} tick={{ fontSize: 11 }} />
                 <YAxis yAxisId="money" tickFormatter={compactMoney} tick={{ fontSize: 11 }} />
                 <YAxis yAxisId="count" orientation="right" allowDecimals={false} tick={{ fontSize: 11 }} />
                 <Tooltip content={<ChartTooltip />} />
                 <Legend />
-                <Bar yAxisId="money" dataKey="salesAmount" name="Contract Value (TCP)" fill={chartColors.indigo} radius={[8, 8, 0, 0]} />
+                <Bar yAxisId="money" dataKey="netSales" name="Net Sales" fill={chartColors.indigo} radius={[8, 8, 0, 0]} />
                 <Line yAxisId="count" type="monotone" dataKey="salesCount" name="Sales Count" stroke={chartColors.amber} strokeWidth={3} dot />
               </ComposedChart>
             </ResponsiveContainer>
-          ) : <EmptyChart message="No Network performance data yet." />}
+          ) : <EmptyChart message={analytics.isLoading ? 'Loading network sales…' : analytics.isError ? 'Network sales could not be loaded.' : 'No network sales in the selected period.'} />}
         </ChartCard>
       </section>
 

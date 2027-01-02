@@ -93,8 +93,7 @@ const getBuyerValues = (client, name, second = false) => {
     civil: String(second ? secondBuyerField(client, 'CivilStatus') : buyerField(client, 'civilStatus')).toLowerCase(),
     presentAddress: formatBuyerAddress(present, get('PresentAddress')),
     presentZip: present?.postalCode || get('PresentZipCode'),
-    // The reference form has a single "Permanent Address" line (no zip cell),
-    // so a saved permanent zip code is printed at the end of the address.
+    // The permanent address has no separate zip cell.
     permanentAddress: appendBuyerPostalCode(permanentAddress, permanentZip),
     mobile: get('ContactNo'),
     residencePhone: get('ResidencePhoneNumber'),
@@ -178,6 +177,10 @@ const layoutLines = (text, maxWidth, size, maxLines, minSize) => {
 
 const GRAY = '#c0c0c0'
 const NAVY = '#000080'
+
+// Add two address lines below the label and move the lower sections together.
+const permanentAddressExtraHeight = 20;
+const afterPermanentAddress = y => y >= 571.52 ? y + permanentAddressExtraHeight : y;
 
 // [x, y, width, height, fill]
 const FILLS = [
@@ -459,7 +462,7 @@ const BUYER_CELLS = [
     gender: { x: 232, y: 471.17, w: 61 },
     presentAddress: { x: 19.7, y: 545.3, w: 176 },
     presentZip: { x: 200.28, y: 555.1, w: 90 },
-    permanentAddress: { x: 96.5, y: 567.05, w: 196 },
+    permanentAddress: { x: 19.7, y: 576.6, w: 272 },
     mobile: { x: 63.5, y: 580.01, w: 229 },
     residencePhone: { x: 118.5, y: 591.77, w: 174 },
     email: { x: 64.5, y: 603.65, w: 228 },
@@ -473,7 +476,7 @@ const BUYER_CELLS = [
     gender: { x: 529.5, y: 471.17, w: 44 },
     presentAddress: { x: 297.4, y: 545.3, w: 193 },
     presentZip: { x: 497.16, y: 555.1, w: 76 },
-    permanentAddress: { x: 374, y: 567.05, w: 199 },
+    permanentAddress: { x: 297.4, y: 576.6, w: 277 },
     mobile: { x: 341, y: 580.01, w: 232 },
     residencePhone: { x: 396, y: 591.77, w: 177 },
     email: { x: 342, y: 603.65, w: 231 },
@@ -574,11 +577,13 @@ const BuyerBlock = ({ cells, values }) => (
     <Val {...cells.gender}>{values.gender}</Val>
     <ValLines {...cells.presentAddress}>{values.presentAddress}</ValLines>
     <Val {...cells.presentZip}>{values.presentZip}</Val>
-    <Val {...cells.permanentAddress}>{values.permanentAddress}</Val>
-    <Val {...cells.mobile}>{values.mobile}</Val>
-    <Val {...cells.residencePhone}>{values.residencePhone}</Val>
-    <Val {...cells.email}>{values.email}</Val>
-    <Val {...cells.tin}>{values.tin}</Val>
+    <ValLines {...cells.permanentAddress} minSize={7}>{values.permanentAddress}</ValLines>
+    <g transform={`translate(0 ${permanentAddressExtraHeight})`}>
+      <Val {...cells.mobile}>{values.mobile}</Val>
+      <Val {...cells.residencePhone}>{values.residencePhone}</Val>
+      <Val {...cells.email}>{values.email}</Val>
+      <Val {...cells.tin}>{values.tin}</Val>
+    </g>
   </>
 )
 
@@ -723,7 +728,7 @@ const OfferToBuyForm = ({ listing = {}, client = {}, soaRows = [] }) => {
       >
         {/* Shaded section bands */}
         {FILLS.map(([x, y, width, height, fill], index) => (
-          <rect key={`fill-${index}`} x={x} y={y} width={width} height={height} fill={fill} />
+          <rect key={`fill-${index}`} x={x} y={afterPermanentAddress(y)} width={width} height={height} fill={fill} />
         ))}
 
         {/* Sales Officer box */}
@@ -731,10 +736,10 @@ const OfferToBuyForm = ({ listing = {}, client = {}, soaRows = [] }) => {
 
         {/* Rules */}
         {H_LINES.map(([y, x1, x2, width], index) => (
-          <line key={`h-${index}`} className="otb-line" x1={x1} y1={y} x2={x2} y2={y} strokeWidth={width} />
+          <line key={`h-${index}`} className="otb-line" x1={x1} y1={afterPermanentAddress(y)} x2={x2} y2={afterPermanentAddress(y)} strokeWidth={width} />
         ))}
         {V_LINES.map(([x, y1, y2, width], index) => (
-          <line key={`v-${index}`} className="otb-line" x1={x} y1={y1} x2={x} y2={y2} strokeWidth={width} />
+          <line key={`v-${index}`} className="otb-line" x1={x} y1={afterPermanentAddress(y1)} x2={x} y2={afterPermanentAddress(y2)} strokeWidth={width} />
         ))}
 
         {/* Buyer Type boxes */}
@@ -757,7 +762,7 @@ const OfferToBuyForm = ({ listing = {}, client = {}, soaRows = [] }) => {
           <rect
             key={`emp-box-${index}`}
             x={x + 0.19}
-            y={y + 0.19}
+            y={afterPermanentAddress(y) + 0.19}
             width={w - 0.38}
             height={h - 0.38}
             rx="0.25"
@@ -800,12 +805,12 @@ const OfferToBuyForm = ({ listing = {}, client = {}, soaRows = [] }) => {
 
         {/* Employment Status picture (spouse / second buyer), rebuilt */}
         {/* The reference picture has a white background that hides part of the rule above it */}
-        <rect x="297.6" y="633.6" width="261.24" height="66.84" fill="#ffffff" />
+        <rect x="297.6" y={afterPermanentAddress(633.6)} width="261.24" height="66.84" fill="#ffffff" />
         {EMPLOYMENT_PICTURE_BOXES.map(([x, y, w, h], index) => (
           <rect
             key={`emp-picture-box-${index}`}
             x={x + 0.375}
-            y={y + 0.375}
+            y={afterPermanentAddress(y) + 0.375}
             width={w - 0.75}
             height={h - 0.75}
             fill="#ffffff"
@@ -818,7 +823,7 @@ const OfferToBuyForm = ({ listing = {}, client = {}, soaRows = [] }) => {
             key={`emp-text-${index}`}
             className={`otb-rb${weight === 500 ? ' otb-medium' : ''}${style === 'italic' ? ' otb-italic' : ''}`}
             x={x}
-            y={y}
+            y={afterPermanentAddress(y)}
             fontSize={size}
             textLength={length}
             lengthAdjust="spacingAndGlyphs"
@@ -826,7 +831,7 @@ const OfferToBuyForm = ({ listing = {}, client = {}, soaRows = [] }) => {
             {text}
           </text>
         ))}
-        <line className="otb-line" x1="316.71" y1="699.18" x2="400.32" y2="699.18" strokeWidth="0.44" />
+        <line className="otb-line" x1="316.71" y1={afterPermanentAddress(699.18)} x2="400.32" y2={afterPermanentAddress(699.18)} strokeWidth="0.44" />
 
         {/* Printed labels */}
         {TEXT_RUNS.map(([x, y, size, style, text, width], index) => {
@@ -838,7 +843,7 @@ const OfferToBuyForm = ({ listing = {}, client = {}, soaRows = [] }) => {
               key={`text-${index}`}
               className={style === 'i' || style === 'ib' ? 'otb-i' : undefined}
               x={x}
-              y={y}
+              y={afterPermanentAddress(y)}
               fontSize={size}
               fill={ink}
               stroke={isBold ? ink : undefined}
@@ -902,39 +907,41 @@ const OfferToBuyForm = ({ listing = {}, client = {}, soaRows = [] }) => {
           ))
         ))}
 
-        {/* Work / business information */}
-        {EMPLOYMENT_KEYS.map((key, index) => (
-          isEmploymentStatusChecked(buyers[0].employmentStatus, key)
-            ? <TickIn key={`emp-tick-0-${key}`} box={Object.values(EMPLOYMENT_BOXES)[index]} size={9} />
-            : null
-        ))}
-        {EMPLOYMENT_KEYS.map((key, index) => (
-          isEmploymentStatusChecked(buyers[1].employmentStatus, key)
-            ? <TickIn key={`emp-tick-1-${key}`} box={EMPLOYMENT_PICTURE_BOXES[index]} size={9} />
-            : null
-        ))}
-        {buyers.map((values, side) => (
-          <WorkBlock key={`work-${side}`} cells={WORK_CELLS[side]} values={values} />
-        ))}
+        <g transform={`translate(0 ${permanentAddressExtraHeight})`}>
+          {/* Work / business information */}
+          {EMPLOYMENT_KEYS.map((key, index) => (
+            isEmploymentStatusChecked(buyers[0].employmentStatus, key)
+              ? <TickIn key={`emp-tick-0-${key}`} box={Object.values(EMPLOYMENT_BOXES)[index]} size={9} />
+              : null
+          ))}
+          {EMPLOYMENT_KEYS.map((key, index) => (
+            isEmploymentStatusChecked(buyers[1].employmentStatus, key)
+              ? <TickIn key={`emp-tick-1-${key}`} box={EMPLOYMENT_PICTURE_BOXES[index]} size={9} />
+              : null
+          ))}
+          {buyers.map((values, side) => (
+            <WorkBlock key={`work-${side}`} cells={WORK_CELLS[side]} values={values} />
+          ))}
 
-        {/* Income details (monthly) */}
-        <Val x={195.75} y={816.9} w={100} size={9.5} anchor="middle">{plainMoney(monthlyIncome)}</Val>
-        <Val x={346.44} y={816.9} w={100} size={9.5} anchor="middle">{plainMoney(secondMonthlyIncome)}</Val>
-        <Val x={503.73} y={816.9} w={100} size={9.5} anchor="middle">{plainMoney(totalIncome)}</Val>
+          {/* Income details (monthly) */}
+          <Val x={195.75} y={816.9} w={100} size={9.5} anchor="middle">{plainMoney(monthlyIncome)}</Val>
+          <Val x={346.44} y={816.9} w={100} size={9.5} anchor="middle">{plainMoney(secondMonthlyIncome)}</Val>
+          <Val x={503.73} y={816.9} w={100} size={9.5} anchor="middle">{plainMoney(totalIncome)}</Val>
 
-        {/* Sales agent */}
-        {sellerLastName || sellerFirstName || sellerMiddleName ? (
-          <>
-            <Val x={72.2} y={901.85} w={80} size={9} anchor="middle">{sellerLastName}</Val>
-            <Val x={170.6} y={901.85} w={90} size={9} anchor="middle">{sellerFirstName}</Val>
-            <Val x={254.6} y={901.85} w={74} size={9} anchor="middle">{sellerMiddleName}</Val>
-          </>
-        ) : (
-          // Only a single full name is on file: write it across the whole Name line.
-          <Val x={47} y={901.85} w={244} size={9}>{seller}</Val>
-        )}
-        <Val x={331} y={901.85} w={242} size={9}>{sellerTinNo}</Val>
-        <Val x={331} y={913.61} w={242} size={8.5}>{sellerAddress}</Val>
+          {/* Sales agent */}
+          {sellerLastName || sellerFirstName || sellerMiddleName ? (
+            <>
+              <Val x={72.2} y={901.85} w={80} size={9} anchor="middle">{sellerLastName}</Val>
+              <Val x={170.6} y={901.85} w={90} size={9} anchor="middle">{sellerFirstName}</Val>
+              <Val x={254.6} y={901.85} w={74} size={9} anchor="middle">{sellerMiddleName}</Val>
+            </>
+          ) : (
+            // Only a single full name is on file: write it across the whole Name line.
+            <Val x={47} y={901.85} w={244} size={9}>{seller}</Val>
+          )}
+          <Val x={331} y={901.85} w={242} size={9}>{sellerTinNo}</Val>
+          <Val x={331} y={913.61} w={242} size={8.5}>{sellerAddress}</Val>
+        </g>
       </svg>
     </section>
   )

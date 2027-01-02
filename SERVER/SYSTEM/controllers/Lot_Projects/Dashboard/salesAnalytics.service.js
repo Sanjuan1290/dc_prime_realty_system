@@ -36,7 +36,7 @@ const periodKeys = date => {
   return { day: date, month: date.slice(0, 7), quarter: `${year} Q${Math.ceil(Number(date.slice(5, 7)) / 3)}`, year };
 };
 
-export function aggregateSalesAnalytics(rows, attribution = [], { from, to } = {}) {
+export function aggregateSalesAnalytics(rows, attribution = [], { from, to, sellerIdentities = new Map() } = {}) {
   const total = metrics();
   const modes = { cash: modeMetrics(), installment: modeMetrics(), unclassified: modeMetrics() };
   const ageCounts = new Array(ageLabels.length).fill(0);
@@ -53,6 +53,7 @@ export function aggregateSalesAnalytics(rows, attribution = [], { from, to } = {
     }
   }
   const projects = new Map();
+  const networks = new Map();
   const projectNames = new Map();
   const sellers = new Map();
   const directSeller = new Map();
@@ -97,6 +98,7 @@ export function aggregateSalesAnalytics(rows, attribution = [], { from, to } = {
     const project = getBucket(projects, row.project_id);
     projectNames.set(row.project_id, row.project_name);
     const mode = modes[transaction.mode];
+    const origin = Number(row.seller_id);
     if (transaction.cancelled) {
       mode.cancelledTransactions++;
       mode.cancelledUnits += transaction.units;
@@ -108,6 +110,14 @@ export function aggregateSalesAnalytics(rows, attribution = [], { from, to } = {
       else mode.activeUnits += transaction.units;
       for (const [grain, key] of Object.entries(periodKeys(row.contract_date))) add(getBucket(periods[grain], key), transaction);
       add(project, transaction);
+      const identity = sellerIdentities.get(origin);
+      const networkId = Number(identity?.groupId) || 0;
+      if (!networks.has(networkId)) networks.set(networkId, {
+        id: networkId, label: identity?.group || 'Unassigned network', net: 0, transactions: 0,
+      });
+      const network = networks.get(networkId);
+      network.net += transaction.net;
+      network.transactions++;
     }
 
     demographicsCount++;
@@ -123,7 +133,6 @@ export function aggregateSalesAnalytics(rows, attribution = [], { from, to } = {
       bucket.count++;
       locations[level].set(key, bucket);
     }
-    const origin = Number(row.seller_id);
     if (origin) {
       recordSeller(origin, 'direct', transaction);
       directSeller.set(account, origin);
@@ -159,6 +168,8 @@ export function aggregateSalesAnalytics(rows, attribution = [], { from, to } = {
         ...serialize(value),
       }))])),
     projects: [...projects].map(([id, row]) => ({ id, label: projectNames.get(id), ...serialize(row) })).sort((a, b) => b.net - a.net),
+    networks: [...networks.values()].sort((a, b) => b.net - a.net || a.label.localeCompare(b.label))
+      .map(row => ({ ...row, net: money(row.net) })),
     sellers: [...sellers].map(([id, row]) => ({
       id, direct: serialize(row.direct), team: serialize(row.team),
       projects: Object.fromEntries([...row.projects].map(([projectId, project]) => [
@@ -271,7 +282,18 @@ export async function loadSalesAnalytics(connection, { projectIds, from, to }) {
   );
   for (const reservation of unlinkedHistory) rows.push(reservation);
   const attribution = await loadSellerAttribution(connection, rows);
-  const report = aggregateSalesAnalytics(rows, attribution, { from, to });
+  const sellerIds = [...new Set([...rows, ...attribution].map(row => Number(row.seller_id)).filter(Boolean))];
+  const [identities] = sellerIds.length ? await connection.query(
+    `SELECT s.accredited_seller_id AS id, TRIM(CONCAT_WS(' ', u.first_name, u.middle_name, u.last_name)) AS seller,
+       u.role, s.accredited_seller_status AS status, s.seller_group_id AS groupId,
+       g.seller_group_name AS groupName, g.seller_group_type AS groupType
+       FROM accredited_sellers s JOIN users u ON u.id = s.user_id
+       LEFT JOIN seller_groups g ON g.seller_group_id = s.seller_group_id
+      WHERE s.accredited_seller_id IN (?) AND COALESCE(s.is_system_dummy, 0) = 0`,
+    [sellerIds]
+  ) : [[]];
+  const byId = new Map(identities.map(({ groupName, ...row }) => [Number(row.id), { ...row, group: groupName }]));
+  const report = aggregateSalesAnalytics(rows, attribution, { from, to, sellerIdentities: byId });
   const [receipts] = await connection.query(
     `SELECT DATE_FORMAT(p.lot_project_payment_date, '%Y-%m-%d') AS payment_date, p.lot_project_payment_amount AS amount
        FROM lot_project_payments p
@@ -281,17 +303,6 @@ export async function loadSalesAnalytics(connection, { projectIds, from, to }) {
     [from, to, ...(projectIds ? [projectIds] : [])]
   );
   report.paymentReceipts = aggregatePaymentReceipts(receipts, report.periods.month.map(row => row.key));
-  if (!report.sellers.length) return report;
-  const [identities] = await connection.query(
-    `SELECT s.accredited_seller_id AS id, TRIM(CONCAT_WS(' ', u.first_name, u.middle_name, u.last_name)) AS seller,
-       u.role, s.accredited_seller_status AS status, s.seller_group_id AS groupId,
-       g.seller_group_name AS groupName, g.seller_group_type AS groupType
-       FROM accredited_sellers s JOIN users u ON u.id = s.user_id
-       LEFT JOIN seller_groups g ON g.seller_group_id = s.seller_group_id
-      WHERE s.accredited_seller_id IN (?) AND COALESCE(s.is_system_dummy, 0) = 0`,
-    [report.sellers.map(row => row.id)]
-  );
-  const byId = new Map(identities.map(({ groupName, ...row }) => [Number(row.id), { ...row, group: groupName }]));
   report.sellers = report.sellers.map(row => ({ ...row, identity: byId.get(row.id) }));
   return report;
 }

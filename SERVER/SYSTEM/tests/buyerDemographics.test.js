@@ -102,6 +102,26 @@ test('analytics count each account once, group ages at reservation, and reconcil
   assert.equal(report.projects.reduce((sum, row) => sum + row.net, 0), report.total.net);
 });
 
+test('network net sales use the sale price after discount and count combined contracts once', () => {
+  const sale = { account_id: 10, account_status: 'active', project_id: 1, contract_date: '2026-12-27', seller_id: 30,
+    base_value: 780000, sale_discount: 39000, net_value: 741000, lmf: 78000, tcp_value: 819000,
+    members: [{ area: 150 }, { area: 150 }] };
+  const report = aggregateSalesAnalytics([
+    sale, sale,
+    { ...sale, account_id: 11, account_status: 'cancelled' },
+    { ...sale, account_id: 12, seller_id: null, net_value: 200000 },
+    { ...sale, account_id: null, reservation_id: 50, activity_only: 1 },
+  ], [{ account_id: 10, seller_id: 40 }], {
+    sellerIdentities: new Map([[30, { groupId: 3, group: 'Original Network' }], [40, { groupId: 4, group: 'Other Network' }]]),
+  });
+  assert.deepEqual(report.networks, [
+    { id: 3, label: 'Original Network', net: 741000, transactions: 1 },
+    { id: 0, label: 'Unassigned network', net: 200000, transactions: 1 },
+  ]);
+  assert.equal(report.networks.reduce((sum, row) => sum + row.net, 0), report.total.net);
+  assert.equal(report.networks.reduce((sum, row) => sum + row.transactions, 0), report.total.transactions);
+});
+
 test('payment receipt trends use individual amounts for typical payments and group by receipt dates', () => {
   const receipts = aggregatePaymentReceipts([
     { payment_date: '2026-11-16', amount: '4000.01' },

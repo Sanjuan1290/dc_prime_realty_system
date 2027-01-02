@@ -483,6 +483,7 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   const report = await loadSalesAnalytics(admin, { projectIds: [project.insertId], from: reportDate, to: reportDate });
   assert.equal(report.modes.installment.net, 1365000);
   assert.equal(report.modes.installment.collected, 50000);
+  assert.deepEqual(report.networks, [{ id: group.insertId, label: 'QA Network', net: 1365000, transactions: 1 }]);
   const receipt = { key: reportDate, paymentCount: 1, totalReceived: 50000, typicalPayment: 50000 };
   assert.deepEqual(report.paymentReceipts.day, [receipt]);
   const nextDay = new Date(`${reportDate}T00:00:00Z`);
@@ -596,6 +597,7 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
   assert.equal(company.total.transactions, 2);
   assert.deepEqual(company.paymentReceipts.day, [receipt]);
   assert.deepEqual(cashOnly.paymentReceipts.day, []);
+  assert.deepEqual(cashOnly.networks, [{ id: group.insertId, label: 'QA Network', net: 370500, transactions: 1 }]);
   assert.equal(company.total.net, historicalReport.total.net + cashOnly.total.net);
   assert.equal(company.modes.cash.net, 370500);
   assert.equal(company.modes.cash.fullyPaidUnits, 1);

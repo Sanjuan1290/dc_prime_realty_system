@@ -37,8 +37,9 @@ test('dashboard client pricing joins follow current_account_id instead of any re
 })
 
 test('cash cards explain that finalized cancelled accounts stay in cancellation totals', () => {
+  assert.match(lotDashboard, /formula: 'Verified payments'/)
+  assert.match(systemReports, /Verified payments dated within the selected range/)
   for (const page of [lotDashboard, systemReports]) {
-    assert.match(page, /Verified payments dated within the selected range/)
     assert.match(page, /Includes payments received from buyers who later cancelled/)
   }
   assert.match(controller, /AS totalRefundedAmount/)

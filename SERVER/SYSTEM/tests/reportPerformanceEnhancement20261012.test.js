@@ -105,7 +105,8 @@ test('Seller Performance Details and the remaining Lot charts and financial card
   assert.match(lot,/PerformanceLeaderboard/)
   assert.match(system,/PerformanceLeaderboard sellers=\{crossProjectSellers\}/)
   assert.match(lot,/Network Sales Comparison/)
-  assert.match(lot,/groupChartData = buildBreakdownChartData\(groupPerformance, 'group'\)/)
+  assert.match(lot,/groupChartData = \(reportSales\?\.networks \|\| \[\]\)/)
+  assert.match(lot,/dataKey="netSales" name="Net Sales"/)
   for (const label of ['Sales and Settlement Trend','Commission Comparison','Inventory Value Comparison']) assert.ok(lot.includes(label), label)
   assert.match(lot, /<RecentUnitRecords/)
   assert.match(system, /<RecentUnitRecords/)
@@ -165,13 +166,13 @@ test('ranking does not mutate unrelated financial KPI input', () => {
   assert.equal(rankPerformance(original,{metric:'salesAmount'})[0].salesAmount,50000)
 })
 
-test('the separate performance dataset is read only and cannot replace original chart series', () => {
+test('performance rankings stay separate from the contract-based network sales chart', () => {
   const dashboard=read('SERVER/SYSTEM/controllers/Lot_Projects/Dashboard/Dashboard.controller.js')
   const lot=read('CLIENT/SYSTEM/src/pages/Lot_Projects/Reports.jsx')
   assert.match(dashboard,/const performanceRankings = hasCommissions/)
   assert.match(dashboard,/sellerPerformance: sellerRows\.map/)
   assert.match(dashboard,/groupPerformance: groupRows\.map/)
-  assert.match(lot,/const groupPerformance = data\?\.data\?\.groupPerformance/)
+  assert.match(lot,/netSales: row\.net/)
   assert.match(lot,/networks=\{data\?\.data\?\.performanceRankings\?\.groupPerformance/)
 })
 
