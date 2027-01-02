@@ -55,7 +55,7 @@ const payrollRow = (overrides = {}) => ({
 test('Batch 10 adds dedicated Export Payroll Summary permission to RBAC and Admin + Accounting defaults', () => {
   assert.match(serverPermissions, /PAYROLL_SUMMARY_EXPORT:\s*'employee_salary\.summary\.export'/)
   assert.match(clientPermissions, /PAYROLL_SUMMARY_EXPORT:\s*'employee_salary\.summary\.export'/)
-  assert.match(accessControl, /Export Payroll Summary'[\s\S]*PERMISSIONS\.PAYROLL_SUMMARY_EXPORT/)
+  assert.doesNotMatch(accessControl, /PERMISSIONS\.PAYROLL_SUMMARY_EXPORT/)
   assert.match(recommended, /PERMISSIONS\.PAYROLL_RECEIPT_EXPORT, PERMISSIONS\.PAYROLL_SETTINGS_MANAGE, PERMISSIONS\.PAYROLL_SUMMARY_EXPORT/)
   assert.match(migration, /employee_salary\.summary\.export/)
 })

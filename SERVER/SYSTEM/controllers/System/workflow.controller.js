@@ -653,6 +653,7 @@ export const returnReviewForCorrection = async (req, res) => {
 // the correction here. This resubmits the SAME review without changing the
 // original operation snapshots or falsely asserting an in-place edit occurred.
 const MANUAL_RESUBMIT_ACTION_KEYS = new Set([
+  'project.create',
   'reservation.create', 'buyer_form.approve', 'commission.release', 'commission.hold',
   'commission.unhold', 'listing.delete', 'listing.import', 'listing.import_undo',
   'network.members.import', 'listing.bulk_edit',

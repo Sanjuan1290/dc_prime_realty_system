@@ -443,6 +443,7 @@ export const ReviewDetails = ({ reviewId, onClose, onChanged }) => {
                                     : 'Open Record'
 
   const nonCorrectableActionKeys = new Set([
+    'project.create',
     'reservation.create',
     'buyer_form.approve',
     'commission.release',

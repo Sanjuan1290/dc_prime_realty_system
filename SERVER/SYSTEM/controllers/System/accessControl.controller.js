@@ -62,15 +62,17 @@ const permissionCatalog = [
     ['Print Seller Records', PERMISSIONS.SYSTEM_ACCREDITED_PRINT],
     ['Upload Proof of Income', PERMISSIONS.SYSTEM_ACCREDITED_UPLOAD_PROOF],
   ] },
-  { group: 'Employees', kind: 'OPERATE', items: [['View', PERMISSIONS.EMPLOYEES_VIEW], ['Manage Employee Profile', PERMISSIONS.EMPLOYEES_MANAGE], ['Manage Compensation', PERMISSIONS.EMPLOYEE_COMPENSATION_MANAGE], ['Create Employment Change', PERMISSIONS.EMPLOYMENT_CHANGE_CREATE], ['View Employment History', PERMISSIONS.EMPLOYMENT_HISTORY_VIEW]] },
-  { group: 'Employee Salary', kind: 'OPERATE', items: [['View Employee Salary', PERMISSIONS.EMPLOYEE_SALARY_VIEW], ['Generate Payroll', PERMISSIONS.PAYROLL_GENERATE], ['Recalculate Draft Payroll', PERMISSIONS.PAYROLL_RECALCULATE_DRAFT], ['Finalize Payroll', PERMISSIONS.PAYROLL_FINALIZE], ['Correct Finalized Payroll', PERMISSIONS.PAYROLL_CORRECT_FINALIZED], ['Mark Payroll as Released', PERMISSIONS.PAYROLL_RELEASE], ['View Payroll History', PERMISSIONS.PAYROLL_HISTORY_VIEW], ['Print Payroll Receipt', PERMISSIONS.PAYROLL_RECEIPT_PRINT], ['Export Payroll Receipt', PERMISSIONS.PAYROLL_RECEIPT_EXPORT], ['Export Payroll Summary', PERMISSIONS.PAYROLL_SUMMARY_EXPORT], ['Manage Payroll Settings', PERMISSIONS.PAYROLL_SETTINGS_MANAGE]] },
-  { group: 'Attendance', kind: 'OPERATE', items: [['View', PERMISSIONS.ATTENDANCE_VIEW], ['Manage', PERMISSIONS.ATTENDANCE_MANAGE]] },
   { group: 'Audit Logs', kind: 'AUDIT', items: [['View', PERMISSIONS.AUDIT_LOGS_VIEW], ['Export Audit Report', PERMISSIONS.AUDIT_LOGS_EXPORT], ['Archive (Owner Only)', PERMISSIONS.AUDIT_LOGS_ARCHIVE]] },
   { group: 'Data Integrity', kind: 'AUDIT', items: [['View Data Integrity', PERMISSIONS.SYSTEM_DATA_INTEGRITY_VIEW]] },
   { group: 'Notifications', kind: 'OPERATE', items: [['View', PERMISSIONS.SYSTEM_NOTIFICATIONS_VIEW], ['Manage', PERMISSIONS.SYSTEM_NOTIFICATIONS_MANAGE]] },
   { group: 'Documents', kind: 'OPERATE', items: [['View Documents', PERMISSIONS.SYSTEM_DOCUMENTS_VIEW], ['Create Documents', PERMISSIONS.SYSTEM_DOCUMENTS_CREATE], ['Edit Documents', PERMISSIONS.SYSTEM_DOCUMENTS_EDIT], ['Delete Documents', PERMISSIONS.SYSTEM_DOCUMENTS_DELETE]] },
   { group: 'Document Templates', kind: 'OPERATE', items: [['View Templates', PERMISSIONS.SYSTEM_DOCUMENT_TEMPLATES_VIEW], ['Create Templates', PERMISSIONS.SYSTEM_DOCUMENT_TEMPLATES_CREATE], ['Edit Templates', PERMISSIONS.SYSTEM_DOCUMENT_TEMPLATES_EDIT], ['Delete Templates', PERMISSIONS.SYSTEM_DOCUMENT_TEMPLATES_DELETE]] },
 ];
+
+const editableKeys = new Set(permissionCatalog.flatMap(({ items }) => items.map(([, key]) => key)));
+const visiblePermissions = (keys) => keys.filter((key) => editableKeys.has(key));
+const visiblePermissionLists = (record) => Object.fromEntries(Object.entries(record)
+  .map(([key, value]) => [key, Array.isArray(value) ? visiblePermissions(value) : value]));
 
 // Super Admin and System Admin both edit every non-owner role default
 // (Auditor and all Staff/Head roles). Owner roles always have full access.
@@ -93,13 +95,13 @@ export const getRoleAccessDefaults = async (req, res) => {
   try {
     const defaults = await getAllRoleDefaults();
     const policies = Object.fromEntries(await Promise.all(
-      CONFIGURABLE_SYSTEM_ROLES.map(async (role) => [role, await getRolePolicyForAccessControl(role)])
+      CONFIGURABLE_SYSTEM_ROLES.map(async (role) => [role, visiblePermissionLists(await getRolePolicyForAccessControl(role))])
     ));
     return res.json({
       roles: CONFIGURABLE_SYSTEM_ROLES,
-      defaults,
+      defaults: visiblePermissionLists(defaults),
       policies,
-      recommendedDefaults: RECOMMENDED_ROLE_PERMISSIONS,
+      recommendedDefaults: visiblePermissionLists(RECOMMENDED_ROLE_PERMISSIONS),
       catalog: permissionCatalog,
       roleLabels: ROLE_LABELS,
       editableRoles: CONFIGURABLE_SYSTEM_ROLES.filter((role) => actorCanManageRoleDefaults(req.authUser, role)),
@@ -121,11 +123,12 @@ export const updateRoleAccessDefaults = async (req, res) => {
     }
 
     await connection.beginTransaction();
-    const permissions = await replaceRoleDefaults(connection, {
+    const permissions = visiblePermissions(await replaceRoleDefaults(connection, {
       role,
       permissionKeys: req.body?.permissions,
       changedByUserId: req.authUser?.id || null,
-    });
+      editableKeys,
+    }));
     await writeAuditLog(connection, req, {
       action: 'update', module: 'Access Control', entityType: 'role_permission_default', entityId: role,
       entityLabel: ROLE_LABELS[role] || role, title: 'Updated role permission defaults',
@@ -154,7 +157,7 @@ export const getUserAccessControl = async (req, res) => {
     if (!actorCanViewUserAccess(req.authUser, user.role)) return res.status(403).json({ message: 'You cannot view access for this account.' });
 
     if (['super_admin', 'system_admin'].includes(user.role)) {
-      return res.json({ user: { ...user, permissions: Object.values(PERMISSIONS), all_projects_access: true, project_ids: [] }, locked: true, lock_reason: 'owner' });
+      return res.json({ user: { ...user, permissions: [...editableKeys], all_projects_access: true, project_ids: [] }, locked: true, lock_reason: 'owner' });
     }
 
     const [permissions, projectAccess, policy] = await Promise.all([
@@ -164,8 +167,8 @@ export const getUserAccessControl = async (req, res) => {
     ]);
     const manageable = actorCanManageUserAccess(req.authUser, user.role);
     return res.json({
-      user: { ...user, permissions, all_projects_access: projectAccess.allProjects, project_ids: projectAccess.projectIds },
-      policy,
+      user: { ...user, permissions: visiblePermissions(permissions), all_projects_access: projectAccess.allProjects, project_ids: projectAccess.projectIds },
+      policy: visiblePermissionLists(policy),
       locked: !manageable,
       lock_reason: !manageable ? 'governance' : null,
     });
@@ -188,11 +191,12 @@ export const updateUserAccessControl = async (req, res) => {
     if (!actorCanManageUserAccess(req.authUser, user.role)) throw Object.assign(new Error('You cannot modify access for this account.'), { statusCode: 403 });
     if (user.status !== 'active') throw Object.assign(new Error('This account is deactivated. Reactivate it before changing access.'), { statusCode: 409, code: 'ACCOUNT_DEACTIVATED' });
 
-    const permissions = await replaceUserPermissions(connection, {
+    const permissions = visiblePermissions(await replaceUserPermissions(connection, {
       userId,
       permissionKeys: req.body?.permissions,
       changedByUserId: req.authUser?.id || null,
-    });
+      editableKeys,
+    }));
     const projectAccess = await replaceUserProjectAccess(connection, {
       userId,
       role: user.role,
@@ -226,7 +230,7 @@ export const applyRoleDefaultsToUser = async (req, res) => {
     if (!actorCanManageUserAccess(req.authUser, user.role)) throw Object.assign(new Error('You cannot reset access for this account.'), { statusCode: 403 });
     if (user.status !== 'active') throw Object.assign(new Error('This account is deactivated. Reactivate it before resetting permissions.'), { statusCode: 409, code: 'ACCOUNT_DEACTIVATED' });
 
-    const permissions = await copyRoleDefaultsToUser(connection, { userId, role: user.role, changedByUserId: req.authUser?.id || null });
+    const permissions = visiblePermissions(await copyRoleDefaultsToUser(connection, { userId, role: user.role, changedByUserId: req.authUser?.id || null, editableKeys }));
     await connection.query('UPDATE users SET auth_version = COALESCE(auth_version, 0) + 1 WHERE id = ?', [userId]);
     await writeAuditLog(connection, req, {
       action: 'update', module: 'Access Control', entityType: 'user_access', entityId: String(userId),

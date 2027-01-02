@@ -54,6 +54,7 @@ export const REVIEW_ACTIONS = Object.freeze({
   'cancellation.cancel': { department: 'sales', entityType: 'lot_project_cancellation', label: 'Withdraw cancellation', headApprovalBefore: true },
 
   // Operations
+  'project.create': { department: 'operations', entityType: 'lot_project', label: 'Project creation', headApprovalBefore: false },
   'listing.create': { department: 'operations', entityType: 'lot_project_listing', label: 'Listing creation', headApprovalBefore: false },
   'listing.combine': { department: 'operations', entityType: 'lot_project_listing_combination', label: 'Combine Listings', headApprovalBefore: false, directAudit: true },
   'listing.uncombine': { department: 'operations', entityType: 'lot_project_listing_combination', label: 'Uncombine Listings', headApprovalBefore: false, directAudit: true },

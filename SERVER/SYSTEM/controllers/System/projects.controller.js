@@ -73,6 +73,7 @@ import { createProjectStorageCode } from '../../services/storageCodes.service.js
 import { resolveDocumentRequiredFlag, resolveDocumentResponsibleParty } from '../../utils/documentRequirement.js';
 import { getAccessibleProjectIds, grantAdminProjectAccess } from '../../services/projectAccess.service.js';
 import { respondToReportError } from '../../utils/requestErrors.js';
+import { createOperationalReview } from '../../services/operationalReview.service.js';
 
 export const getSystemDashboardSummary = async (req, res) => {
   try {
@@ -418,6 +419,24 @@ export const createLotProject = async (req, res) => {
       [lotProjectId, 'D&C Prime Realty', 'dcprimerealty@gmail.com', '0912-345-6789', 'D&C Prime Realty', 'dcprimerealty@gmail.com', '(046) 866-0616']
     );
 
+    const review = await createOperationalReview(connection, {
+      actor: req.authUser,
+      actionKey: 'project.create',
+      department: 'operations',
+      projectId: lotProjectId,
+      entityType: 'lot_project',
+      entityId: lotProjectId,
+      entityLabel: payload.name,
+      afterSnapshot: {
+        ...payload,
+        projectId: lotProjectId,
+        storageCode,
+        defaultDocuments: cleanDocuments,
+        releaseDayOne: 7,
+        releaseDayTwo: 22,
+      },
+    });
+
     await writeAuditLog(connection, req, {
       action: 'create',
       module: 'Projects',
@@ -426,7 +445,7 @@ export const createLotProject = async (req, res) => {
       entityLabel: payload.name,
       title: 'Created lot project',
       description: `Created lot project ${payload.name}.`,
-      metadata: { slug: payload.slug, locationCode: payload.locationCode, storageCode, status: payload.status },
+      metadata: { slug: payload.slug, locationCode: payload.locationCode, storageCode, status: payload.status, reviewId: review.reviewId },
     });
 
     await connection.commit();

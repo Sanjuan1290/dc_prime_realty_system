@@ -38,6 +38,11 @@ export const REVIEW_FORM_TEMPLATES = Object.freeze({
     ['Release', ['releaseId','releaseStage','releasePercent','grossReleaseAmount','deductionAmount','actualReleaseAmount','actualReleaseDate','releaseEntryMode','releasedByUserId','status']],
     ['Receipt', ['receiptId','receiptReference','receiptDate','receiptTotal','paymentMethod','bankName','bankAccountNumber','witnessName','receiptStatus']],
   ] },
+  lot_project: { title: 'Project Details', sections: [
+    ['Project Information', ['name','slug','location','locationCode','status','administrator','taxDeclarationNo','titleNumber','pin','storageCode','projectId']],
+    ['Setup', ['cadastralLots','defaultDocuments','releaseDayOne','releaseDayTwo']],
+    ['Original Audit Log', ['originalAuditLogId','originalActionAt']],
+  ] },
   lot_project_settings: { title: 'Project Settings', sections: [
     ['Project Settings', ['name','status','reservationFee','annualInterestRate','legalMiscRate']],
     ['Release & Notifications', ['releaseDayOne','releaseDayTwo','paymentEntryEmailNotificationEnabled']],

@@ -10,6 +10,10 @@ export const getReviewRecordLink = ({
 } = {}) => {
   if (!review || review.entityExists === false || review.action_key === 'network.delete' || !validId(reviewId)) return null
   const location = review.recordLocation || {}
+  if (review.entity_type === 'lot_project') {
+    return mode === 'view' && location.kind === 'project' && location.slug
+      ? `/portal/lot-projects/${slugParam(location.slug)}` : null
+  }
   const params = new URLSearchParams()
   params.set('reviewId', String(reviewId))
   if (headEdit) {

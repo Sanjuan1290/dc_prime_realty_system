@@ -18,7 +18,7 @@ test('Batch 6 adds a dedicated View Payroll History permission and protected his
   assert.match(router, /history\/:employeeId'.*PAYROLL_HISTORY_VIEW/);
   assert.match(router, /history\/payrolls\/:employeePayrollId'.*PAYROLL_HISTORY_VIEW/);
   assert.match(router, /history\/payrolls\/:employeePayrollId\/receipt'.*PAYROLL_HISTORY_VIEW/);
-  assert.match(accessControl, /View Payroll History/);
+  assert.doesNotMatch(accessControl, /PERMISSIONS\.PAYROLL_HISTORY_VIEW/);
 });
 
 test('Batch 6 history query prefers immutable finalized snapshot values over current employee values', () => {

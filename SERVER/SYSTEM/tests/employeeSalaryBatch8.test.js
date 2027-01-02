@@ -27,7 +27,7 @@ const migration = read('SERVER/SYSTEM/migrations/20260928_employee_salary_batch8
 test('Batch 8 adds a dedicated Correct Finalized Payroll permission across RBAC and recommended payroll roles', () => {
   assert.match(serverPermissions, /PAYROLL_CORRECT_FINALIZED:\s*'employee_salary\.correct_finalized'/)
   assert.match(clientPermissions, /PAYROLL_CORRECT_FINALIZED:\s*'employee_salary\.correct_finalized'/)
-  assert.match(accessControl, /Correct Finalized Payroll'[\s\S]*PERMISSIONS\.PAYROLL_CORRECT_FINALIZED/)
+  assert.doesNotMatch(accessControl, /PERMISSIONS\.PAYROLL_CORRECT_FINALIZED/)
   assert.match(recommended, /PAYROLL_FINALIZE, PERMISSIONS\.PAYROLL_CORRECT_FINALIZED, PERMISSIONS\.PAYROLL_RELEASE/)
   assert.match(migration, /employee_salary\.correct_finalized/)
 })

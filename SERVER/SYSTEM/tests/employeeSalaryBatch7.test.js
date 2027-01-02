@@ -24,10 +24,10 @@ const releaseModal = read('CLIENT/SYSTEM/src/components/System/employeeSalaryCom
 const historyModal = read('CLIENT/SYSTEM/src/components/System/employeeSalaryComponents/SalaryHistoryModal.jsx')
 const migration = read('SERVER/SYSTEM/migrations/20260928_employee_salary_batch7_release_workflow.sql')
 
-test('Batch 7 adds a granular Mark Payroll as Released permission to server, client, RBAC catalog, and recommended payroll roles', () => {
+test('Mark Payroll as Released retains its permission key and stays outside Realty access settings', () => {
   assert.match(serverPermissions, /PAYROLL_RELEASE:\s*'employee_salary\.release'/)
   assert.match(clientPermissions, /PAYROLL_RELEASE:\s*'employee_salary\.release'/)
-  assert.match(accessControl, /Mark Payroll as Released'[\s\S]*PERMISSIONS\.PAYROLL_RELEASE/)
+  assert.doesNotMatch(accessControl, /PERMISSIONS\.PAYROLL_RELEASE/)
   assert.match(recommended, /PAYROLL_FINALIZE,[\s\S]*PERMISSIONS\.PAYROLL_RELEASE,[\s\S]*PERMISSIONS\.PAYROLL_HISTORY_VIEW/)
 })
 

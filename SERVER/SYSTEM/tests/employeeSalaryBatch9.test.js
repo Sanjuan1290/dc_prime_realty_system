@@ -29,7 +29,7 @@ const migration = read('SERVER/SYSTEM/migrations/20260928_employee_salary_batch9
 test('Batch 9 adds Manage Payroll Settings permission across SERVER/SYSTEM/client RBAC and recommended Admin + Accounting roles', () => {
   assert.match(serverPermissions, /PAYROLL_SETTINGS_MANAGE:\s*'employee_salary\.settings\.manage'/)
   assert.match(clientPermissions, /PAYROLL_SETTINGS_MANAGE:\s*'employee_salary\.settings\.manage'/)
-  assert.match(accessControl, /Manage Payroll Settings'[\s\S]*PERMISSIONS\.PAYROLL_SETTINGS_MANAGE/)
+  assert.doesNotMatch(accessControl, /PERMISSIONS\.PAYROLL_SETTINGS_MANAGE/)
   assert.match(recommended, /PAYROLL_RECEIPT_EXPORT, PERMISSIONS\.PAYROLL_SETTINGS_MANAGE/)
   assert.match(migration, /employee_salary\.settings\.manage/)
 })

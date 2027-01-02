@@ -5,7 +5,8 @@ import { resolve } from 'node:path';
 import { test } from 'node:test';
 import mysql from 'mysql2/promise';
 import jwt from 'jsonwebtoken';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { getListingPricingForMode } from '../controllers/Lot_Projects/_shared/listingPricing.js';
 import { getListingPricingForMode as previewPricing } from '../../../CLIENT/SYSTEM/src/utils/listingPricing.js';
 import { buildPerformanceRankings } from '../controllers/Lot_Projects/Dashboard/reportPerformance.service.js';
@@ -144,6 +145,99 @@ integration('isolated MySQL combined listing preview, hold, uncombine and reserv
     return { status, ...result };
   };
   const ok = (result, code = 200) => { assert.equal(result.status, code, result.message); return result.data; };
+  await t.test('project creation appears in the Auditor queue and rolls back with its audit log', async () => {
+    const { createLotProject } = await import('../controllers/System/projects.controller.js');
+    const { getOperationalReview, listOperationalReviews } = await import('../controllers/System/workflow.controller.js');
+    const { getReviewRecordLink } = await import('../../../CLIENT/SYSTEM/src/utils/reviewRecordLinks.js');
+    const result = await call(createLotProject, { body: {
+      name: 'QA Review Project', location: 'Test', locationCode: 'QAR', cadastralLots: ['101'],
+      defaultDocuments: [{ document_id: identity.insertId, is_required: true }],
+    } });
+    ok(result, 201);
+    const auditor = { id: auditorUser.insertId, role: 'auditor' };
+    const queue = ok(await call(listOperationalReviews, { actor: auditor, query: { actionKey: 'project.create', context: 'review_queue' } }));
+    assert.equal(queue.length, 1);
+    const [review] = queue;
+    assert.equal(review.lot_project_id, result.lot_project_id);
+    assert.equal(review.status, 'pending_auditor_review');
+    assert.equal(review.needs_my_action, true);
+    const details = ok(await call(getOperationalReview, { actor: auditor, params: { id: review.operational_review_id } }));
+    assert.equal(details.action_label, 'Project creation');
+    assert.equal(details.events[0].event_type, 'created');
+    assert.equal(getReviewRecordLink({ review: details, reviewId: review.operational_review_id }), '/portal/lot-projects/qa-review-project');
+    const [[log]] = await admin.query("SELECT metadata_json FROM audit_logs WHERE title='Created lot project' AND entity_id=?", [String(result.lot_project_id)]);
+    assert.equal(log.metadata_json.reviewId, review.operational_review_id);
+
+    await admin.query(`CREATE TRIGGER qa_fail_project_audit BEFORE INSERT ON audit_logs FOR EACH ROW
+      BEGIN IF NEW.entity_label = 'QA Project Rollback' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'QA audit failure'; END IF; END`);
+    try {
+      const rejected = await call(createLotProject, { body: { name: 'QA Project Rollback', location: 'Test', locationCode: 'QAB' } });
+      assert.equal(rejected.status, 500);
+      assert.equal((await admin.query("SELECT 1 FROM lot_projects WHERE lot_project_location_code='QAB'"))[0].length, 0);
+      assert.equal((await admin.query("SELECT 1 FROM operational_reviews WHERE entity_label='QA Project Rollback'"))[0].length, 0);
+    } finally {
+      await admin.query('DROP TRIGGER qa_fail_project_audit');
+    }
+  });
+
+  await t.test('project creation repair previews safely and concurrent runs use the original audit evidence once', async () => {
+    const [oldProject] = await admin.query(`INSERT INTO lot_projects
+      (lot_project_name,lot_project_slug,lot_project_location,lot_project_location_code)
+      VALUES ('QA Historical Project','qa-historical-project','Test','QAH')`);
+    const [batch] = await admin.query(`INSERT INTO audit_log_archive_batches
+      (retention_days, cutoff_at, record_count, export_filename, export_sha256, export_csv)
+      VALUES (365, NOW(), 1, 'qa-project.csv', REPEAT('0', 64), '')`);
+    await admin.query(`INSERT INTO audit_logs_archive
+      (audit_log_archive_batch_id,original_audit_log_id,actor_user_id,actor_role,action,module,entity_type,entity_id,entity_label,title,metadata_json,audit_log_created_at)
+      VALUES (?,810001,?,'super_admin','create','Projects','lot_project',?,'Original Project Name','Created lot project',?, '2025-01-01 00:00:00')`,
+    [batch.insertId, actorRow.insertId, String(oldProject.insertId), JSON.stringify({ status: 'inactive' })]);
+    const run = async (...args) => {
+      const { stdout } = await promisify(execFile)(process.execPath, [
+        fileURLToPath(new URL('../scripts/backfill-project-creation-review.mjs', import.meta.url)), '--slug=qa-historical-project', ...args,
+      ], { env: { ...process.env, DOTENV_CONFIG_QUIET: 'true' } });
+      return JSON.parse(stdout);
+    };
+    const reviews = async () => (await admin.query("SELECT * FROM operational_reviews WHERE action_key='project.create' AND entity_id=?", [String(oldProject.insertId)]))[0];
+    assert.equal((await run()).result, 'missing_review');
+    assert.equal((await reviews()).length, 0);
+    const outcomes = await Promise.all([run('--apply'), run('--apply')]);
+    assert.deepEqual(outcomes.map(({ result }) => result).sort(), ['already_queued', 'queued']);
+    const rows = await reviews();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].status, 'pending_auditor_review');
+    assert.equal(rows[0].initiated_by_user_id, actorRow.insertId);
+    assert.equal(rows[0].entity_label, 'Original Project Name');
+    assert.equal(rows[0].after_snapshot_json.originalAuditLogId, '810001');
+    assert.equal(rows[0].after_snapshot_json.status, 'inactive');
+  });
+
+  await t.test('Realty access settings hide moved modules and preserve legacy grants when saving', async () => {
+    const { getRoleAccessDefaults, getUserAccessControl, updateRoleAccessDefaults, updateUserAccessControl, applyRoleDefaultsToUser } =
+      await import('../controllers/System/accessControl.controller.js');
+    const [staff] = await admin.query("INSERT INTO users(first_name,last_name,email,password_hash,role) VALUES ('QA','Access','access@qa.invalid','synthetic','operations_staff')");
+    const params = { id: staff.insertId, role: 'operations_staff' };
+    await admin.query("INSERT INTO user_permissions(user_id,permission_key,allowed) VALUES (?,'attendance.view',1)", [staff.insertId]);
+    await admin.query("INSERT INTO role_permission_defaults(role,permission_key,allowed) VALUES ('operations_staff','employee_salary.view',1) ON DUPLICATE KEY UPDATE allowed=1");
+    const catalogResponse = await call(getRoleAccessDefaults);
+    ok(catalogResponse);
+    assert.ok(catalogResponse.catalog.some(({ group }) => group === 'Projects'));
+    assert.ok(!catalogResponse.catalog.some(({ group }) => ['Attendance', 'Employees', 'Employee Salary'].includes(group)));
+    assert.ok(!catalogResponse.defaults.operations_staff.includes('employee_salary.view'));
+    assert.ok(!catalogResponse.policies.operations_staff.ceiling.includes('attendance.view'));
+    const defaultsChange = await call(updateRoleAccessDefaults, { params, body: { permissions: ['system.projects.view', 'attendance.manage'] } });
+    ok(defaultsChange);
+    assert.deepEqual(defaultsChange.permissions, ['system.projects.view']);
+    ok(await call(updateUserAccessControl, { params, body: { permissions: ['system.projects.view', 'attendance.manage'], project_ids: [project.insertId] } }));
+    ok(await call(applyRoleDefaultsToUser, { params }));
+    const access = await call(getUserAccessControl, { params });
+    ok(access);
+    assert.deepEqual(access.user.permissions, ['system.projects.view']);
+    const [userGrants] = await admin.query('SELECT permission_key FROM user_permissions WHERE user_id=? ORDER BY permission_key', [staff.insertId]);
+    assert.deepEqual(userGrants.map(({ permission_key }) => permission_key), ['attendance.view', 'system.projects.view']);
+    const [[legacyDefault]] = await admin.query("SELECT allowed FROM role_permission_defaults WHERE role='operations_staff' AND permission_key='employee_salary.view'");
+    assert.equal(Number(legacyDefault.allowed), 1);
+  });
+
   await t.test('Audit Logs cards count all matching recent and archived records across pages', async () => {
     const { getAuditLogs } = await import('../controllers/System/auditLogs.controller.js');
     const module = 'QA Audit Filter';

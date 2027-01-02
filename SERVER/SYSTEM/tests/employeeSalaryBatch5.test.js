@@ -99,9 +99,7 @@ test('Batch 5 exposes receipt preview endpoint and separate print/export permiss
   assert.match(serverPermissions, /PAYROLL_RECEIPT_EXPORT: 'employee_salary\.receipt\.export'/);
   assert.match(clientPermissions, /PAYROLL_RECEIPT_PRINT/);
   assert.match(clientPermissions, /PAYROLL_RECEIPT_EXPORT/);
-  assert.match(accessControl, /Finalize Payroll/);
-  assert.match(accessControl, /Print Payroll Receipt/);
-  assert.match(accessControl, /Export Payroll Receipt/);
+  assert.doesNotMatch(accessControl, /PERMISSIONS\.(PAYROLL_FINALIZE|PAYROLL_RECEIPT_PRINT|PAYROLL_RECEIPT_EXPORT)/);
 });
 
 test('one canonical receipt component powers preview, print and PDF export', () => {

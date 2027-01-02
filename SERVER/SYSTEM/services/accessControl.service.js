@@ -32,6 +32,11 @@ export const validatePermissionKeys = (values = []) => {
 
 export const hasPermission = (user, permission) => roleHasPermission(user, permission);
 
+// Role & Access Control only replaces grants that its editor can display.
+const permissionWriteScope = (editableKeys) => editableKeys
+  ? ` AND permission_key IN (${[...editableKeys].map(() => '?').join(', ') || 'NULL'})`
+  : '';
+
 const loadUserRole = async (connection, userId, { forUpdate = false } = {}) => {
   const id = Number(userId || 0);
   if (!id) return null;
@@ -87,6 +92,7 @@ export const replaceUserPermissions = async (connection, {
   userId,
   permissionKeys = [],
   changedByUserId = null,
+  editableKeys = null,
 }) => {
   const id = Number(userId || 0);
   if (!id) throw Object.assign(new Error('User id is required.'), { statusCode: 400 });
@@ -101,9 +107,10 @@ export const replaceUserPermissions = async (connection, {
   if (!CONFIGURABLE_SYSTEM_ROLES.includes(identity.role)) {
     throw Object.assign(new Error('This account does not use configurable system permissions.'), { statusCode: 400 });
   }
-  const direct = filterToRoleCeiling(identity.role, validatePermissionKeys(permissionKeys));
+  const direct = filterToRoleCeiling(identity.role, validatePermissionKeys(permissionKeys))
+    .filter((key) => !editableKeys || editableKeys.has(key));
 
-  await connection.query('DELETE FROM user_permissions WHERE user_id = ?', [id]);
+  await connection.query(`DELETE FROM user_permissions WHERE user_id = ?${permissionWriteScope(editableKeys)}`, [id, ...(editableKeys || [])]);
   if (direct.length) {
     const values = direct.map(() => '(?, ?, 1, ?)').join(', ');
     const params = direct.flatMap((key) => [id, key, changedByUserId || null]);
@@ -116,12 +123,12 @@ export const replaceUserPermissions = async (connection, {
   return getUserPermissionKeys(id, connection);
 };
 
-export const copyRoleDefaultsToUser = async (connection, { userId, role, changedByUserId = null }) => {
+export const copyRoleDefaultsToUser = async (connection, { userId, role, changedByUserId = null, editableKeys = null }) => {
   const defaults = await getRoleDefaultPermissionKeys(role, connection);
-  return replaceUserPermissions(connection, { userId, permissionKeys: defaults, changedByUserId });
+  return replaceUserPermissions(connection, { userId, permissionKeys: defaults, changedByUserId, editableKeys });
 };
 
-export const replaceRoleDefaults = async (connection, { role, permissionKeys = [], changedByUserId = null }) => {
+export const replaceRoleDefaults = async (connection, { role, permissionKeys = [], changedByUserId = null, editableKeys = null }) => {
   const normalizedRole = String(role || '');
   if (!ROLE_DEFAULT_EDITABLE_ROLES.includes(normalizedRole)) {
     throw Object.assign(new Error('Super Admin and System Admin always have full access; their default cannot be edited.'), {
@@ -130,9 +137,10 @@ export const replaceRoleDefaults = async (connection, { role, permissionKeys = [
     });
   }
 
-  const direct = filterToRoleCeiling(normalizedRole, validatePermissionKeys(permissionKeys));
+  const direct = filterToRoleCeiling(normalizedRole, validatePermissionKeys(permissionKeys))
+    .filter((key) => !editableKeys || editableKeys.has(key));
 
-  await connection.query('DELETE FROM role_permission_defaults WHERE role = ?', [normalizedRole]);
+  await connection.query(`DELETE FROM role_permission_defaults WHERE role = ?${permissionWriteScope(editableKeys)}`, [normalizedRole, ...(editableKeys || [])]);
   if (direct.length) {
     const values = direct.map(() => '(?, ?, 1, ?)').join(', ');
     const params = direct.flatMap((key) => [normalizedRole, key, changedByUserId || null]);

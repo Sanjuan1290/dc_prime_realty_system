@@ -33,6 +33,14 @@ export async function resolveReviewRecordLocation(connection, review) {
   const after = snapshot(review?.after_snapshot_json)
   const before = snapshot(review?.before_snapshot_json)
   const entityId = positiveId(String(review?.entity_id || '').split(':')[0])
+  if (type === 'lot_project') {
+    if (!entityId || entityId !== positiveId(review.lot_project_id)) return missing()
+    const [[project]] = await connection.query(
+      'SELECT lot_project_slug FROM lot_projects WHERE lot_project_id=? LIMIT 1', [entityId]
+    )
+    if (!project) return notFound()
+    return { entityExists: true, recordLocation: { kind: 'project', slug: project.lot_project_slug }, recordUnavailableReason: null }
+  }
   if (type === 'seller_group' || type === 'seller_group_project_rates') {
     const id = entityId || positiveId(after.groupId) || positiveId(before.groupId)
     if (!id) return missing()
